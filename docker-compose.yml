@@ -1,0 +1,69 @@
+name: grid-intel
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-gridintel}:${POSTGRES_PASSWORD:-gridintel}@db:5432/${POSTGRES_DB:-gridintel}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  ENTSOE_TOKEN: ${ENTSOE_TOKEN:-}
+  BACKFILL_START: ${BACKFILL_START:-2024-01-01}
+  ENABLE_BACKFILL: ${ENABLE_BACKFILL:-1}
+  FCR_BACKFILL_DAYS: ${FCR_BACKFILL_DAYS:-90}
+  PRICE_ZONES: ${PRICE_ZONES:-BE,NL,FR,DE-LU}
+  ANOMALY_IMBALANCE_PRICE_ABS: ${ANOMALY_IMBALANCE_PRICE_ABS:-500}
+  ANOMALY_SYSTEM_IMBALANCE_ABS: ${ANOMALY_SYSTEM_IMBALANCE_ABS:-800}
+  ANOMALY_DA_PRICE_HIGH: ${ANOMALY_DA_PRICE_HIGH:-400}
+  ANOMALY_DA_PRICE_FACTOR: ${ANOMALY_DA_PRICE_FACTOR:-2.5}
+  ANOMALY_WIND_FORECAST_MISS: ${ANOMALY_WIND_FORECAST_MISS:-1000}
+  ANOMALY_SOLAR_FORECAST_MISS: ${ANOMALY_SOLAR_FORECAST_MISS:-1500}
+  ANOMALY_LOAD_FORECAST_MISS: ${ANOMALY_LOAD_FORECAST_MISS:-1000}
+  ANOMALY_FCR_PRICE_FACTOR: ${ANOMALY_FCR_PRICE_FACTOR:-2.5}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gridintel}
+      POSTGRES_USER: ${POSTGRES_USER:-gridintel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gridintel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"   # this machine only, for psql / DBeaver
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  collector:
+    build: ./backend
+    command: ["python", "-m", "app.collector"]
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:

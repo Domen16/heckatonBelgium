@@ -1,0 +1,173 @@
+# Grid Intel
+
+A data platform for the Belgian power market, built for Challenge 1 (market intelligence) of the Elia AI hackathon, 9–11 Dec 2026.
+
+Grid Intel collects public market and grid data, both history and near real-time. It stores everything in Postgres, flags anomalies with plain rules, and lets you inspect all of it in a web UI. Every value keeps its source, licence and timestamp. There is **no LLM in this layer yet**. Later phases build on it: a news classifier, a chat assistant, and notifications that cite sources.
+
+> Hackathon prototype. This is not an official Elia product. All data is public.
+
+## Quick start
+
+```bash
+cp .env.example .env              # set POSTGRES_PASSWORD; ENTSOE_TOKEN is optional
+docker compose up -d --build
+open http://localhost:8080
+```
+
+On first start:
+
+- Live data appears within about a minute.
+- The historical backfill (default: from 1 Jan 2024) runs in the background. It fetches the newest months first, takes 15–30 minutes, and resumes after a restart.
+- The **Sources** page shows its progress.
+
+```bash
+docker compose logs -f collector  # watch the collectors
+docker compose down               # stop (data is kept in the pgdata volume)
+docker compose down -v            # stop and delete all data
+```
+
+## What's inside
+
+```
+                  ┌────────────────────── docker compose ───────────────────────┐
+ Elia Open Data ─►│                                                              │
+ Energy-Charts  ─►│  collector ──► Postgres 16 ◄── api (FastAPI) ◄── web (nginx) │──► http://localhost:8080
+ regelleistung  ─►│  (APScheduler)   (db)          /api/*            React + uPlot│
+ RSS feeds      ─►│                                                              │
+ ENTSO-E (opt.) ─►│                                                              │
+                  └──────────────────────────────────────────────────────────────┘
+```
+
+| Service | What it does |
+|---|---|
+| `db` | Postgres 16. Published on `127.0.0.1:5433` only, so you can use psql or DBeaver. |
+| `collector` | Fetch jobs: live polling, history backfill, news, anomaly rules. Every run is logged to `collector_runs`. |
+| `api` | Read-only JSON API at `/api/*`. Interactive docs are at `http://localhost:8080/api/docs` (proxied). |
+| `web` | React frontend served by nginx, which also proxies `/api`. |
+
+### Frontend pages
+
+- **Live**:
+  - tiles: imbalance price, 1-minute system imbalance, load, wind, solar, day-ahead price
+  - 24-hour charts with forecasts ahead
+  - latest events and news
+  - tiles refresh every 30 s
+- **Explorer**: any series over any time range, with shareable URLs.
+  - Long ranges are bucketed: the chart shows averages with the min–max range shaded, so spikes stay visible.
+  - Table view, and CSV download of the raw values.
+- **Events**: anomaly episodes with rule, start, end, peak and severity. Each event page shows:
+  - the data around the event
+  - the news published in that window
+- **News**: every collected news item, filterable by source and scope, with search.
+- **Sources**:
+  - collector job health
+  - backfill progress
+  - series catalogue (coverage, source, licence)
+  - news feed status
+  - database stats
+
+## Data collected
+
+| Topic | Series ids | Source | Update | Licence |
+|---|---|---|---|---|
+| Imbalance price, system imbalance, ACE, MIP/MDP, alpha (15 min) | `be.imbalance.*` | Elia [ods134](https://opendata.elia.be/explore/dataset/ods134/) (history), [ods162](https://opendata.elia.be/explore/dataset/ods162/) (live), [ods047](https://opendata.elia.be/explore/dataset/ods047/) (before 22 May 2024) | 3 min | Elia Open Data Licence |
+| System imbalance, ACE, aFRR and IGCC volumes (1 min) | `be.imbalance.*_1m`, `be.balancing.*` | Elia [ods169](https://opendata.elia.be/explore/dataset/ods169/) (current day only; history builds up while the collector runs) | 1 min | Elia Open Data Licence |
+| Total load: measured, most recent and day-ahead forecasts | `be.load.*` | Elia ods001 / ods002 | 3 min | Elia Open Data Licence |
+| Wind: total, offshore, onshore, forecasts, capacity | `be.wind.*` | Elia ods031 / ods086, summed server-side; a total is only stored when every region reported | 3 min | Elia Open Data Licence |
+| Solar: measured (upscaled), forecasts, capacity | `be.solar.*` | Elia ods032 (to 25 Oct 2026) / ods209 / ods210 | 3 min | Elia Open Data Licence |
+| Generation by fuel | `be.gen.<fuel>` | Elia ods201 (published D+1) | 30 min | Elia Open Data Licence |
+| Cross-border physical flows | `be.flow.<country>` | Elia ods026 / ods160 | 3 min | Elia Open Data Licence |
+| Day-ahead prices: BE, NL, FR, DE-LU | `<zone>.price.da` | [Energy-Charts API](https://api.energy-charts.info) | 30 min | CC BY 4.0, Bundesnetzagentur \| SMARD.de |
+| Day-ahead price BE, cross-check | `be.price.da_entsoe` | ENTSO-E Transparency Platform A44 (only if `ENTSOE_TOKEN` is set) | 1 h | ENTSO-E terms |
+| FCR capacity auction: BE price, BE demand, cross-border price | `fcr.*` | [regelleistung.net](https://www.regelleistung.net) tender results | 2 h | public tender results |
+| News | `news_items` table | RSS/Atom: ACER, EC press corner, Energy-Storage.news, pv magazine (EN/DE/FR), Clean Energy Wire, electrive, VRT NWS, tagesschau; plus Elia's `open-data-news` dataset | 15 min | each publisher's terms; we store title, link, date and a short summary |
+
+**Collection rules:**
+
+- Every request carries an honest User-Agent.
+- Sites that block automated clients are not collected and not worked around. These include elia.be, eliagroup.eu, EPEX SPOT and Euractiv.
+- No personal data is stored.
+- Simulated datasets (ods211, ods212) are excluded.
+
+## Anomaly rules (no AI)
+
+Consecutive flagged intervals merge into one event with a start, end, peak and severity. Recent data is re-checked every 5 minutes, all history every hour. When Elia revises live data, events update, or are removed if they no longer apply. Thresholds are set in `.env`.
+
+| Rule | Fires when | Default |
+|---|---|---|
+| `imbalance_price_extreme` | \|imbalance price\| ≥ X | 500 €/MWh |
+| `system_imbalance_large` | \|system imbalance\| ≥ X | 800 MW |
+| `da_price_negative` | BE day-ahead price < 0 | – |
+| `da_price_high` | BE day-ahead price ≥ X | 400 €/MWh |
+| `da_price_jump` | BE day-ahead price ≥ k × median of the previous 30 days | 2.5× |
+| `wind_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,000 MW |
+| `solar_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,500 MW |
+| `load_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,000 MW |
+| `fcr_price_jump` | BE FCR price ≥ k × median of the previous 30 days | 2.5× |
+
+## API
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/series` | catalogue with coverage (rows, first and last timestamp), source and licence |
+| `GET /api/latest?ids=a,b` | latest value at or before now per series |
+| `GET /api/observations?ids=a,b&start=ISO&end=ISO&max_points=3000` | time series, bucketed (avg, min, max) when the range is long |
+| `GET /api/observations.csv?ids=…&start=…&end=…` | raw rows as CSV |
+| `GET /api/events?rule=&severity=&limit=` | anomaly events, counts per rule, rule definitions |
+| `GET /api/events/{id}` | one event, plus the news published from 24 h before it to 12 h after |
+| `GET /api/news?scope=&source=&q=&before=` | news items, newest first |
+| `GET /api/status` | collector jobs, backfill state, database size |
+
+Timestamps are UTC (ISO 8601). Each observation is stamped with the start of its interval. The UI shows Brussels time.
+
+## Database
+
+```bash
+source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$DB_PORT/$POSTGRES_DB"
+```
+
+| Table | Contents |
+|---|---|
+| `series` | one row per series: name, unit, category, source, licence |
+| `observations` | `(series_id, ts)` primary key, `value`, `quality` (Validated / NotValidated / DataIssue), `fetched_at`. Revised values overwrite earlier ones. |
+| `news_items` | source, url, title, summary, language, scope, published_at |
+| `events` | anomaly episodes |
+| `collector_runs` | one row per job run; kept for 14 days |
+| `sync_state` | backfill cursors |
+
+Example query: the 20 most expensive quarter-hours of 2026.
+
+```sql
+SELECT ts AT TIME ZONE 'Europe/Brussels' AS local_time, value, quality
+FROM observations WHERE series_id = 'be.imbalance.price' AND ts >= '2026-01-01'
+ORDER BY value DESC LIMIT 20;
+```
+
+## Configuration (`.env`)
+
+| Variable | Default | |
+|---|---|---|
+| `BACKFILL_START` | `2024-01-01` | how far back the history goes (Elia data reaches back to 2015) |
+| `FCR_BACKFILL_DAYS` | `90` | FCR results need one request per day |
+| `PRICE_ZONES` | `BE,NL,FR,DE-LU` | Energy-Charts bidding zones |
+| `ENTSOE_TOKEN` | empty | enables the ENTSO-E collector |
+| `ANOMALY_*` | see above | rule thresholds |
+| `WEB_PORT`, `DB_PORT` | `8080`, `5433` | host ports |
+
+## Development without Docker for the app code
+
+```bash
+docker compose up -d db
+cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+export DATABASE_URL=postgresql://gridintel:<password>@localhost:5433/gridintel
+python -m app.collector                     # collectors
+uvicorn app.api:app --reload --port 8000    # API
+cd ../frontend && npm install && API_PROXY=http://localhost:8000 npm run dev
+```
+
+## Next steps (planned)
+
+1. Local fine-tuned classifier LLM to tag news items by product, type, importance and stance.
+2. Rank the news in an event's window by relevance, so each alert carries its best sources.
+3. Gemini-based chat assistant whose tools call this API (series, events, news) and cite sources.
+4. Notifications (e-mail or Teams) for critical events.
