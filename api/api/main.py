@@ -237,6 +237,39 @@ def changes(severity: Literal["info", "notable", "major"] | None = None, rule: s
         {"sev": severity, "rule": rule, "since": since, "lim": min(limit, 500)}).fetchall()
 
 
+@app.get("/changes/{cid}", tags=["changes"],
+         summary="One change: its sources, the graph bubbles it is about (entity ids; tracked ones are companies), "
+                 "and its correction chain")
+def change_detail(cid: int, user=Depends(require("read")), conn=Depends(db)):
+    asked = cid
+    latest = conn.execute("""WITH RECURSIVE chain AS (SELECT id, 0 AS n FROM changes WHERE id = %s
+                               UNION ALL SELECT c.id, chain.n + 1 FROM changes c JOIN chain ON c.supersedes = chain.id
+                               WHERE chain.n < 20)
+                             SELECT id FROM chain ORDER BY n DESC LIMIT 1""", (cid,)).fetchone()
+    cid = latest["id"] if latest else cid      # an old link opens the current version
+    c = conn.execute("""
+        SELECT id, rule, severity, subject, predicate, happened_from, happened_to, detected_at, old_value, new_value,
+               unit, summary, title, claim_ids, source_ids, products, regions, publisher, supersedes, correction_reason
+        FROM approved_changes WHERE id = %s""", (cid,)).fetchone()
+    if not c:
+        raise HTTPException(404, "No such change (or it was corrected: see its newer version)")
+    c["sources"] = conn.execute("""SELECT id, publisher, url, title, published_at, fetched_at FROM approved_sources
+                                   WHERE id = ANY(%s) ORDER BY id""", (c["source_ids"],)).fetchall()
+    from collector import watch as w
+    conn.row_factory = psycopg.rows.tuple_row
+    try:
+        tmp = [{"id": c["id"], "rule": c["rule"], "source_ids": c["source_ids"]}]
+        w._change_entities(conn, tmp)
+        ids = sorted(tmp[0]["_entities"] - {None})
+    finally:
+        conn.row_factory = dict_row
+    tracked = {r["id"] for r in conn.execute("SELECT id FROM companies WHERE id = ANY(%s)", (ids,))}
+    c["entities"] = [{**e, "is_company": e["id"] in tracked} for e in conn.execute(
+        "SELECT id, kind, name FROM entities WHERE id = ANY(%s) ORDER BY name", (ids,)).fetchall()]
+    c["asked_id"] = asked             # differs from id when an older (corrected) version was asked for
+    return c
+
+
 @app.get("/change-rules", tags=["changes"], summary="The detector's rules and thresholds")
 def change_rules(user=Depends(require("read")), conn=Depends(db)):
     return conn.execute("SELECT name, enabled, params, description FROM change_rules ORDER BY name").fetchall()

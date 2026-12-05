@@ -125,6 +125,11 @@ def main() -> int:
                             s, p, 200))
     s, p = call("GET", "/companies/999999", tok["chloe"])
     results.append(step("a bubble that is not a company -> 404", s, p, 404))
+    s, d = call("GET", "/changes?rule=graph_fact&limit=1", tok["ana"])
+    if isinstance(d, list) and d:
+        s, c = call("GET", f"/changes/{d[0]['id']}", tok["ana"])
+        results.append(step(f"change {c.get('id')} detail: {len(c.get('sources', []))} sources, "
+                            f"bubbles {[e['name'] for e in c.get('entities', [])][:3]}", s, c, 200))
 
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
