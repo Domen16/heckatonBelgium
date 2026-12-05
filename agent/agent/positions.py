@@ -350,6 +350,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--as", dest="by", default="admin")
     a = ap.parse_args(argv)
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        if a.cmd == "extract" and a.company == "all":        # daily pipeline: every company with approved pages
+            names = [n for (n,) in conn.execute("""SELECT DISTINCT c.name FROM company_source_links l
+                                                   JOIN companies c ON c.id = l.company_id WHERE l.status = 'approved'""")]
+            codes = [extract(conn, n, a.limit, a.mentions) for n in names]
+            print(f"{len(names)} companies with approved pages")
+            return 3 if 3 in codes else 0
         if a.cmd == "extract":
             return extract(conn, a.company, a.limit, a.mentions)
         if a.cmd == "show":

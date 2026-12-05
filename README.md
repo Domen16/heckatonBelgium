@@ -602,6 +602,37 @@ Two fixes found on the way:
 - The brief lists the source family, but this licence point needs a person to decide (Domen / Elia) before anything is collected. It also needs a collector for its export files (onboarding v2).
 - The onboarding agent now reports an error page (400, 403, …) as a finding instead of crashing.
 
+## Follow a company: its positions, and a briefing before a meeting (Domen, 2026-12-05)
+
+Migration `24_company_positions.sql`, `collector/collector/company.py`, `agent/agent/positions.py`.
+
+1. **Add a company and its own pages.** Each page goes through the onboarding check (domain fence, robots.txt, terms links, type, preview) and lands as a **proposed** source tied to the company. Someone else approves it (four-eyes; the database refuses the proposer).
+2. **Collect.** The normal collector fetches approved pages. Their documents keep `registry_id`, so we know which company they belong to.
+3. **Positions** (step 3c of `scripts\run_daily.ps1`). The small model proposes: topic, stance (supports / opposes / asks_for / concerned / neutral), one plain statement and an exact quote. Then two checks:
+   - The quote must be in the text (code).
+   - The verifier must agree the text supports it (gpt-5-mini).
+   Statements about a person are dropped: companies only. Only checked positions are visible (`approved_positions`). On a first test, the verifier rejected 2 made-up "Elia positions" from an ACER page that never named Elia.
+4. **Pre-meeting briefing** per company + topic, built mostly by code from verified material:
+   - who they are, and which of its pages we follow
+   - its latest positions on the topic (quote + source)
+   - recent fines, decisions and consultations (verified graph lines and alerts)
+   - how its view changed. The model writes this; the verifier checks it. If the record is too short, code says so.
+   - 3 questions worth asking. Each must cite a source; they are marked as questions, not facts.
+   Cost is about $0.001.
+
+```powershell
+docker compose run --rm collector company add "smartEn" --country EU --as bram
+docker compose run --rm collector company link "smartEn" https://smarten.eu/news/feed/ --kind news --as bram
+docker compose run --rm collector registry approve 32 --as domen --reason "..."    # someone other than bram
+docker compose run --rm collector collect 32
+docker compose run --rm agent positions extract "smartEn"
+docker compose run --rm agent positions brief "smartEn" --topic "flexibility" --as ana
+```
+
+API: `POST /companies`, `GET|POST /companies/{id}/sources`, `GET /companies/{id}/positions`, `POST /companies/{id}/briefing`, `GET /meeting-briefs[/{id}]`. Screens: `docs/dashboard-brief-3.md`.
+
+**smartEn** (Smart Energy Europe, the EU association of demand-side flexibility companies) is the demo company: its news feed is source 32. It waits for a human approval: I did not approve it myself under a demo user, because then one actor would have done both four-eyes steps.
+
 ## Corrections to changes (Domen, 2026-12-05)
 
 Changes stay append-only. When a known event now reads differently (wording, severity, values), `detect` adds a CORRECTING row:
