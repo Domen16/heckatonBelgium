@@ -170,11 +170,11 @@ export default function Live() {
           sub={L['be.price.da'] ? `Day-ahead now ${fmtNum(L['be.price.da'].value, 2)} €/MWh` : null} />
         <Tile label="System imbalance (1 min)" l={si} unit="MW" digits={0} maxAgeMin={10} now={now}
           sub={si ? (si.value < 0 ? 'System short: upward regulation' : 'System long: downward regulation') : null} />
-        <Tile label="Total load" l={L['be.load.measured']} unit="MW" digits={0} maxAgeMin={45} now={now}
+        <Tile label="Total load" l={L['be.load.measured']} unit="MW" digits={0} maxAgeMin={75} now={now}
           sub={vsDa(L['be.load.measured'], L['be.load.forecast_da'])} />
-        <Tile label="Wind" l={L['be.wind.measured']} unit="MW" digits={0} maxAgeMin={45} now={now}
+        <Tile label="Wind" l={L['be.wind.measured']} unit="MW" digits={0} maxAgeMin={75} now={now}
           sub={pct(L['be.wind.measured'], L['be.wind.capacity']) ?? vsDa(L['be.wind.measured'], L['be.wind.forecast_da'])} />
-        <Tile label="Solar" l={L['be.solar.measured']} unit="MW" digits={0} maxAgeMin={45} now={now}
+        <Tile label="Solar" l={L['be.solar.measured']} unit="MW" digits={0} maxAgeMin={75} now={now}
           sub={pct(L['be.solar.measured'], L['be.solar.capacity'])} />
         <Tile label="Day-ahead price now (BE)" l={L['be.price.da']} unit="€/MWh" digits={2} now={now}
           sub={['nl', 'fr', 'de-lu'].map((z) => L[`${z}.price.da`] ? `${z.toUpperCase()} ${fmtNum(L[`${z}.price.da`].value, 0)}` : null).filter(Boolean).join(' · ') || null} />
