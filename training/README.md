@@ -1,0 +1,95 @@
+# Training the local news classifier
+
+Runs on the Mac (Apple Silicon), not in Docker: MLX needs the GPU. The app only talks to the result over HTTP.
+
+Claude labels news items (the teacher). Colleagues correct a sample on the Review page, which gives the gold test set. A 4B model learns the labels with LoRA (the student). We then check it against the gold set and serve it locally.
+
+## 0. Setup (once)
+
+```bash
+cd training
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # or: uv venv && uv pip install -r requirements.txt
+```
+
+## 1. Teacher labels (Claude)
+
+From the repo root, with `ANTHROPIC_API_KEY` in `.env`:
+
+```bash
+docker compose exec api python -m app.ai.label_claude --dry-run      # sample prompt + cost estimate, sends nothing
+docker compose exec api python -m app.ai.label_claude                # Batch API, waits (usually < 1 h)
+# or: ... --no-wait   then later   ... --collect
+```
+
+On the laptop without Docker, `ant auth login` also works: set `DATABASE_URL=postgresql://gridintel:<password>@localhost:5433/gridintel` and run the same module from `backend/`.
+
+## 2. Gold labels (colleagues)
+
+Open http://localhost:8080/review and label 150–200 items: 1–4 sets importance, Enter saves. Disagreements between the local model and Claude come first. These items form `test.jsonl`, and the model is never trained on them.
+
+## 3. Train
+
+```bash
+./get_data.sh          # data/train.jsonl, valid.jsonl, test.jsonl and data_dpo/ from the running app
+./train.sh             # mlx_lm.lora -c lora.yaml  ->  adapters/
+```
+
+`lora.yaml` holds starting points (rank 8, 16 layers, 600 iterations, lr 1e-4, prompt masked), not tuned values. The base model is `mlx-community/Qwen3-4B-Instruct-2507-4bit` (about 2.3 GB download). You can override any setting on the command line, for example `./train.sh --iters 300`.
+
+## 4. Serve and evaluate
+
+```bash
+./serve.sh                                                     # OpenAI-compatible API on 127.0.0.1:8088
+.venv/bin/python eval.py --url http://localhost:8088/v1 --model default_model --data data/test.jsonl --name lora-v1
+.venv/bin/python eval.py --url http://localhost:11434/v1 --model llama3.1:latest --data data/test.jsonl --name llama8b-baseline
+```
+
+`eval.py` reports:
+- valid-JSON rate;
+- relevant-vs-not accuracy, precision and recall;
+- exact importance;
+- product F1;
+- median seconds per item.
+
+Results go to `results/`. Ship the adapter only if it beats the baseline on `test.jsonl`, which holds colleagues' labels.
+
+## 5. Use it in the app
+
+In the repo's `.env`:
+
+```
+CLASSIFIER_URL=http://host.docker.internal:8088/v1
+CLASSIFIER_MODEL=default_model
+```
+
+Then run `docker compose up -d`. The collector labels new news every 5 minutes, and re-labels older items with the new model in small batches.
+
+## 6. Learning from feedback (optional DPO round)
+
+When a colleague corrects the local model on `/review`, `get_data.sh` exports a preference pair: their label is "chosen" and the model's is "rejected". With a few hundred pairs:
+
+```bash
+./dpo.sh               # mlx_lm_lora.train --train-mode dpo, starting from adapters/ -> adapters_dpo/
+ADAPTER=adapters_dpo ./serve.sh
+```
+
+Until there are enough pairs, retraining with `train.sh` already uses every correction, because human labels override Claude's.
+
+## Smoke test, 5 December 2026
+
+On 5 December the whole loop ran on the M1 Pro, to make sure the plumbing works before the hackathon. It used a tiny model (`mlx-community/Qwen2.5-0.5B-Instruct-4bit`) and stand-in labels from the untrained local Llama. The labels were marked and deleted afterwards. This is **not** a quality result.
+
+| Step | Result |
+|---|---|
+| `get_data.sh` | 37 train, 5 valid, 8 test, 1 DPO pair downloaded from the app |
+| `train.sh` (30 iterations, batch 2) | validation loss 1.39 → 0.41 in 45 s; adapter 22 MB |
+| `serve.sh` + `eval.py` | works; 0.6 s per item; tiny model: 63% valid JSON (expected after 30 steps) |
+| App's classifier client from Docker → `host.docker.internal:8088` | works |
+| `dpo.sh` (2–3 steps from the SFT adapter) | loss 1.36 → 0.95; adapter 17 MB; loads in `mlx_lm` |
+
+**Two things learned:**
+
+- `mlx_lm.server` ignores `response_format`, so a model's JSON is only as good as its training. Train enough steps, and keep `eval.py`'s valid-JSON rate as a gate.
+- `mlx_lm_lora.train` fuses by default, which writes a full de-quantized model. `dpo.yaml` sets `fuse: false`, so only the adapter is saved.
+
+The tiny model also put people's names in `companies`. The label prompt forbids this, and Claude should leave them out. Even so, check the trained model's `companies` field on the gold set before using it for "know the market parties".

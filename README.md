@@ -2,7 +2,16 @@
 
 A data platform for the Belgian power market, built for Challenge 1 (market intelligence) of the Elia AI hackathon, 9–11 Dec 2026.
 
-Grid Intel collects public market and grid data, both history and near real-time. It stores everything in Postgres, flags anomalies with plain rules, and lets you inspect all of it in a web UI. Every value keeps its source, licence and timestamp. There is **no LLM in this layer yet**. Later phases build on it: a news classifier, a chat assistant, and notifications that cite sources.
+Grid Intel collects public market and grid data, both history and near real-time. It stores everything in Postgres, flags anomalies with plain rules, and lets you inspect all of it in a web UI. Every value keeps its source, licence and timestamp.
+
+On top sits an AI layer (see [docs/AI-PLAN.md](docs/AI-PLAN.md)):
+
+- **Analysts and news scout:** specialist analysts (code) turn each event into numbered, sourced facts, and a news scout ranks the related news.
+- **Writer and verifier:** an LLM writes the briefing, and a verifier drops any sentence whose numbers do not match its sources.
+- **Chat:** a chat assistant answers questions with read-only tools and cites every figure.
+- **Local classifier:** a small model fine-tuned with LoRA on Claude's labels and colleagues' corrections tags news by importance and product. Training is in [training/](training/README.md).
+
+Without any API key the app still runs facts-only.
 
 > Hackathon prototype. This is not an official Elia product. All data is public.
 
@@ -57,8 +66,13 @@ docker compose down -v            # stop and delete all data
   - Table view, and CSV download of the raw values.
 - **Events**: anomaly episodes with rule, start, end, peak and severity. Each event page shows:
   - the data around the event
-  - the news published in that window
+  - the briefing: the written text with its verification result (when an LLM is configured), the analysts' facts with sources, and ranked related news with 👍/👎
 - **News**: every collected news item, filterable by source and scope, with search.
+  - Labels per item: importance and products (from a colleague, Claude or the local model).
+  - "My focus" role filter and a "medium or high importance only" switch.
+  - 👍/👎 per item, and a "New" marker since your last visit.
+- **Ask**: chat. Answers cite sources (`[n]` links with dates), show the tool calls behind them, and are checked for figures without a source. History is kept.
+- **Review**: label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
 - **Sources**:
   - collector job health
   - backfill progress
@@ -117,6 +131,14 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `GET /api/events/{id}` | one event, plus the news published from 24 h before it to 12 h after |
 | `GET /api/news?scope=&source=&q=&before=` | news items, newest first |
 | `GET /api/status` | collector jobs, backfill state, database size |
+| `GET /api/events/{id}/briefing` | analysts' facts, ranked news, written text and verifier report (latest, or facts-only) |
+| `POST /api/events/{id}/briefing` | write a new briefing now (LLM) |
+| `POST /api/chat` | `{messages: [{role, content}], role?}` → answer, cited sources, tool steps, checks |
+| `GET /api/chat/logs` | recent questions and answers |
+| `POST /api/feedback` | `{kind: news\|event_news\|briefing\|chat, target_id, rating: 1\|-1}` |
+| `GET /api/review/queue`, `POST /api/review/{news_id}` | labelling queue; store a colleague's label |
+| `GET /api/ai/status`, `GET /api/ai/stats` | LLM / classifier configuration; label agreement and dataset sizes |
+| `GET /api/ai/training-data?split=train\|valid\|test\|dpo` | JSONL for `mlx_lm.lora` / DPO |
 
 Timestamps are UTC (ISO 8601). Each observation is stamped with the start of its interval. The UI shows Brussels time.
 
@@ -134,6 +156,10 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `events` | anomaly episodes |
 | `collector_runs` | one row per job run; kept for 14 days |
 | `sync_state` | backfill cursors |
+| `news_labels` | one label per news item and labeller (`claude`, `local`, `human`) |
+| `feedback` | 👍/👎 on news, event news, briefings and chat answers |
+| `briefings` | facts, matched news, written text and verifier report per event |
+| `chat_logs` | every question with its answer, sources, tool calls and checks |
 
 Example query: the 20 most expensive quarter-hours of 2026.
 
@@ -153,6 +179,11 @@ ORDER BY value DESC LIMIT 20;
 | `ENTSOE_TOKEN` | empty | enables the ENTSO-E collector |
 | `ANOMALY_*` | see above | rule thresholds |
 | `WEB_PORT`, `DB_PORT` | `8080`, `5433` | host ports |
+| `LLM_PROVIDER` | `auto` | `gemini`, `anthropic` or `none`. `auto` uses Gemini if its key is set, else Claude. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | empty, `gemini-3.8-flash` | Use a key from a Cloud project **with billing**: Gemini's terms allow only paid services for apps used in the EEA. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | empty, `claude-opus-5-5` | chat and briefing alternative; also the teacher that labels news (`LABEL_MODEL`) |
+| `LLM_MAX_CALLS_PER_MIN`, `BRIEFING_LLM_PER_HOUR` | `10`, `6` | spending guards |
+| `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |
 
 ## Development without Docker for the app code
 
@@ -167,7 +198,7 @@ cd ../frontend && npm install && API_PROXY=http://localhost:8000 npm run dev
 
 ## Next steps (planned)
 
-1. Local fine-tuned classifier LLM to tag news items by product, type, importance and stance.
-2. Rank the news in an event's window by relevance, so each alert carries its best sources.
-3. Gemini-based chat assistant whose tools call this API (series, events, news) and cite sources.
-4. Notifications (e-mail or Teams) for critical events.
+1. Teacher labels with Claude, a gold set on `/review`, and the first LoRA run (see `training/README.md`).
+2. Notifications (Teams or e-mail) for verified briefings of critical events, and a weekly digest per role.
+3. Sources on market parties (consultation responses, press releases) for "I meet Company X" questions.
+4. Duplicate detection across languages (embeddings), so the same story in NL, FR and EN counts once.

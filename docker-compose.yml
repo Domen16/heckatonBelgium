@@ -16,6 +16,21 @@ x-backend-env: &backend-env
   ANOMALY_SOLAR_FORECAST_MISS: ${ANOMALY_SOLAR_FORECAST_MISS:-1500}
   ANOMALY_LOAD_FORECAST_MISS: ${ANOMALY_LOAD_FORECAST_MISS:-1000}
   ANOMALY_FCR_PRICE_FACTOR: ${ANOMALY_FCR_PRICE_FACTOR:-2.5}
+  # AI layer (all optional; without keys the app runs facts-only)
+  LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+  ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-medium}
+  LABEL_MODEL: ${LABEL_MODEL:-claude-opus-5-5}
+  LLM_MAX_CALLS_PER_MIN: ${LLM_MAX_CALLS_PER_MIN:-10}
+  BRIEFING_AUTO: ${BRIEFING_AUTO:-1}
+  BRIEFING_LLM_PER_HOUR: ${BRIEFING_LLM_PER_HOUR:-6}
+  CLASSIFIER_URL: ${CLASSIFIER_URL:-}
+  CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-llama3.1:latest}
+  CLASSIFIER_RESPONSE_FORMAT: ${CLASSIFIER_RESPONSE_FORMAT:-json_schema}
+  CLASSIFIER_BATCH: ${CLASSIFIER_BATCH:-20}
 
 services:
   db:
@@ -38,6 +53,8 @@ services:
   api:
     build: ./backend
     environment: *backend-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # local classifier (Ollama / mlx_lm.server) on this machine
     depends_on:
       db:
         condition: service_healthy
@@ -52,6 +69,8 @@ services:
     build: ./backend
     command: ["python", "-m", "app.collector"]
     environment: *backend-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy

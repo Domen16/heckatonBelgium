@@ -36,4 +36,27 @@ SOLAR_FORECAST_MISS = float(_env("ANOMALY_SOLAR_FORECAST_MISS", "1500"))  # MW v
 LOAD_FORECAST_MISS = float(_env("ANOMALY_LOAD_FORECAST_MISS", "1000"))  # MW vs day-ahead forecast
 FCR_PRICE_FACTOR = float(_env("ANOMALY_FCR_PRICE_FACTOR", "2.5"))  # x trailing 30-day median
 
+# ---------------------------------------------------------------- AI layer
+# Writer + chat LLM. "auto": Gemini if GEMINI_API_KEY is set, else Claude if ANTHROPIC_API_KEY is set, else none.
+# Gemini's terms allow only Paid Services (a Cloud project with billing) for apps used by people in the EEA.
+LLM_PROVIDER = _env("LLM_PROVIDER", "auto").lower()
+GEMINI_API_KEY = _env("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-3.8-flash")
+ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY", "").strip()
+ANTHROPIC_MODEL = _env("ANTHROPIC_MODEL", "claude-opus-5-5")
+ANTHROPIC_EFFORT = _env("ANTHROPIC_EFFORT", "medium")
+LLM_MAX_CALLS_PER_MIN = int(_env("LLM_MAX_CALLS_PER_MIN", "10"))
+# Automatic briefings for new serious/critical events (LLM text at most this often; facts-only otherwise).
+BRIEFING_AUTO = _env("BRIEFING_AUTO", "1") == "1"
+BRIEFING_LLM_PER_HOUR = int(_env("BRIEFING_LLM_PER_HOUR", "6"))
+
+# Local classifier: any OpenAI-compatible server (Ollama, mlx_lm.server). Empty = off.
+CLASSIFIER_URL = _env("CLASSIFIER_URL", "").rstrip("/")
+CLASSIFIER_MODEL = _env("CLASSIFIER_MODEL", "llama3.1:latest")
+CLASSIFIER_RESPONSE_FORMAT = _env("CLASSIFIER_RESPONSE_FORMAT", "json_schema")  # json_schema | json_object | none
+CLASSIFIER_BATCH = int(_env("CLASSIFIER_BATCH", "20"))
+
+# Teacher labels (python -m app.ai.label_claude). Uses ANTHROPIC_API_KEY.
+LABEL_MODEL = _env("LABEL_MODEL", "claude-opus-5-5")
+
 LOG_LEVEL = _env("LOG_LEVEL", "INFO")

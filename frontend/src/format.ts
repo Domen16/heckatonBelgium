@@ -32,6 +32,11 @@ export function fmtSpan(seconds: number): string {
   const s = Math.abs(seconds)
   if (s < 90) return `${Math.round(s)} s`
   if (s < 90 * 60) return `${Math.round(s / 60)} min`
+  if (s < 10 * 3600) {
+    const h = Math.floor(s / 3600)
+    const m = Math.round((s % 3600) / 60)
+    return m === 0 ? `${h} h` : m === 60 ? `${h + 1} h` : `${h} h ${m} min`
+  }
   if (s < 36 * 3600) return `${Math.round(s / 3600)} h`
   return `${Math.round(s / 86400)} d`
 }

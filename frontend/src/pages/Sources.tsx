@@ -9,6 +9,7 @@ export default function Sources() {
   const st = usePoll((s) => api.status(s), [], 15000)
   const cat = usePoll((s) => api.series(s), [], 60000)
   const feeds = usePoll((s) => api.newsSources(s), [], 60000)
+  const ai = usePoll((s) => api.aiStatus(s), [], 60000)
   const d = st.data
 
   const backfills = (d?.sync_state ?? []).filter((s) => s.key.startsWith('backfill:'))
@@ -69,6 +70,22 @@ export default function Sources() {
               </tbody>
             </table>
           </div>
+        </Card>
+
+        <Card title="AI layer" foot="Facts, alerts and news ranking work without any model. The LLM only writes briefings and answers chat; the local classifier only labels news.">
+          {ai.data && (
+            <dl className="kv">
+              <dt>Writer and chat LLM</dt>
+              <dd>{ai.data.llm.provider ? <Badge kind="good">{ai.data.llm.provider}: {ai.data.llm.model}</Badge> : <Badge kind="neutral">Off (no GEMINI_API_KEY or ANTHROPIC_API_KEY)</Badge>}</dd>
+              <dt>Local classifier</dt>
+              <dd>{!ai.data.classifier.enabled ? <Badge kind="neutral">Off (CLASSIFIER_URL empty)</Badge>
+                : ai.data.classifier.reachable ? <Badge kind="good">{ai.data.classifier.model} at {ai.data.classifier.url}</Badge>
+                  : <Badge kind="critical">{ai.data.classifier.model}: not reachable at {ai.data.classifier.url}</Badge>}</dd>
+              <dt>Labels</dt><dd>{Object.entries(ai.data.labels).map(([k, v]) => `${k} ${fmtNum(v)}`).join(' · ') || 'none yet'} (<Link to="/review">review</Link>)</dd>
+              <dt>Briefings</dt><dd>{fmtNum(ai.data.briefings.total)} stored, {fmtNum(ai.data.briefings.with_text)} with written text</dd>
+              <dt>Chat questions</dt><dd>{fmtNum(ai.data.chats)}</dd>
+            </dl>
+          )}
         </Card>
 
         <Card title="Historical backfill" foot="Walks backwards from today in 31-day chunks, newest first. Resumes after a restart.">

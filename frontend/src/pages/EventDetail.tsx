@@ -1,8 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../api'
 import TimeChart, { type ChartLine } from '../components/TimeChart'
-import { Card, ErrorNote, NewsRow, QualityBadge, SeverityBadge } from '../components/ui'
+import { BriefingView } from '../components/ai'
+import { Card, ErrorNote, QualityBadge, SeverityBadge } from '../components/ui'
 import { digitsFor, fmtFull, fmtNum, fmtSpan } from '../format'
 import { usePoll } from '../hooks'
 import { slotColor, useThemeVersion } from '../theme'
@@ -26,6 +27,22 @@ export default function EventDetail() {
     [e?.id, win?.[0].getTime()],
   )
   const catalog = usePoll((s) => api.series(s), [])
+  const brief = usePoll((s) => api.briefing(id!, s), [id])
+  const [written, setWritten] = useState<Awaited<ReturnType<typeof api.writeBriefing>> | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [writeError, setWriteError] = useState<string | null>(null)
+  const write = async () => {
+    setWriting(true)
+    setWriteError(null)
+    try {
+      setWritten(await api.writeBriefing(id!))
+    } catch (err) {
+      setWriteError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setWriting(false)
+    }
+  }
+  const b = written?.briefing.event_id === Number(id) ? written.briefing : brief.data?.briefing
   const name = (sid: string) => catalog.data?.series.find((x) => x.id === sid)?.name ?? sid
 
   if (ev.error) return <ErrorNote error={ev.error} />
@@ -74,11 +91,9 @@ export default function EventDetail() {
       </div>
 
       <div style={{ marginTop: 16 }}>
-        <Card title="News published around this time"
-          foot={`All items from ${fmtFull(ev.data!.news_window.start)} to ${fmtFull(ev.data!.news_window.end)}. Energy press, EU institutions and Elia only (general news feeds are left out). Not ranked for relevance yet: that is the next step (classifier).`}>
-          {ev.data!.news.length === 0 && <div className="muted small">No news items in this window (feeds only reach back a few weeks).</div>}
-          <ul className="list">{ev.data!.news.map((n) => <NewsRow key={n.id} n={n} />)}</ul>
-        </Card>
+        <ErrorNote error={brief.error || writeError} />
+        {b ? <BriefingView b={b} llmReady={!!(written?.llm ?? brief.data?.llm)?.provider} onWrite={write} writing={writing} />
+          : !brief.error && <div className="muted small">Running the analysts…</div>}
       </div>
     </>
   )

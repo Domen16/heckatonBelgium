@@ -1,0 +1,22 @@
+# mlx_lm.lora config for the news classifier. Starting points, not tuned values: tune on day 2.
+model: mlx-community/Qwen3-4B-Instruct-2507-4bit   # QLoRA on 4-bit weights; fits in 16 GB
+train: true
+data: data
+fine_tune_type: lora
+num_layers: 16            # LoRA on the top 16 layers
+batch_size: 4
+iters: 600                # ~1.5 epochs for 1,500 examples
+learning_rate: 1e-4
+steps_per_report: 20
+steps_per_eval: 100
+val_batches: 25
+save_every: 200
+adapter_path: adapters
+max_seq_length: 1536      # system prompt + item + label
+mask_prompt: true         # learn only the label JSON, not the prompt
+grad_checkpoint: true
+seed: 7
+lora_parameters:
+  rank: 8
+  scale: 20.0
+  dropout: 0.0

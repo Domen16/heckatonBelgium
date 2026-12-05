@@ -14,6 +14,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import anomalies, config, db
+from .ai import classifier, composer
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
 log = logging.getLogger("collector")
@@ -48,8 +49,9 @@ def main() -> None:
     db.open_pool()
     db.init_schema()
     db.mark_interrupted()
-    log.info("collector starting; backfill from %s, ENTSO-E %s", config.BACKFILL_START.date(),
-             "enabled" if entsoe.enabled() else "disabled (no ENTSOE_TOKEN)")
+    log.info("collector starting; backfill from %s, ENTSO-E %s, classifier %s", config.BACKFILL_START.date(),
+             "enabled" if entsoe.enabled() else "disabled (no ENTSOE_TOKEN)",
+             config.CLASSIFIER_URL or "off")
 
     now = datetime.now(UTC)
     soon = lambda s: now + timedelta(seconds=s)  # noqa: E731  stagger the first runs
@@ -72,6 +74,10 @@ def main() -> None:
     # Anomaly rules: a quick pass over the last days and a full pass over all history
     add("anomalies.recent", lambda: anomalies.run(full=False), minutes=5, first=90)
     add("anomalies.full", lambda: anomalies.run(full=True), hours=1, first=600)
+    # AI layer: local classifier labels new news; briefings for new serious/critical events
+    if classifier.enabled():
+        add("classify.local", classifier.run, minutes=5, first=45)
+    add("briefings.auto", composer.auto, minutes=5, first=180)
     # Backfill (resumable; re-run every 6 h to retry failed chunks)
     if config.ENABLE_BACKFILL:
         add("backfill.elia", lambda: elia.backfill(stop), hours=6, first=30)

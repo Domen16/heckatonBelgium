@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, type NewsItem } from '../api'
-import { Card, ErrorNote, NewsRow } from '../components/ui'
-import { fmtAgo, fmtNum } from '../format'
+import { LabelChips, Thumbs } from '../components/ai'
+import { Card, ErrorNote } from '../components/ui'
+import { fmtAgo, fmtDayTime, fmtNum } from '../format'
 import { usePoll } from '../hooks'
 
 const SCOPES = [
@@ -11,10 +12,41 @@ const SCOPES = [
   { key: 'general', label: 'General news' },
 ]
 
+// "New since your last visit" (novelty control): items fetched after the previous visit to this page.
+const LAST_SEEN = (() => {
+  const prev = Number(localStorage.getItem('news-last-seen') ?? 0)
+  localStorage.setItem('news-last-seen', String(Date.now()))
+  return prev
+})()
+
+function Row({ n, role }: { n: NewsItem; role: string }) {
+  const isNew = LAST_SEEN > 0 && n.fetched_at && new Date(n.fetched_at).getTime() > LAST_SEEN
+  return (
+    <li>
+      {isNew && <span className="tag new">New</span>}{' '}
+      {n.url ? <a className="title" href={n.url} target="_blank" rel="noreferrer noopener">{n.title}</a> : <span className="title">{n.title}</span>}
+      <div className="meta">
+        <span>{n.source}</span>
+        <span>· {n.published_at ? fmtDayTime(n.published_at) : 'no date'}</span>
+        {n.language && <span>· {n.language.toUpperCase()}</span>}
+        {n.companies && n.companies.length > 0 && <span>· {n.companies.join(', ')}</span>}
+      </div>
+      <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+        <LabelChips n={n} />
+        <Thumbs onVote={(r) => api.feedback('news', n.id, r, undefined, role)} />
+      </div>
+      {n.summary && <div className="summary">{n.summary}</div>}
+    </li>
+  )
+}
+
 export default function News() {
   const [scopes, setScopes] = useState<string[]>(['energy', 'regulator', 'tso'])
   const [source, setSource] = useState('')
   const [q, setQ] = useState('')
+  const [role, setRole] = useState(() => localStorage.getItem('role') ?? '')
+  const [important, setImportant] = useState(false)
+  const status = usePoll((s) => api.aiStatus(s), [])
   const [qDebounced, setQDebounced] = useState('')
   const [more, setMore] = useState<NewsItem[]>([])
   const [nextBefore, setNextBefore] = useState<string | null>(null)
@@ -24,8 +56,10 @@ export default function News() {
     return () => window.clearTimeout(t)
   }, [q])
 
-  const params = { limit: 50, scope: scopes.join(',') || undefined, source: source || undefined, q: qDebounced || undefined }
-  const news = usePoll((s) => api.news(params, s), [scopes.join(','), source, qDebounced], 120000)
+  useEffect(() => { localStorage.setItem('role', role) }, [role])
+  const params = { limit: 50, scope: scopes.join(',') || undefined, source: source || undefined, q: qDebounced || undefined,
+    role: role || undefined, min_importance: important ? 'medium' : undefined }
+  const news = usePoll((s) => api.news(params, s), [scopes.join(','), source, qDebounced, role, important], 120000)
   const sources = usePoll((s) => api.newsSources(s), [], 300000)
 
   useEffect(() => {
@@ -48,7 +82,7 @@ export default function News() {
       <div className="page-head">
         <div>
           <h1>News</h1>
-          <p>Items from open RSS/Atom feeds and Elia's open-data announcements, polled every 15 minutes. Feeds only carry recent items, so the archive grows from the day the collector started. Relevance scoring comes later.</p>
+          <p>Items from open RSS/Atom feeds and Elia's open-data announcements, polled every 15 minutes. Each item is labelled for importance and product (by a colleague, Claude or the local model, in that order of trust). Pick your focus to see only what matters for your products; 👍/👎 teaches the classifier.</p>
         </div>
       </div>
       <div className="grid side">
@@ -74,10 +108,18 @@ export default function News() {
             ))}
             <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="Search titles and summaries…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
+          <div className="toolbar">
+            <select className="input" value={role} onChange={(e) => setRole(e.target.value)} aria-label="My focus">
+              <option value="">All products</option>
+              {Object.entries(status.data?.roles ?? {}).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <span className={`chip ${important ? 'on' : ''}`} onClick={() => setImportant((v) => !v)} role="button" tabIndex={0}>Medium or high importance only</span>
+            {(role || important) && <span className="small muted">Only labelled items are shown with these filters.</span>}
+          </div>
           <ErrorNote error={news.error} />
           <Card title={source || 'All sources'}>
             {items.length === 0 && !news.loading && <div className="muted small">No items match.</div>}
-            <ul className="list">{items.map((n) => <NewsRow key={n.id} n={n} />)}</ul>
+            <ul className="list">{items.map((n) => <Row key={n.id} n={n} role={role} />)}</ul>
             {nextBefore && <div style={{ marginTop: 12 }}><button className="btn" onClick={loadMore}>Load older</button></div>}
           </Card>
         </div>

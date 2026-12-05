@@ -21,3 +21,8 @@ dist/
 # keep challenge documents and private material out of the repo
 *.pdf
 *.docx
+
+# training artefacts (regenerate with training/get_data.sh and train.sh)
+training/data/
+training/data_dpo/
+training/adapters*/

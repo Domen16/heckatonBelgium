@@ -11,12 +11,16 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
+from pydantic import BaseModel, Field
 
 from . import anomalies, catalog, config, db
+from .ai import chat, classifier, composer, dataset, llm, newsmatch, taxonomy
 from .sources import entsoe, news
 
 UTC = timezone.utc
@@ -229,29 +233,47 @@ def event(event_id: int):
 
 @app.get("/api/news")
 def news_items(limit: int = Query(50, ge=1, le=500), before: str | None = None, source: str | None = None,
-               scope: str | None = None, q: str | None = None, start: str | None = None, end: str | None = None):
+               scope: str | None = None, q: str | None = None, start: str | None = None, end: str | None = None,
+               role: str | None = None, min_importance: str | None = None):
+    """News, newest first, with the best available label (human > Claude > local classifier).
+    role filters on the products a role follows; min_importance on the label."""
     conds, params = [], {"limit": limit}
     if before:
-        conds.append("published_at < %(before)s")
+        conds.append("n.published_at < %(before)s")
         params["before"] = _time(before, datetime.now(UTC))
     if source:
-        conds.append("source = ANY(%(source)s)")
+        conds.append("n.source = ANY(%(source)s)")
         params["source"] = source.split(",")
     if scope:
-        conds.append("scope = ANY(%(scope)s)")
+        conds.append("n.scope = ANY(%(scope)s)")
         params["scope"] = scope.split(",")
     if q:
-        conds.append("(title ILIKE %(q)s OR summary ILIKE %(q)s)")
+        conds.append("(n.title ILIKE %(q)s OR n.summary ILIKE %(q)s)")
         params["q"] = f"%{q}%"
     if start:
-        conds.append("published_at >= %(start)s")
+        conds.append("n.published_at >= %(start)s")
         params["start"] = _time(start, datetime.now(UTC))
     if end:
-        conds.append("published_at < %(end)s")
+        conds.append("n.published_at < %(end)s")
         params["end"] = _time(end, datetime.now(UTC))
+    if role:
+        if role not in taxonomy.ROLES:
+            raise HTTPException(400, f"unknown role; one of {', '.join(taxonomy.ROLES)}")
+        conds.append("lab.products && %(products)s")
+        params["products"] = taxonomy.ROLES[role]["products"]
+    if min_importance:
+        if min_importance not in taxonomy.IMPORTANCE[:3]:
+            raise HTTPException(400, "min_importance: high, medium or low")
+        conds.append("lab.importance = ANY(%(imp)s)")
+        params["imp"] = taxonomy.IMPORTANCE[:taxonomy.IMPORTANCE.index(min_importance) + 1]
     where = f"WHERE {' AND '.join(conds)}" if conds else ""
-    rows = _rows(f"""SELECT id, source, url, title, summary, language, scope, published_at, fetched_at
-                     FROM news_items {where} ORDER BY published_at DESC NULLS LAST, id DESC LIMIT %(limit)s""", params)
+    rows = _rows(f"""SELECT n.id, n.source, n.url, n.title, n.summary, n.language, n.scope, n.published_at, n.fetched_at,
+                            lab.labeler, lab.importance, lab.products, lab.item_type, lab.markets, lab.companies,
+                            (SELECT sum(rating) FROM feedback f WHERE f.kind = 'news' AND f.target_id = n.id) AS votes
+                     FROM news_items n
+                     LEFT JOIN LATERAL (SELECT * FROM news_labels l WHERE l.news_id = n.id
+                                        ORDER BY {newsmatch.LABEL_PRIORITY} LIMIT 1) lab ON true
+                     {where} ORDER BY n.published_at DESC NULLS LAST, n.id DESC LIMIT %(limit)s""", params)
     return {"items": rows, "next_before": rows[-1]["published_at"] if len(rows) == limit else None}
 
 
@@ -290,3 +312,135 @@ def status():
             "config": {"backfill_start": config.BACKFILL_START, "price_zones": config.PRICE_ZONES,
                        "fcr_backfill_days": config.FCR_BACKFILL_DAYS, "entsoe_enabled": entsoe.enabled(),
                        "user_agent": config.USER_AGENT}}
+
+
+# ---------------------------------------------------------------- AI layer
+
+@app.get("/api/ai/status")
+def ai_status():
+    """Which LLM and local classifier are configured, and label counts."""
+    with db.pool.connection() as conn:
+        labels = dict(conn.execute("SELECT labeler, count(*) FROM news_labels GROUP BY labeler").fetchall())
+        briefings = conn.execute("SELECT count(*), count(*) FILTER (WHERE narrative IS NOT NULL) FROM briefings").fetchone()
+        chats = conn.execute("SELECT count(*) FROM chat_logs").fetchone()[0]
+    return {"llm": llm.describe(), "classifier": classifier.status(), "labels": labels,
+            "briefings": {"total": briefings[0], "with_text": briefings[1]}, "chats": chats,
+            "roles": {k: v["label"] for k, v in taxonomy.ROLES.items()},
+            "taxonomy": {"importance": taxonomy.IMPORTANCE, "products": taxonomy.PRODUCTS, "item_types": taxonomy.ITEM_TYPES,
+                         "markets": taxonomy.MARKETS, "stances": taxonomy.STANCES}}
+
+
+@app.get("/api/ai/stats")
+def ai_stats():
+    """Label counts, agreement between labellers (local vs Claude vs human), dataset splits, feedback."""
+    return dataset.stats()
+
+
+@app.get("/api/ai/training-data")
+def training_data(split: Literal["train", "valid", "test", "dpo"]):
+    """JSONL for the LoRA trainer (mlx_lm.lora chat format) or DPO pairs. Public news + labels only."""
+    return StreamingResponse(dataset.export(split), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="{split}.jsonl"'})
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+    role: str | None = None
+
+
+@app.post("/api/chat")
+def chat_endpoint(req: ChatRequest):
+    """Ask a question. The assistant calls read-only tools and cites a source for every figure."""
+    try:
+        return chat.ask([m.model_dump() for m in req.messages], req.role)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.get("/api/chat/logs")
+def chat_logs(limit: int = Query(30, ge=1, le=200)):
+    return {"items": _rows("""SELECT c.id, c.created_at, c.question, c.answer, c.provider, c.model, c.ms, c.error, c.checks,
+                                     (SELECT sum(rating) FROM feedback f WHERE f.kind = 'chat' AND f.target_id = c.id) AS votes
+                              FROM chat_logs c ORDER BY c.created_at DESC LIMIT %s""", (limit,))}
+
+
+@app.get("/api/events/{event_id}/briefing")
+def event_briefing(event_id: int):
+    """Latest briefing: analysts' facts, ranked news and (if an LLM is configured) the verified text."""
+    b = composer.latest(event_id)
+    if b is None:
+        raise HTTPException(404, "event not found")
+    return {"briefing": b, "llm": llm.describe()}
+
+
+@app.post("/api/events/{event_id}/briefing")
+def event_briefing_new(event_id: int):
+    """Write a new briefing now (uses the LLM when configured)."""
+    if composer.load_event(event_id) is None:
+        raise HTTPException(404, "event not found")
+    b = composer.compose(event_id, trigger="manual", use_llm=True, store=llm.get() is not None)
+    return {"briefing": b, "llm": llm.describe()}
+
+
+class FeedbackIn(BaseModel):
+    kind: Literal["news", "event_news", "briefing", "chat"]
+    target_id: int
+    context_id: int | None = None
+    rating: Literal[1, -1]
+    comment: str | None = Field(None, max_length=2000)
+    role: str | None = Field(None, max_length=40)
+
+
+@app.post("/api/feedback")
+def feedback(f: FeedbackIn):
+    with db.pool.connection() as conn:
+        fid = conn.execute("""INSERT INTO feedback (kind, target_id, context_id, rating, comment, role)
+                              VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+                           (f.kind, f.target_id, f.context_id, f.rating, f.comment, f.role)).fetchone()[0]
+    return {"id": fid}
+
+
+@app.get("/api/review/queue")
+def review_queue(mode: Literal["disagree", "unreviewed", "random"] = "disagree", limit: int = Query(20, ge=1, le=100)):
+    """Items for a colleague to label. 'disagree' first shows items where the local model and Claude differ."""
+    base = """SELECT n.id, n.source, n.url, n.title, n.summary, n.language, n.scope, n.published_at,
+                     coalesce(jsonb_object_agg(l.labeler, to_jsonb(l) - 'news_id') FILTER (WHERE l.labeler IS NOT NULL), '{}') AS labels
+              FROM news_items n LEFT JOIN news_labels l ON l.news_id = n.id
+              WHERE NOT EXISTS (SELECT 1 FROM news_labels h WHERE h.news_id = n.id AND h.labeler = 'human')
+              GROUP BY n.id"""
+    if mode == "disagree":
+        sql = f"""SELECT * FROM ({base}) x WHERE labels ? 'local' AND labels ? 'claude'
+                  AND (labels->'local'->>'importance' = 'none') <> (labels->'claude'->>'importance' = 'none')
+                  ORDER BY published_at DESC LIMIT %s"""
+    elif mode == "unreviewed":
+        sql = f"SELECT * FROM ({base}) x WHERE scope <> 'general' ORDER BY published_at DESC NULLS LAST LIMIT %s"
+    else:
+        sql = f"SELECT * FROM ({base}) x ORDER BY random() LIMIT %s"
+    return {"items": _rows(sql, (limit,))}
+
+
+class LabelIn(BaseModel):
+    importance: str
+    products: list[str] = []
+    item_type: str = "other"
+    markets: list[str] = []
+    companies: list[str] = []
+    stance: str = "no position"
+
+
+@app.post("/api/review/{news_id}")
+def review_save(news_id: int, label: LabelIn):
+    """Store a colleague's label. Human labels override Claude and the local model everywhere."""
+    if not _rows("SELECT 1 AS ok FROM news_items WHERE id = %s", (news_id,)):
+        raise HTTPException(404, "news item not found")
+    try:
+        lab = taxonomy.normalise(label.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    classifier.store(news_id, "human", None, lab)
+    return {"ok": True, "label": lab}

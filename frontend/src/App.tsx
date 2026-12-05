@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { api } from './api'
 import { useNow, usePoll } from './hooks'
+import Ask from './pages/Ask'
 import EventDetail from './pages/EventDetail'
 import Events from './pages/Events'
 import Explorer from './pages/Explorer'
 import Live from './pages/Live'
 import News from './pages/News'
+import Review from './pages/Review'
 import Sources from './pages/Sources'
 import { getThemeChoice, setThemeChoice, type ThemeChoice } from './theme'
 
@@ -43,6 +45,8 @@ export default function App() {
           <NavLink to="/explore">Explorer</NavLink>
           <NavLink to="/events">Events</NavLink>
           <NavLink to="/news">News</NavLink>
+          <NavLink to="/ask">Ask</NavLink>
+          <NavLink to="/review">Review</NavLink>
           <NavLink to="/sources">Sources</NavLink>
         </nav>
         <span className="spacer" />
@@ -56,6 +60,8 @@ export default function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/events/:id" element={<EventDetail />} />
           <Route path="/news" element={<News />} />
+          <Route path="/ask" element={<Ask />} />
+          <Route path="/review" element={<Review />} />
           <Route path="/sources" element={<Sources />} />
           <Route path="*" element={<p>Page not found.</p>} />
         </Routes>

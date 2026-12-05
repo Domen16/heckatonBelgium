@@ -79,3 +79,68 @@ CREATE TABLE IF NOT EXISTS sync_state (
     info       TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ------------------------------------------------------------------ AI layer
+
+-- Labels per news item, one row per labeller: 'claude' (teacher), 'local' (fine-tuned classifier), 'human' (reviewer).
+CREATE TABLE IF NOT EXISTS news_labels (
+    news_id    BIGINT NOT NULL REFERENCES news_items(id) ON DELETE CASCADE,
+    labeler    TEXT NOT NULL,              -- claude | local | human
+    model      TEXT,
+    importance TEXT NOT NULL,              -- high | medium | low | none
+    products   TEXT[] NOT NULL DEFAULT '{}',
+    item_type  TEXT,
+    markets    TEXT[] NOT NULL DEFAULT '{}',
+    companies  TEXT[] NOT NULL DEFAULT '{}',
+    stance     TEXT,
+    reason     TEXT,
+    latency_ms INT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (news_id, labeler)
+);
+CREATE INDEX IF NOT EXISTS news_labels_labeler_idx ON news_labels (labeler, created_at DESC);
+
+-- Thumbs up/down and comments from colleagues: on news relevance, briefings and chat answers.
+CREATE TABLE IF NOT EXISTS feedback (
+    id         BIGSERIAL PRIMARY KEY,
+    kind       TEXT NOT NULL,              -- news | event_news | briefing | chat
+    target_id  BIGINT NOT NULL,
+    context_id BIGINT,                     -- e.g. the event id for event_news
+    rating     SMALLINT NOT NULL,          -- +1 / -1
+    comment    TEXT,
+    role       TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS feedback_target_idx ON feedback (kind, target_id);
+
+-- Event briefings: facts from the analysts, matched news, the writer's text and the verifier's checks.
+CREATE TABLE IF NOT EXISTS briefings (
+    id         BIGSERIAL PRIMARY KEY,
+    event_id   BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    trigger    TEXT NOT NULL,              -- auto | manual
+    provider   TEXT,                       -- gemini | anthropic | NULL (facts only)
+    model      TEXT,
+    facts      JSONB NOT NULL,
+    news       JSONB NOT NULL,
+    narrative  JSONB,
+    checks     JSONB,
+    error      TEXT,
+    ms         INT
+);
+CREATE INDEX IF NOT EXISTS briefings_event_idx ON briefings (event_id, created_at DESC);
+
+-- Chat history: question, answer, the sources it cited and the tool calls it made.
+CREATE TABLE IF NOT EXISTS chat_logs (
+    id         BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    question   TEXT NOT NULL,
+    answer     TEXT,
+    sources    JSONB,
+    steps      JSONB,
+    checks     JSONB,
+    provider   TEXT,
+    model      TEXT,
+    ms         INT,
+    error      TEXT
+);
