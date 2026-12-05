@@ -799,3 +799,93 @@ def company_watch(cid: int, body: CompanyWatchIn, user=Depends(current_user), co
                        (user["username"], body.name or f"Company: {c['name']}", [cid], body.min_severity,
                         body.channel, body.timing)).fetchone()["id"]
     return {"watch_id": wid, "company": c["name"], "alerts_delivered": _deliver(conn)}
+
+
+# ------------------------------------------------------------------ company positions + pre-meeting briefings (24)
+class CompanyIn(BaseModel):
+    name: str = Field(description="the organisation's name (companies only, never people)")
+    country: str | None = None
+    description: str | None = None
+
+
+class CompanySourceIn(BaseModel):
+    url: str = Field(description="its own news / press / position-paper page or feed")
+    kind: Literal["portal", "news", "press", "consultation", "positions"]
+    publisher: str | None = None
+    dry_run: bool = True
+
+
+class MeetingBriefIn(BaseModel):
+    topic: str | None = Field(default=None, description="the meeting topic, e.g. aFRR, flexibility, network tariffs")
+
+
+@app.post("/companies", tags=["companies"], status_code=201,
+          summary="Add a company to follow (needs 'propose'). Returns its id; then add its pages")
+def company_add(body: CompanyIn, user=Depends(current_user), conn=Depends(db)):
+    cid = conn.execute("SELECT add_company(%s, %s, %s, %s) AS id",
+                       (user["username"], body.name, body.country, body.description)).fetchone()["id"]
+    return {"id": cid, "name": body.name}
+
+
+@app.get("/companies/{cid}/sources", tags=["companies"],
+         summary="The company's own pages we follow, with their registry status (proposed / approved ...)")
+def company_sources(cid: int, user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute("""SELECT id, registry_id, kind, name, publisher, type, start_url, status, documents,
+                                  added_by, at FROM company_source_links WHERE company_id = %s ORDER BY id""",
+                        (cid,)).fetchall()
+
+
+@app.post("/companies/{cid}/sources", tags=["companies"],
+          summary="Add one of the company's pages: the onboarding check runs (domain fence, robots.txt, type, "
+                  "preview). dry_run=false writes a PROPOSED source tied to the company; someone else approves it")
+def company_source_add(cid: int, body: CompanySourceIn, user=Depends(require("onboard")), conn=Depends(db)):
+    c = conn.execute("SELECT name FROM companies WHERE id = %s", (cid,)).fetchone()
+    if not c:
+        raise HTTPException(404, "Not a tracked company (see GET /companies)")
+    from collector import company as cc
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cc.link(Namespace(company=c["name"], url=body.url, kind=body.kind, publisher=body.publisher,
+                                 name=None, by=user["username"], dry_run=body.dry_run))
+    sid = None
+    if code == 0 and not body.dry_run:
+        r = conn.execute("""SELECT registry_id FROM company_source_links WHERE company_id = %s AND start_url = %s
+                            ORDER BY id DESC LIMIT 1""", (cid, body.url)).fetchone()
+        sid = r and r["registry_id"]
+    return {"ok": code == 0, "dry_run": body.dry_run, "registry_id": sid, "log": out.getvalue().splitlines()}
+
+
+@app.get("/companies/{cid}/positions", tags=["companies"],
+         summary="Verified positions: topic, stance, statement, exact quote, source, dates (newest first)")
+def company_positions(cid: int, topic: str | None = None, user=Depends(require("read"))):
+    from agent import positions as po
+    with _llm_conn() as conn:
+        return po.positions(conn, cid, topic)
+
+
+@app.post("/companies/{cid}/briefing", tags=["companies"], status_code=201,
+          summary="Pre-meeting briefing for this company and topic (LLM about $0.001; every line sourced)")
+def company_briefing(cid: int, body: MeetingBriefIn, user=Depends(require("ask")), conn=Depends(db)):
+    c = conn.execute("SELECT name FROM companies WHERE id = %s", (cid,)).fetchone()
+    if not c:
+        raise HTTPException(404, "Not a tracked company (see GET /companies)")
+    from agent import positions as po
+    with _llm_conn() as lconn:
+        return po.brief(lconn, user["username"], c["name"], body.topic)
+
+
+@app.get("/meeting-briefs", tags=["companies"], summary="My pre-meeting briefings (newest first)")
+def meeting_briefs(user=Depends(current_user), conn=Depends(db)):
+    return conn.execute("""SELECT b.id, b.created_at, b.company_id, e.name AS company, b.topic, b.cost_usd
+                           FROM meeting_briefs b JOIN entities e ON e.id = b.company_id
+                           WHERE b.owner = %s ORDER BY b.id DESC LIMIT 100""", (user["username"],)).fetchall()
+
+
+@app.get("/meeting-briefs/{bid}", tags=["companies"],
+         summary="One briefing: Markdown, sentences (text + sources + verdict) and what the checks removed")
+def meeting_brief(bid: int, user=Depends(current_user), conn=Depends(db)):
+    b = conn.execute("""SELECT b.*, e.name AS company FROM meeting_briefs b JOIN entities e ON e.id = b.company_id
+                        WHERE b.id = %s AND b.owner = %s""", (bid, user["username"])).fetchone()
+    if not b:
+        raise HTTPException(404, "No such briefing of yours")
+    return b

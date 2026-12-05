@@ -125,6 +125,21 @@ def main() -> int:
                             s, p, 200))
     s, p = call("GET", "/companies/999999", tok["chloe"])
     results.append(step("a bubble that is not a company -> 404", s, p, 404))
+    s, d = call("POST", "/companies", tok["chloe"], {"name": "Smoke Test Energy NV"})
+    results.append(step("chloe (viewer) adds a company -> refused", s, d, 403))
+    s, d = call("GET", "/companies", tok["ana"])
+    sm = next((c for c in d if c["name"] == "smartEn"), None) if isinstance(d, list) else None
+    if sm:
+        s, d = call("GET", f"/companies/{sm['id']}/sources", tok["ana"])
+        results.append(step(f"smartEn sources: {[(x['kind'], x['status']) for x in d] if isinstance(d, list) else d}",
+                            s, d, 200))
+        s, d = call("GET", f"/companies/{sm['id']}/positions", tok["ana"])
+        results.append(step(f"smartEn verified positions: {len(d) if isinstance(d, list) else d}", s, d, 200))
+        s, d = call("POST", f"/companies/{sm['id']}/sources", tok["chloe"],
+                    {"url": "https://smarten.eu/news/feed/", "kind": "news"})
+        results.append(step("chloe (viewer) adds a company page -> refused", s, d, 403))
+    s, d = call("GET", "/meeting-briefs", tok["ana"])
+    results.append(step(f"ana's meeting briefs: {len(d) if isinstance(d, list) else d}", s, d, 200))
     s, d = call("GET", "/changes?rule=graph_fact&limit=1", tok["ana"])
     if isinstance(d, list) and d:
         s, c = call("GET", f"/changes/{d[0]['id']}", tok["ana"])
