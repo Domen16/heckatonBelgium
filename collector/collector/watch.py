@@ -54,6 +54,8 @@ def matches(w: dict, c: dict, doc_text: str) -> str | None:
         return "region"
     if w["products"] and not set(w["products"]) & set(c["products"]):
         return "product"
+    if w.get("companies") and not set(w["companies"]) & c.get("_entities", set()):
+        return "not about a watched company"
     if w["topics"] and c["rule"] in TOPIC_RULES:
         text = f"{c['title'] or ''} {doc_text}"
         low, words = text.lower(), f" {norm(text)} "
@@ -74,7 +76,7 @@ def matches(w: dict, c: dict, doc_text: str) -> str | None:
 
 def deliver(conn) -> int:
     """Match every active watch against every change; new matches become notifications."""
-    cols = ["id", "owner", "name", "min_severity", "channel", "timing", "overrides", *FIELDS]
+    cols = ["id", "owner", "name", "min_severity", "channel", "timing", "overrides", "companies", *FIELDS]
     watches = [dict(zip(cols, r)) for r in conn.execute(f"SELECT {', '.join(cols)} FROM watches WHERE active")]
     for w in watches:      # "CREG" also means "Commissie voor de Regulering van de Elektriciteit en het Gas", etc.
         w["_publishers"] = {norm(p) for p in other_names(conn, w["publishers"])}
@@ -83,6 +85,8 @@ def deliver(conn) -> int:
              "supersedes"]
     # approved_changes = the latest version of each change, from sources approved right now
     changes = [dict(zip(ccols, r)) for r in conn.execute(f"SELECT {', '.join(ccols)} FROM approved_changes ORDER BY id")]
+    if any(w["companies"] for w in watches):
+        _change_entities(conn, changes)
     earlier = {(w, c): read for w, c, read in conn.execute(
         "SELECT watch_id, change_id, read_at FROM notifications WHERE change_id = ANY(%s)",
         ([c["supersedes"] for c in changes if c["supersedes"]],))}
@@ -123,6 +127,42 @@ def deliver(conn) -> int:
                                   watch_id=w["id"], change_id=c["id"])
                 print(f"  -> {w['owner']} via {r['target']}: {r['status']} ({r['detail']})")
     return new
+
+
+def _change_entities(conn, changes: list[dict]) -> None:
+    """Which graph bubbles (companies, regulators, ...) each change is about, for company watches:
+    a graph fact -> both ends of its lines; a document -> what the graph read in it; data -> lines built from it."""
+    rel = {}
+    for cid, ids in conn.execute("""SELECT id, baseline->'relation_ids' FROM approved_changes
+                                    WHERE rule = 'graph_fact' AND id = ANY(%s)""", ([c["id"] for c in changes],)):
+        rel[cid] = [int(x) for x in (ids or [])]
+    by_rel = {r: {s, o} for r, s, o in conn.execute(
+        "SELECT id, subject_cid, object_cid FROM graph_lines WHERE id = ANY(%s)", ([x for v in rel.values() for x in v],))}
+    by_src: dict = {}
+    for sid, s_, o in conn.execute("""SELECT source_id, subject_cid, object_cid FROM graph_lines
+                                      WHERE source_id = ANY(%s)""", ([s for c in changes for s in c["source_ids"]],)):
+        by_src.setdefault(sid, set()).update((s_, o))
+    by_chg: dict = {}
+    for chg, s_, o in conn.execute("SELECT change_id, subject_cid, object_cid FROM graph_lines WHERE change_id = ANY(%s)",
+                                   ([c["id"] for c in changes],)):
+        by_chg.setdefault(chg, set()).update((s_, o))
+    for c in changes:
+        ents = set().union(*(by_rel.get(r, set()) for r in rel.get(c["id"], [])))
+        if c["rule"] in DOC_RULES:
+            ents |= set().union(*(by_src.get(s, set()) for s in c["source_ids"]))
+        ents |= by_chg.get(c["id"], set())
+        c["_entities"] = ents
+
+
+def company_ids(conn, names: list[str]) -> tuple[list[int], list[str]]:
+    """Tracked companies (companies view) by any of their names -> (ids, names not found)."""
+    ids, missing = [], []
+    for n in names:
+        row = conn.execute("""SELECT c.id FROM companies c WHERE c.id IN (
+                                  SELECT canonical_entity(entity_id) FROM entity_aliases WHERE alias_norm = %s)
+                              OR lower(c.name) = lower(%s) LIMIT 1""", (norm(n), n)).fetchone()
+        (ids.append(row[0]) if row else missing.append(n))
+    return ids, missing
 
 
 def alert_message(w: dict, c: dict, is_fix: bool, srcs: dict) -> channels.Message:
@@ -181,14 +221,19 @@ def create(args) -> int:
             print(f"REFUSED: {', '.join(bad)} is not an approved source. Approved: {', '.join(sorted(approved))}.\n"
                   f"To get a new source, propose it: python -m collector onboard <url> --as {args.by} ...")
             return 1
+        companies, missing = company_ids(conn, _csv(args.company) or [])
+        if missing:
+            print(f"REFUSED: not a tracked company: {', '.join(missing)} (see: python -m agent companies list)")
+            return 1
         unknown = [r for r in w["rules"] if r not in {x[0] for x in conn.execute("SELECT name FROM change_rules")}]
         if unknown:
             print(f"unknown rule(s): {unknown}"); return 1
         wid = conn.execute(f"""INSERT INTO watches (owner, name, template, {', '.join(FIELDS)}, overrides, min_severity,
-                                                    channel, timing)
-                               VALUES (%s,%s,%s,{', '.join(['%s'] * len(FIELDS))},%s,%s,%s,%s) RETURNING id""",
+                                                    channel, timing, companies)
+                               VALUES (%s,%s,%s,{', '.join(['%s'] * len(FIELDS))},%s,%s,%s,%s,%s) RETURNING id""",
                            (args.by.lower(), args.name, args.from_template, *[w[f] for f in FIELDS], Jsonb(overrides),
-                            args.min_severity or t.get("min_severity", "notable"), args.channel, args.timing)).fetchone()[0]
+                            args.min_severity or t.get("min_severity", "notable"), args.channel, args.timing,
+                            companies)).fetchone()[0]
         conn.commit()
         n = deliver(conn)
         print(f"created watch {wid} for {args.by}: '{args.name}'  ({n} existing change(s) delivered to feeds)")
@@ -278,6 +323,7 @@ def add_parser(sub) -> None:
     c.add_argument("--price-below", type=float, help="negative prices: only lows at or below this")
     c.add_argument("--imbalance-above", type=float, help="imbalance extremes: only |MW| at or above this")
     c.add_argument("--min-severity", choices=list(SEVERITY))
+    c.add_argument("--company", help="comma list of tracked companies (any of their names): only changes about them")
     c.add_argument("--channel", default="feed", choices=["feed", "log", "email", "teams", "whatsapp"])
     c.add_argument("--timing", default="instant", choices=["instant", "daily", "weekly"])
     c.set_defaults(func=create)

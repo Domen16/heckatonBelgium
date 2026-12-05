@@ -114,6 +114,18 @@ def main() -> int:
     s, d = call("POST", "/users/onboard", tok["bram"], {"username": "zz-test", "pack": "exec"})
     results.append(step("bram (not an admin) onboards a user -> refused", s, d, 403))
 
+    # companies
+    s, d = call("GET", "/companies", tok["chloe"])
+    results.append(step(f"companies: {len(d)} tracked, e.g. {[c['name'] for c in d[:4]] if isinstance(d, list) else d}",
+                        s, d, 200))
+    ec = next((c for c in d if c["name"] == "E-Control"), None) if isinstance(d, list) else None
+    if ec:
+        s, p = call("GET", f"/companies/{ec['id']}", tok["chloe"])
+        results.append(step(f"E-Control profile: {len(p.get('lines', []))} facts, {len(p.get('alerts', []))} alerts",
+                            s, p, 200))
+    s, p = call("GET", "/companies/999999", tok["chloe"])
+    results.append(step("a bubble that is not a company -> 404", s, p, 404))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",

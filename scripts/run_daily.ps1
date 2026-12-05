@@ -8,6 +8,8 @@
 #   1 collect   fetch approved sources (Elia data, CREG/ACER pages)                     free
 #   2 graph     read NEW document parts into the knowledge graph (verified lines)       LLM
 #   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
+#   3b companies type new organisation bubbles (company / public body / group ...); roles are flagged,
+#               never people                                                            LLM only for unclear names
 #   4 detect    find changes ONCE for everyone (prices, documents, new graph facts)
 #               and deliver them to matching watches (feeds; email/Teams are stubs)     free
 #   5 digests   a verified one-page briefing for each watch that is due                 LLM
@@ -65,6 +67,7 @@ if ($SkipCollect) {
 Invoke-Step "2 graph"   "agent"     "graph build" $true
 if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }
+Invoke-Step "3b companies" "agent"   ("companies classify" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "4 detect"  "collector" "detect --quiet" $false
 Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
 

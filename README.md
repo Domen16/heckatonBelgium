@@ -568,6 +568,40 @@ How onboarding stays safe:
 
 **Digest fix found with Rita's example.** The small writer model often left out the exact quote that a document headline needs, so the checks removed every headline and the page was empty. For a verified graph fact, the code now adds that fact's verified quote when the model gives none. The quote is exact by construction, and the citation check and the verifier still judge the whole sentence. Rita's weekly briefing now has 2 verified headlines: the E-Control fine and ACER's consultation open until 17 December.
 
+## Company tracking: companies only, never people (Domen, 2026-12-05)
+
+Migration `23_companies.sql` and `agent/agent/companies.py`.
+
+The graph's organisation bubbles were a mix: companies, but also countries, groups ("households"), sites ("Doel 3") and a role ("managing director of a balancing service provider"). Each one now gets a type, stored in `org_types` (append-only, with who decided and why):
+- **By code where certain:** TSOs are companies, regulators are public bodies, countries are places, and roles are `person_or_role`.
+- **By the small model otherwise.** It only suggests, with a reason, and a person can overrule it later (method `review`).
+
+First run: 8 companies (Elia, TenneT, 50Hertz, Eustream, APG, Fluxys Belgium, Fluxys hydrogen SA, AEGIS), 8 public bodies, 22 groups, 6 places, 2 assets, 3 publications, and 1 role flagged. Cost under $0.001.
+
+**Never people.** A person or a role at a company is flagged `person_or_role` and leaves the graph. The event stays, told about the company: "E-Control fines a balancing service provider". The quote is still the source's own words.
+
+- **Profile:** other names, verified facts (quote, link, dates), the documents that mention it, alerts about it, and how many people watch it.
+- **Watch this company:** a watch with a `companies` filter gets only changes about those bubbles: graph facts, documents the graph read them in, and data alerts built about them. A company with no facts yet can be watched; its first verified fact becomes an alert.
+
+```powershell
+docker compose run --rm agent companies classify          # also step 3b of scripts\run_daily.ps1
+docker compose run --rm agent companies list
+docker compose run --rm agent companies show "E-Control"
+docker compose run --rm collector watch create --as rita --name "Company: E-Control" --company "E-Control Austria"
+```
+
+API: `GET /companies`, `GET /companies/{id}`, `POST /companies/{id}/watch`.
+
+Two fixes found on the way:
+- **Graph alerts keep a stable key.** It is now the group's first line among all its lines, flagged ones included. Without that, flagging the role raised the E-Control fine a second time instead of correcting it. That one duplicate (change 63) has a correcting row marking it as a duplicate of 64, lowered to info, and is kept for the audit trail.
+- **Alert quotes come from all the group's verified lines,** so the fine alert keeps "€150,000".
+
+**regelleistung.net (auction results), proposed as source 30, NOT approved:**
+- No documented API or data feed: the data centre is a JavaScript app, and a guessed export address answered HTTP 400.
+- The imprint says reusing its content "requires prior written permission from the German TSOs". No open-data licence is named.
+- The brief lists the source family, but this licence point needs a person to decide (Domen / Elia) before anything is collected. It also needs a collector for its export files (onboarding v2).
+- The onboarding agent now reports an error page (400, 403, …) as a finding instead of crashing.
+
 ## Corrections to changes (Domen, 2026-12-05)
 
 Changes stay append-only. When a known event now reads differently (wording, severity, values), `detect` adds a CORRECTING row:

@@ -228,7 +228,13 @@ def run(args) -> int:
     print(f"  terms/legal links found: {len(report['terms_links'])}"
           + "".join(f"\n     - {t.get('text') or ''} {t.get('url') or t.get('note')}" for t in report["terms_links"]))
 
-    resp = web.get(url, allowed_domains=domains)
+    try:
+        resp = web.get(url, allowed_domains=domains)
+    except Exception as e:      # an error page is a finding for the approver, not a crash
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        print(f"  STOPPED: the URL answered {f'HTTP {code}' if code else type(e).__name__}; nothing was written. "
+              "Check the address and its parameters (do not work around 403/401: that means no).")
+        return 4
     kind = _detect(resp)
     print(f"  detected type: {kind}")
     config, preview = {}, []

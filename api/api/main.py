@@ -726,3 +726,43 @@ def onboard_user(body: OnboardUserIn, user=Depends(require("manage_users")), con
                        (user["username"], body.username, body.display_name, body.pack, body.access)).fetchone()
     delivered = _deliver(conn) if row["watch_ids"] else 0
     return {**row, "pack": body.pack, "alerts_delivered": delivered}
+
+
+# ------------------------------------------------------------------ company tracking (migration 23)
+class CompanyWatchIn(BaseModel):
+    name: str | None = None
+    min_severity: Literal["info", "notable", "major"] = "notable"
+    channel: Literal["feed", "log", "email", "teams", "whatsapp"] = "feed"
+    timing: Literal["instant", "daily", "weekly"] = "instant"
+
+
+@app.get("/companies", tags=["companies"],
+         summary="Tracked companies and public bodies (never people), with how many verified facts each has")
+def companies_list(user=Depends(require("read"))):
+    from agent import companies as co
+    with _llm_conn() as conn:
+        return co.list_companies(conn)
+
+
+@app.get("/companies/{cid}", tags=["companies"],
+         summary="Company profile: other names, verified facts (quote, link, dates), documents, alerts, watchers")
+def company_profile(cid: int, user=Depends(require("read"))):
+    from agent import companies as co
+    with _llm_conn() as conn:
+        p = co.profile(conn, cid)
+    if not p:
+        raise HTTPException(404, "Not a tracked company (see GET /companies)")
+    return p
+
+
+@app.post("/companies/{cid}/watch", tags=["companies"], status_code=201,
+          summary="Watch this company: new alerts about it (facts, documents) reach me")
+def company_watch(cid: int, body: CompanyWatchIn, user=Depends(current_user), conn=Depends(db)):
+    c = conn.execute("SELECT id, name FROM companies WHERE id = %s", (cid,)).fetchone()
+    if not c:
+        raise HTTPException(404, "Not a tracked company (see GET /companies)")
+    wid = conn.execute("""INSERT INTO watches (owner, name, companies, min_severity, channel, timing)
+                          VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+                       (user["username"], body.name or f"Company: {c['name']}", [cid], body.min_severity,
+                        body.channel, body.timing)).fetchone()["id"]
+    return {"watch_id": wid, "company": c["name"], "alerts_delivered": _deliver(conn)}

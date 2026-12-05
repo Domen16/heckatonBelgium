@@ -250,6 +250,17 @@ VERB = {"fines": "fines", "decides_on": "decides on", "approves": "approves", "c
         "applies_to": "applies to"}
 
 
+def _stable_key(conn, rows) -> int:
+    """The group's first line among ALL its lines, flagged ones included: when a bubble is later flagged
+    (a value, a person or a role), the alert is CORRECTED under the same key, not raised again as new."""
+    first = rows[0]
+    row = conn.execute("""
+        SELECT min(r.id) FROM relations r
+        WHERE r.source_id = %s AND r.predicate = %s AND r.verdict = 'supported' AND r.origin = 'extracted'
+          AND canonical_entity(r.subject_id) = %s""", (first[8], first[1], first[11])).fetchone()
+    return row[0] or first[0]
+
+
 def graph_fact(conn, p: dict) -> list[Change]:
     """New verified fact lines from the knowledge graph (graph_lines: verified, approved, merged names)."""
     now = dt.datetime.now(dt.timezone.utc)
@@ -271,7 +282,13 @@ def graph_fact(conn, p: dict) -> list[Change]:
         subj, pub, published = first[2], first[9], first[10]
         objs = list(dict.fromkeys(r[4] for r in rows))
         # the quote that carries a number (an amount, a date) says most; else the first one
-        quote = next((r[6] for r in rows if re.search(r"\d", r[6])), first[6])
+        # the quote that carries a number (an amount, a date) says most. Quotes come from ALL the group's
+        # verified lines, also those whose other end was flagged (a role): a quote is the source's own words.
+        all_quotes = [q for (q,) in conn.execute("""
+            SELECT r.quote FROM relations r WHERE r.source_id = %s AND r.predicate = %s AND r.verdict = 'supported'
+              AND r.origin = 'extracted' AND canonical_entity(r.subject_id) = %s ORDER BY r.id""",
+            (sid, pred, first[11]))] or [r[6] for r in rows]
+        quote = next((q for q in all_quotes if re.search(r"\d", q)), first[6])
         q = quote if len(quote) <= 220 else quote[:217] + "..."
         products = sorted({r[4] for r in rows if r[5] == "product"} | ({subj} if first[3] == "product" else set())
                           | set(_words(" ".join(r[6] for r in rows), list(PRODUCTS))))
@@ -280,7 +297,7 @@ def graph_fact(conn, p: dict) -> list[Change]:
         out.append(Change(
             "graph_fact", severity, subj, pred, published,
             f'{what}: "{q}" ({pub}, {published:%Y-%m-%d})',
-            f"graph:{first[0]}", title=what, source_ids=[sid], publisher=pub,
+            f"graph:{_stable_key(conn, rows)}", title=what, source_ids=[sid], publisher=pub,
             baseline={"relation_ids": [r[0] for r in rows], "objects": objs}, products=products,
             regions=[REGION.get(pub, "EU")]))
     return out

@@ -5,6 +5,7 @@
   python -m agent digest --as USER [--watch ID] [--period daily|weekly|all]   one-page briefing (brief.py)
   python -m agent digests --as USER  list stored briefings
   python -m agent due [--force]      pipeline step: a digest for every watch that is due
+  python -m agent companies classify|list|show NAME   company profiles (companies only, never people)
   python -m agent chat --channel whatsapp --from +32470000001 "question"   as if asked in a chat app
 
 Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
@@ -185,7 +186,7 @@ def usage(conn) -> int:
 
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
-                                                   "resolve", "chat"):
+                                                   "resolve", "chat", "companies"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -194,6 +195,9 @@ def main() -> int:
     if sys.argv[1] == "graph":
         from . import graph
         return graph.main(sys.argv[2:])
+    if sys.argv[1] == "companies":                # company profiles from the verified graph
+        from . import companies
+        return companies.main(sys.argv[2:])
     if sys.argv[1] == "chat":                     # a question as if it came from Teams / WhatsApp
         from . import chat
         return chat.main(sys.argv[2:])
