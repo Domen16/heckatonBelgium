@@ -9,7 +9,8 @@
 
 A watch never fetches anything and can only name APPROVED sources. Wanting a new source
 means proposing it (onboard / registry propose), which goes through approval.
-Email and Teams are stubbed: what would be sent is written to delivery_log.
+Instant watches are told on their channel (common/channels.py: feed, log, email stub, Teams for real,
+WhatsApp simulated); every delivery is written to delivery_log. Daily/weekly watches get the digest.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import json
 
 from psycopg.types.json import Jsonb
 
+from common import channels
 from common.names import norm, other_names
 
 from . import store
@@ -87,7 +89,7 @@ def deliver(conn) -> int:
     texts = {sid: t for sid, t in conn.execute(
         "SELECT id, coalesce(raw_text, '') FROM approved_sources WHERE id = ANY(%s)",
         ([s for c in changes if c["rule"] in DOC_RULES for s in c["source_ids"]],))}
-    new = 0
+    new, outbox = 0, []
     with conn.transaction():
         for w in watches:
             for c in changes:
@@ -106,14 +108,44 @@ def deliver(conn) -> int:
                 cur = conn.execute("""INSERT INTO notifications (watch_id, change_id, owner, read_at) VALUES (%s,%s,%s,%s)
                                       ON CONFLICT (watch_id, change_id) DO NOTHING""",
                                    (w["id"], c["id"], w["owner"], earlier.get((w["id"], c["supersedes"]))))
-                if cur.rowcount and w["channel"] != "feed":
-                    conn.execute("""INSERT INTO delivery_log (channel, owner, watch_id, message) VALUES (%s,%s,%s,%s)""",
-                                 (w["channel"], w["owner"], w["id"],
-                                  f"[{w['timing']}] to {w['owner']} via {w['channel']} (STUB, not sent): "
-                                  + ("CORRECTION of an earlier alert: " if is_fix else "")
-                                  + f"{w['name']}: {c['summary']}"))
+                # instant watches are told right away on their channel; daily/weekly ones get the digest
+                if cur.rowcount and w["channel"] != "feed" and w["timing"] == "instant":
+                    outbox.append((w, c, is_fix))
                 new += cur.rowcount
+    # Send AFTER the notifications are saved: a slow or failing channel never loses a feed item.
+    if outbox:
+        srcs = {sid: (pub, title, url) for sid, pub, title, url in conn.execute(
+            "SELECT id, publisher, title, url FROM approved_sources WHERE id = ANY(%s)",
+            ([s for _, c, _ in outbox for s in c["source_ids"]],))}
+        with conn.transaction():
+            for w, c, is_fix in outbox:
+                r = channels.send(conn, w["owner"], w["channel"], alert_message(w, c, is_fix, srcs),
+                                  watch_id=w["id"], change_id=c["id"])
+                print(f"  -> {w['owner']} via {r['target']}: {r['status']} ({r['detail']})")
     return new
+
+
+def alert_message(w: dict, c: dict, is_fix: bool, srcs: dict) -> channels.Message:
+    """One change as a channel message: the summary, how it was checked, and its source links."""
+    links = []
+    for sid in c["source_ids"][-2:]:
+        if sid in srcs:
+            pub, title, url = srcs[sid]
+            links.append((pub if c["rule"] not in TOPIC_RULES else f"{pub}: {(title or '')[:50]}", url))
+    check = ("verified: a second model checked the quote against the document" if c["rule"] == "graph_fact"
+             else "checked by code against approved data")
+    return channels.Message(
+        kind="alert", severity=c["severity"],
+        title=("CORRECTION: " if is_fix else "") + f"{w['name']}: {RULE_NAMES.get(c['rule'], c['rule'])}",
+        items=[channels.Item(c["summary"], "✓", links)],
+        facts=[("Watch", w["name"]), ("Publisher", c["publisher"] or "-"), ("Check", check)])
+
+
+RULE_NAMES = {"price_spike": "imbalance price spike", "negative_price": "negative imbalance price",
+              "imbalance_extreme": "extreme system imbalance", "daily_move": "big daily price move",
+              "new_document": "new document", "document_version": "document changed",
+              "revision": "published value revised", "validation": "value validated",
+              "graph_fact": "new verified fact"}
 
 
 # ------------------------------------------------------------------ commands
@@ -246,7 +278,7 @@ def add_parser(sub) -> None:
     c.add_argument("--price-below", type=float, help="negative prices: only lows at or below this")
     c.add_argument("--imbalance-above", type=float, help="imbalance extremes: only |MW| at or above this")
     c.add_argument("--min-severity", choices=list(SEVERITY))
-    c.add_argument("--channel", default="feed", choices=["feed", "email", "teams"])
+    c.add_argument("--channel", default="feed", choices=["feed", "log", "email", "teams", "whatsapp"])
     c.add_argument("--timing", default="instant", choices=["instant", "daily", "weekly"])
     c.set_defaults(func=create)
     l = ws.add_parser("list")

@@ -18,6 +18,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Knowledge graph (backend): entities + verified relations from CREG/ACER documents and alerts, API for a viewer | done, no viewer page yet; 100 bubbles, 170 verified lines, $0.048 to build; 6/6 graph questions |
 | Resolver agent: alias matching (normalised, acronym, bracket, FR/NL names), merge log with undo, review queue for approvers, value flagging | done; 1 certain merge, 6 values flagged, 4 pairs waiting for review |
 | Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
+| Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI |
@@ -485,6 +486,50 @@ Example run (5 Dec, `-ForceDigests`), $0.004 in total, 2 minutes (mostly fetchin
 The E-Control fine (major) went to Ana's aFRR watch and into her digest as a verified, linked headline. Bram's watch follows only data alerts, so it got nothing. He can add `graph_fact`.
 
 Eval after the wiring: 25/27, with graph 6/6 and graph Q&A 3/3 ("who was fined under REMIT, by whom, how much" → E-Control, €150,000, linked). The 2 misses were "don't know" questions where gpt-5-nano added Belgian numbers to its refusal; asked again, both refused correctly. No wrong facts.
+
+## Delivery channels: Teams, WhatsApp, email, log (Domen, 2026-12-05)
+
+`common/channels.py` is one shared "messenger": watches (instant alerts), digests and chat answers call `send(person, channel, message)`, and the channel does the rest. Migration `21_channels.sql`.
+
+| Channel | State | What happens |
+|---|---|---|
+| `feed` | real | the alert is in the app feed (`GET /feed`) |
+| `log` | real | what would be sent is written to `delivery_log`; nothing leaves |
+| `email` | stub | written to `delivery_log` |
+| `teams` | **real** | an Adaptive Card posted to a Teams **Workflow** webhook: title, severity, facts, each item with ✓ and source links, buttons to the sources |
+| `whatsapp` | simulated | the exact WhatsApp Cloud API request is built and logged: an approved template (`market_alert`) for alerts we start, free text for replies within 24 h |
+
+- Instant watches are told right away on their channel. Daily and weekly watches get their digest on their channel.
+- Each delivery is logged in `delivery_log` with its status (`sent`, `failed`, `simulated`, `stub`, `skipped`) and the card as sent.
+- Webhook URLs are secrets. They stay in `.env` and are never logged; the log names the target only (`teams:default`, `teams:ana`).
+
+**Two-way chat** (`agent/agent/chat.py`):
+- A question from WhatsApp or Teams goes through the same path as the app: tools on approved data, the citation check and the verifier.
+- The sender must be linked to one active user in `user_channels`. An unknown number gets a fixed "ask your admin to link it" reply and no data.
+- Every question and reply is logged in `chat_messages`.
+- The demo links are fake numbers: Ana on +32470000001, Bram on +32470000002.
+
+```powershell
+docker compose run --rm agent chat --channel whatsapp --from "+32 470 00 00 01" "Who was fined under REMIT and how much?"
+python scripts/mock_teams.py          # a local stand-in for Teams, then:
+docker compose run --rm -e TEAMS_WEBHOOK_URL=http://host.docker.internal:8765/webhook --entrypoint python collector -m collector.selftest_channels
+```
+
+API (new, nothing existing changed): `GET /me/channels`, `GET /deliveries`, `POST /channels/test {"channel":"teams"}`, `POST /chat/incoming {"channel","sender","text"}` (header `X-Chat-Secret` = `CHAT_WEBHOOK_SECRET`; this is the door a Teams bot or WhatsApp webhook calls), `GET /chat/messages` (admins).
+
+**To get real Teams alerts (5 minutes):**
+1. In Teams, open the channel → `…` → **Workflows**. Pick the template **"Send webhook alerts to a channel"** (its trigger is "When a Teams webhook request is received").
+2. Name it "Market Radar", choose the team and channel, and finish. Copy the URL it shows.
+3. Put it in `.env` as `TEAMS_WEBHOOK_URL=...` (or `TEAMS_WEBHOOKS=ana=...;bram=...` for one per person). Never paste it in chat or git.
+4. Run `docker compose up -d api`, then log in and call `POST /channels/test {"channel":"teams"}`, or set a watch's channel to `teams`.
+
+The old "Office 365 connector" webhooks were retired in May 2026, which is why we use Workflows. Limits: 28 KB per card, about 4 per second.
+
+**Real WhatsApp later** needs:
+- a Meta business account, a WhatsApp business number and a permanent token
+- the `market_alert` template approved in WhatsApp Manager
+
+It is paid per message. The code change is small: replace "simulated" with one HTTPS call.
 
 ## Corrections to changes (Domen, 2026-12-05)
 

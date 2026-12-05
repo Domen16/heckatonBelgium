@@ -253,7 +253,7 @@ class WatchIn(BaseModel):
     rules: list[str] | None = None
     overrides: dict | None = Field(default=None, examples=[{"price_above": 400}])
     min_severity: Literal["info", "notable", "major"] | None = None
-    channel: Literal["feed", "email", "teams"] = "feed"
+    channel: Literal["feed", "log", "email", "teams", "whatsapp"] = "feed"
     timing: Literal["instant", "daily", "weekly"] = "instant"
 
 
@@ -266,7 +266,7 @@ class WatchPatch(BaseModel):
     rules: list[str] | None = None
     overrides: dict | None = None
     min_severity: Literal["info", "notable", "major"] | None = None
-    channel: Literal["feed", "email", "teams"] | None = None
+    channel: Literal["feed", "log", "email", "teams", "whatsapp"] | None = None
     timing: Literal["instant", "daily", "weekly"] | None = None
     active: bool | None = None
 
@@ -631,3 +631,67 @@ def resolver_undo(mid: int, body: ReasonIn, user=Depends(require("approve")), co
                         VALUES (%s, 'undo', %s, %s, 'undo', %s, %s)""",
                      (user["username"], m["from_id"], m["into_id"], body.reason, mid))
     return {"undone": mid, "by": user["username"]}
+
+
+# ------------------------------------------------------------------ channels: Teams, WhatsApp, email, log
+class ChatIn(BaseModel):
+    channel: Literal["teams", "whatsapp"]
+    sender: str = Field(description="WhatsApp number (E.164, e.g. +32470000001) or Teams user id")
+    text: str = Field(max_length=1000)
+
+
+class ChannelTestIn(BaseModel):
+    channel: Literal["log", "email", "teams", "whatsapp"]
+
+
+@app.post("/chat/incoming", tags=["channels"],
+          summary="A chat message from Teams/WhatsApp (their webhook or bot calls this). Same verified answer "
+                  "as /ask; unknown senders get no data. Needs header X-Chat-Secret")
+def chat_incoming(body: ChatIn, x_chat_secret: str = Header(default="")):
+    expected = os.environ.get("CHAT_WEBHOOK_SECRET", "")
+    if not expected:
+        raise HTTPException(503, "Chat webhook is not configured (CHAT_WEBHOOK_SECRET in .env)")
+    if not hmac.compare_digest(x_chat_secret.encode(), expected.encode()):
+        raise HTTPException(401, "Wrong or missing X-Chat-Secret")
+    from agent import chat
+    with _llm_conn() as conn:
+        return chat.handle(conn, body.channel, body.sender, body.text)
+
+
+@app.get("/me/channels", tags=["channels"], summary="My linked chat accounts and which channels are set up")
+def my_channels(user=Depends(current_user), conn=Depends(db)):
+    from common import channels as ch
+    url, target = ch._teams_url(user["username"])
+    links = conn.execute("""SELECT channel, external_id, linked_by, linked_at, note FROM user_channels
+                            WHERE username = %s AND active ORDER BY id""", (user["username"],)).fetchall()
+    return {"linked": links, "teams_webhook": target if url else None,
+            "whatsapp": "simulated (no real messages are sent)", "email": "stub"}
+
+
+@app.get("/deliveries", tags=["channels"],
+         summary="What was sent to me, on which channel, and what happened (sent / failed / simulated / skipped)")
+def deliveries(limit: int = 50, user=Depends(current_user), conn=Depends(db)):
+    return conn.execute("""SELECT id, at, channel, kind, status, target, detail, watch_id, change_id, digest_id,
+                                  message, payload
+                           FROM delivery_log WHERE owner = %s ORDER BY id DESC LIMIT %s""",
+                        (user["username"], min(limit, 500))).fetchall()
+
+
+@app.post("/channels/test", tags=["channels"], summary="Send myself a test message on one channel")
+def channel_test(body: ChannelTestIn, user=Depends(current_user), conn=Depends(db)):
+    from common import channels as ch
+    msg = ch.Message(kind="alert", severity="info", title="Market Radar test message",
+                     items=[ch.Item("If you can read this, the channel works.", "✓",
+                                    [("Elia Open Data", "https://opendata.elia.be")])],
+                     facts=[("For", user["username"]), ("Channel", body.channel)])
+    conn.row_factory = psycopg.rows.tuple_row
+    try:
+        return ch.send(conn, user["username"], body.channel, msg)
+    finally:
+        conn.row_factory = dict_row
+
+
+@app.get("/chat/messages", tags=["channels"], summary="Audit: every chat question and reply (admins)")
+def chat_messages(limit: int = 100, user=Depends(require("manage_users")), conn=Depends(db)):
+    return conn.execute("""SELECT id, at, channel, sender, username, question, reply, status, cost_usd
+                           FROM chat_messages ORDER BY id DESC LIMIT %s""", (min(limit, 500),)).fetchall()

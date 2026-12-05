@@ -18,6 +18,8 @@ import uuid
 
 from psycopg.types.json import Jsonb
 
+from common import channels
+
 from . import citations, evidence, llm, tools, verify
 
 PERIOD = {"daily": dt.timedelta(days=1), "weekly": dt.timedelta(days=7), "all": dt.timedelta(days=3650)}
@@ -222,14 +224,15 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
                        (wid, owner, since, now, md, [r[0] for r in rows], Jsonb(dropped), llm.MODEL,
                         usage.tokens_in, usage.tokens_out, float(usage.cost) + vcost,
                         Jsonb(sentences_out), Jsonb(removed))).fetchone()[0]
+    delivery = None
     if channel != "feed":
-        conn.execute("INSERT INTO delivery_log (channel, owner, watch_id, message) VALUES (%s,%s,%s,%s)",
-                     (channel, owner, wid, f"[{period} digest] to {owner} via {channel} (STUB, not sent): {wname}"))
+        delivery = channels.send(conn, owner, channel, digest_message(wname, name, period, sentences_out),
+                                 watch_id=wid, digest_id=did)
     return {"id": did, "watch_id": wid, "owner": owner, "period": period, "period_from": since.isoformat(),
             "period_to": now.isoformat(), "markdown": md, "change_ids": [r[0] for r in rows], "dropped": dropped,
             "tokens_in": usage.tokens_in, "tokens_out": usage.tokens_out, "cost_usd": float(usage.cost) + vcost,
             "sentences": sentences_out, "removed": removed,
-            "verified": verified, "verifier_cost_usd": vcost, "verifier_latency_s": vlat, "model": llm.MODEL}
+            "delivery": delivery, "verified": verified, "verifier_cost_usd": vcost, "verifier_latency_s": vlat, "model": llm.MODEL}
 
 
 def digest(conn, owner: str, watch_id: int | None, period: str | None) -> int:
@@ -281,3 +284,21 @@ def run_due(conn, force: bool = False) -> int:
               f"sentence(s), {len(d.get('dropped') or [])} removed by the checks, ${d.get('cost_usd', 0):.6f}")
     print(f"{built} digest(s) built")
     return 0
+
+
+def digest_message(wname: str, name: str, period: str, sentences: list[dict]) -> channels.Message:
+    """A digest as a channel message: the headlines, each with its check mark and source links."""
+    marks = {"supported": "✓", "partly": "◐", "not_supported": "⚠"}
+    items = []
+    for s in sentences:
+        if s.get("section") not in (None, "headline"):
+            continue
+        v = (s.get("verification") or {}).get("verdict")
+        links = [(c.get("label") or c.get("publisher") or "source", c["url"]) for c in s.get("citations", [])
+                 if c.get("url")][:2]
+        text = re.sub(r"\s*\[(?:claim|source|doc)\s*:\s*\d+\]", "", s["text"]).strip().lstrip("-•* ")   # links replace [claim:617]
+        items.append(channels.Item(text, marks.get(v, "⚠" if v else ""), links))
+    return channels.Message(kind="digest", title=f"{period.capitalize()} briefing: {wname}",
+                            items=items or [channels.Item("Nothing new for this watch in this period.")],
+                            facts=[("For", name)],
+                            footer="✓ = checked against its source by a second model. Full page in the app.")

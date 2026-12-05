@@ -36,6 +36,10 @@ services:
       # Inside the compose network the database is reachable as host "db", port 5432.
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       FASTEMBED_CACHE: /models
+      # Teams alerts (Workflow webhook URLs are secrets: only in .env)
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      TEAMS_WEBHOOKS: ${TEAMS_WEBHOOKS:-}
+      APP_URL: ${APP_URL:-}
     volumes:
       - ./collector/collector:/app/collector:ro   # live code, no rebuild after edits
       - ./common:/app/common:ro                   # shared embedding code (block 4)
@@ -87,6 +91,10 @@ services:
       VERIFIER_FALLBACK_MODEL: ${VERIFIER_FALLBACK_MODEL:-openai/gpt-5-mini}
       GEMINI_TIER: ${GEMINI_TIER:-free}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}     # only used if VERIFIER_MODEL is a gemini/ model
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      TEAMS_WEBHOOKS: ${TEAMS_WEBHOOKS:-}
+      CHAT_WEBHOOK_SECRET: ${CHAT_WEBHOOK_SECRET:-}
+      APP_URL: ${APP_URL:-}
       FASTEMBED_CACHE: /models
     volumes:
       - ./api/api:/app/api:ro

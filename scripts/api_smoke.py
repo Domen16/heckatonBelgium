@@ -94,6 +94,18 @@ def main() -> int:
         s, d2 = call("POST", f"/graph/resolver/queue/{d[0]['id']}/accept", tok["bram"], {"reason": "smoke test"})
         results.append(step("bram (proposer) accepts a merge -> refused", s, d2, 403))
 
+    # channels (no LLM): what is linked, a test message on the log channel, the delivery list, the chat door
+    s, d = call("GET", "/me/channels", tok["ana"])
+    results.append(step(f"ana's channels: {[x['channel'] for x in d.get('linked', [])]}, teams={d.get('teams_webhook')}",
+                        s, d, 200))
+    s, d = call("POST", "/channels/test", tok["ana"], {"channel": "log"})
+    results.append(step(f"test message on the log channel: {d.get('status')}", s, d, 200))
+    s, d = call("GET", "/deliveries?limit=5", tok["ana"])
+    results.append(step(f"ana's deliveries: {len(d)} shown, newest {d[0]['channel'] + ' ' + d[0]['status'] if d else '-'}",
+                        s, d, 200))
+    s, d = call("POST", "/chat/incoming", None, {"channel": "whatsapp", "sender": "+32470000001", "text": "hi"})
+    results.append(step("chat door without the shared secret -> refused", s, d, 503 if s == 503 else 401))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",
