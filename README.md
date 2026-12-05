@@ -1,0 +1,616 @@
+# market-radar
+
+Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer at a time.
+
+## Status (2026-12-05)
+
+| Part | State |
+|---|---|
+| Memory: Postgres + pgvector, append-only claims with 3 dates | done |
+| Collectors: Elia ods134 (custom), CREG (`page_listing`), ACER (`rss`) | done; all run only through the registry |
+| Source registry: approval workflow, audit log, domain fence, run log | done (command line only) |
+| Q&A agent: OpenAI via LiteLLM, SQL tools, document search, code-checked citations, cost guards | done (command line only) |
+| Onboarding agent v1: checks a new URL (RSS or JSON API) and drafts a *proposed* source, never approves | done (command line only); EC Energy news drafted as source 12 |
+| Change detector + personal watches + feed (no LLM, $0) | done (command line only); email/Teams stubbed to `delivery_log` |
+| Briefer: one-page digest per watch (gpt-5-nano writes, code picks evidence and verifies) | done (command line only); about $0.00015 per digest |
+| REST API (FastAPI) for the frontend team: auth, registry, onboarding, changes, watches, feed, digests, Q&A, usage | done; http://localhost:8000/docs |
+| Eval set: 18 questions scored by code, error rate per run (`agent eval`) | done; 3 runs on 5 Dec: 53/54 (one safe "no data" miss, no wrong facts) |
+| Knowledge graph (backend): entities + verified relations from CREG/ACER documents and alerts, API for a viewer | done, no viewer page yet; 100 bubbles, 170 verified lines, $0.048 to build; 6/6 graph questions |
+| Resolver agent: alias matching (normalised, acronym, bracket, FR/NL names), merge log with undo, review queue for approvers, value flagging | done; 1 certain merge, 6 values flagged, 4 pairs waiting for review |
+| Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
+| Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
+| Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
+| Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI |
+
+Authentication decision (Domen, 2026-12-05):
+- Production: the company's Active Directory / SSO (Microsoft Entra ID). Users and roles (viewer, proposer, approver, admin) come from AD groups.
+- Demo: one admin token in `.env`. Role checks sit in one place in the code, so Entra ID can replace the token later without touching the endpoints.
+
+Windows blocks running .ps1 files by default, so the script commands below use `-ExecutionPolicy Bypass`, which applies to that one command only.
+
+## Block 1: memory (Postgres + pgvector)
+
+```powershell
+Copy-Item .env.example .env      # then set a password
+docker compose up -d --wait
+powershell -ExecutionPolicy Bypass -File scripts\smoke_test.ps1
+```
+
+- `docker-compose.yml` starts one Postgres 17 container with pgvector, on host port 5433.
+- `db/init/01_schema.sql` runs once, when the data volume is first created. It sets up:
+  - `sources`: each fetched document, deduplicated by `content_hash`.
+  - `claims`: one fact per row with three dates (`happened_at`, `published_at`, `learned_at`). Rows can only be added: a trigger blocks UPDATE, DELETE and TRUNCATE, so a correction goes in as a new row.
+  - `chunks`: text slices with a `vector(1024)` embedding and an HNSW index for cosine search.
+  - `claims_as_of(ts)`: the latest value of each (subject, predicate), using only what had happened and what we had learned by `ts`.
+- New migrations (`02_*.sql` onwards) can be applied to a running database with `powershell -ExecutionPolicy Bypass -File scripts\migrate.ps1`.
+- To start over completely, rebuild from scratch: `docker compose down -v` (this deletes the data), then `up` again.
+
+## Block 2: Elia Open Data collector
+
+```powershell
+docker compose build collector                   # once, or after editing requirements.txt
+docker compose run --rm collector collect 5           # through the registry (see "Source registry")
+powershell -ExecutionPolicy Bypass -File scripts\show_elia.ps1   # what landed
+```
+
+- Dataset `ods134` (imbalance prices per quarter-hour) from `opendata.elia.be`, no API key needed.
+- Each fetch covers one UTC day of one dataset and becomes one `sources` row (the raw JSON plus its sha256). Each quarter-hour becomes 4 claims: imbalance price, system imbalance, and the marginal up and down prices. Elia's quality status goes in `claims.qualifiers`.
+- `published_at` is the dataset's `data_processed` time, and `learned_at` is when the collector ran.
+- Re-running is safe:
+  - If the data is the same (same hash), nothing is written.
+  - If Elia revised it, a new claim is written only where the value or the quality status changed.
+  - `python -m collector.selftest_revision` checks the revision path and rolls back afterwards.
+- Code: `collector/collector/elia.py` fetches from the API and maps records to claims, `store.py` writes to the database, and `__main__.py` is the command line.
+
+## Block 3: Q&A agent (OpenAI through LiteLLM)
+
+One-time setup: add `OPENAI_API_KEY=sk-...` as a new line in `.env`, then:
+
+```powershell
+docker compose build agent
+docker compose run --rm agent ask "What was the highest imbalance price on Dec 3 and when?"
+docker compose run --rm agent usage      # spend per day
+```
+
+- Model: `LLM_MODEL=openai/gpt-5-nano` in `.env`, at $0.05 in and $0.40 out per 1M tokens (checked 2026-12-05). To switch provider, change that line and the two price lines.
+- Loop: the question goes to the model, the model picks a tool, the tool runs a fixed SQL query and returns rows, and the model answers. Tools: `latest_values`, `daily_stats`, `top_values`, `get_sources`.
+- Citations are checked by code:
+  - The model cites `[claim:ID]` or `[source:ID]`.
+  - A sentence is dropped if it cites an id no tool returned, if it states a number without a citation, or if a cited claim's value isn't in the sentence. A sentence that cites only a source (for averages) is dropped if it states a decimal number that no tool returned.
+  - The SOURCES list is built from the database, not by the model.
+- Cost guards: at most `LLM_MAX_TOKENS` output tokens per call, at most `LLM_MAX_STEPS` calls per question, at most 20 rows per tool result, and a daily budget of `LLM_DAILY_BUDGET_USD`. Every call is logged in the `llm_usage` table.
+- Offline test, no model call and $0: `docker compose run --rm --entrypoint python agent -m agent.selftest_offline`
+
+## Block 4: documents (CREG and ACER) with free local search
+
+```powershell
+docker compose build collector agent                     # after requirements changed
+docker compose run --rm collector collect all           # every approved source; others are refused
+docker compose run --rm agent ask "What has CREG published recently about balancing?"
+```
+
+- Sources:
+  - CREG English publications listing: title, summary, approval date, PDF link.
+  - ACER news RSS: full article text.
+  - Elia's website returns 403 to bots, so it's skipped. entsoe.eu dropped connections.
+- Polite fetching (`collector/collector/web.py`): robots.txt is checked for every URL, there are at least 1.5 s between requests, and a generic User-Agent is used.
+- Each document becomes one `sources` row with `title`, `published_at`, `kind` and a text hash. An unchanged hash is skipped without re-embedding. The first time a URL is seen, a `published_document` claim is also added.
+- Chunking: about 1,000 characters on sentence boundaries, with 150 characters of overlap (`chunking.py`).
+- Embeddings: `intfloat/multilingual-e5-large`, run locally on the CPU via fastembed. It has 1,024 dimensions, a 2.2 GB one-time download (kept in the `models` volume) and costs $0. The shared code is in `common/embeddings.py`.
+- Search (`search_documents` tool): vector (HNSW) and full-text (GIN) rankings merged with Reciprocal Rank Fusion. It returns at most 5 chunks of 700 characters each.
+- Citations: `[doc:ID]`. Any number in a sentence citing a document must appear in that chunk or its dates. The check is format-agnostic, so `1.038,25` matches `1,038.25`.
+- Limitation: the checker verifies ids and numbers, not meaning. A paraphrase can still overstate what a document says.
+
+## Source registry: only approved sources are collected
+
+```powershell
+Get-Content -Raw -Encoding UTF8 scripts\seed_registry.sql | docker compose exec -T db psql -U radar -d market_radar -q   # once: CREG, ACER, Elia as proposed
+docker compose run --rm collector registry list
+docker compose run --rm collector registry show 6
+docker compose run --rm collector registry approve 6 --by "Your Name" --reason "why it is okay"
+docker compose run --rm collector collect 6           # or: collect all
+```
+
+- `db/init/05_source_registry.sql` creates three tables:
+  - `source_registry`: one row per source, with type, start URL, status, JSON config, allowed domains, schedule, legal notes, owner and limits.
+  - `source_approval_log`: append-only. Records who changed what, when and why, with a snapshot of what was approved.
+  - `collector_runs`: one row per run (ok, error or refused).
+- The rules live in database triggers, so they hold for every program and every person:
+  - Every change needs `app.actor` (who). This is a typed name; there are no logins yet.
+  - New sources always start as `proposed`. Sources are never deleted.
+  - Allowed status moves: proposed → approved or rejected, approved → disabled or proposed, disabled → approved or proposed, rejected → proposed.
+  - If an approved source's type, URL, config, domains, schedule or limits change, it drops back to `proposed`.
+- `collect` is the only way data comes in. It refuses anything that isn't approved. `web.get` refuses every host outside the source's `allowed_domains`, including after redirects, and respects robots.txt unless the approved config has a `robots_exempt_reason`.
+- Generic collector types (`docs.py`): `rss` and `page_listing`, configured by the row's JSON. `custom` adapters cover what doesn't fit; Elia ods134 is one. `api_json` and `sitemap` aren't built yet.
+## Platform: roles, approvals, approved-only agent
+
+- `06_users_roles.sql`:
+  - Roles: `viewer`, `proposer`, `approver`, `admin`. `role_permissions` is the single map of who may do what, and `user_can(user, permission)` is the one question every rule asks.
+  - Demo users: `ana` (approver, aFRR product owner), `bram` (proposer, BSP account manager), `chloe` (viewer, market analyst), `admin`, and `claude-setup` (the setup script, proposer only).
+  - Demo identity isn't verified (`--as ana`). In production, AD/Entra groups map to roles through `roles.auth_group`.
+- `07_role_checks.sql`: the registry trigger checks roles.
+  - Proposing or editing needs `propose`.
+  - Approving, rejecting or disabling needs `approve`.
+  - Four-eyes: whoever last put a source into `proposed` can't approve it.
+- `08_agent_access.sql`:
+  - The views `approved_sources`, `approved_claims` and `approved_chunks` show only data whose registry entry is approved right now.
+  - The agent logs in as `market_agent`, which may read only those views and write `llm_usage`. Run `scripts\set_agent_password.ps1` once, after the migration, to create its password in `.env`.
+
+```powershell
+docker compose run --rm collector registry approve 7 --as ana --reason "official RSS feed"
+docker compose run --rm collector registry approve 7 --as bram --reason "x"     # refused: proposer
+```
+
+### Approval policy (Domen, 2026-12-05)
+
+- The source families named in the Elia Hackathon 2026 Challenge 1 brief are pre-approved by Domen:
+  - Elia Open Data
+  - ENTSO-E Transparency Platform
+  - public auction results (e.g. regelleistung.net)
+  - CREG, ACER, ENTSO-E, Elia and other TSOs
+  - European Commission / EUR-Lex
+  - market news and press releases
+  Brief rules still apply: public data only, no paywalls, no personal profiles.
+- Each concrete source still gets its own registry row and is approved in the registry. Elia (5), CREG (6) and ACER (7) were approved as `domen` on 5 Dec. Anything outside the brief follows the normal path: proposed, then approved by an approver (four-eyes).
+- robots.txt is respected for every source, except where an approved config holds a `robots_exempt_reason`. Elia Open Data (`/api/` is disallowed for generic bots) has one: "official documented public API under the Elia Open Data Licence; source named by Elia in the hackathon brief".
+- Documents are versioned by URL. When their text changes, a new version is stored and the old one kept, and search uses only the current version (`09_current_document_versions.sql`).
+
+## Onboarding agent v1: a new source, checked before anyone approves it
+
+`10_onboarding.sql` adds `source_registry.onboarding_report` (advice for the approver; not part of what gets approved).
+
+`python -m collector onboard <url> --as <user> --publisher NAME [--dry-run] [--source ID] [--robots-exempt-reason "..."]`
+
+v1 is plain code with no LLM. In order, it:
+1. checks that the user has the `onboard` permission (viewers are refused)
+2. fences itself to the URL's own domain
+3. reads robots.txt and stops if the URL is disallowed, unless a person gives an exemption reason (which is written into the draft config)
+4. lists terms / licence links (home page, or the first article if the home page is only a language picker) for the human to read
+5. detects the type: `rss`, `api_json`, `atom`, `sitemap` or `html`
+6. drafts a config:
+   - RSS: kind, encoded links, which content selector gives the article text
+   - JSON: where the records are, the time field, dimension fields, numeric value fields and paging
+7. previews what the collector would store, by running the real collector code on 2 items, and lists warnings (links leaving the domain, odd dates, unknown units)
+8. writes ONLY a `proposed` registry row, or prints it with `--dry-run`. An approver must still approve it (four-eyes).
+
+```powershell
+docker compose run --rm collector onboard https://energy.ec.europa.eu/node/2/rss_en --publisher "European Commission" --as bram
+docker compose run --rm collector registry show 12
+docker compose run --rm collector registry approve 12 --as ana --reason "EC energy news, named in the brief"
+```
+
+Fix found on the way: the RSS collector counted skipped (off-domain) items towards `max_items`. It now counts only stored items.
+
+## Change detector + personal watches (the "agent setter")
+
+Find once, filter per person. Migration: `11_watches.sql`. Code: `collector/detect.py`, `collector/watch.py`.
+
+```
+approved_* views --(detect: shared rules, once for everyone)--> changes --(each person's watches)--> notifications (feed)
+```
+
+- `change_rules`: 8 rules, with thresholds as JSON that admins can tune:
+  - `price_spike`: above the 7-day 99th percentile, or above 500 for major. Flags less than `merge_gap_minutes: 60` apart form one event.
+  - `negative_price`: below 0, or -500 or lower for major.
+  - `daily_move`: more than 30% against the previous day.
+  - `imbalance_extreme`: beyond +/-300 MW.
+  - `new_document`: from the last 30 days. A watch word in the title (`match_in: "title"`) makes it notable.
+  - `document_version`: says "only PDF links changed" when that's all that changed.
+  - `revision`: Elia changed an already-published value. Major.
+  - `validation`: a quality status changed.
+- `changes`: append-only, including TRUNCATE. `dedup_key` makes `detect` idempotent. Each change cites claim ids and source ids.
+- `watches`: owner, topics, publishers (approved only), regions, products, rules, personal overrides (`price_above`, `price_below`, `imbalance_above`), min severity, channel (feed/email/teams) and timing. `watch_templates` holds `afrr-po`, `bsp-am` and `analyst`.
+- `notifications`: one row per (watch, change). `delivery_log` records what email/Teams WOULD send (stub).
+- Thresholds aren't applied retroactively: a changed rule only judges new changes.
+
+```powershell
+docker compose run --rm collector detect                     # finds changes + delivers to watches
+docker compose run --rm collector watch templates
+docker compose run --rm collector watch create --as ana --from-template afrr-po --name "My aFRR watch"
+docker compose run --rm collector watch create --as bram --from-template bsp-am --name "BSP client alerts" --channel email --timing daily
+docker compose run --rm collector feed --as ana
+docker compose run --rm collector feed --as bram
+docker compose run --rm --entrypoint python collector -m collector.selftest_detect   # revision + validation, rolled back
+```
+
+## Briefer: one-page digest per watch
+
+Migration: `12_digests.sql`. Code: `agent/brief.py`. It runs as the restricted `market_agent` login.
+
+- `approved_changes`: changes whose cited sources are all approved right now. Disable a source and its changes disappear from digests too.
+- Code picks the watch's notifications for the period (daily or weekly), ranks them (severity, then profile match, then most recent) and takes at most 5. For each one it fetches the evidence with a ready-made citation: the peak claim, the averages, or the document's text chunk.
+- gpt-5-nano only writes: Headlines (one sentence per item, with number, date and citation), Why this matters for you (no numbers), Watch next (no predictions, no numbers).
+- Verification (`citations.py`): all the existing rules, plus a document citation needs an exact quote that appears in that document (`require_quotes`). Item lines the model copied are removed too. The Sources list is built by code.
+- It's stored in `digests` (markdown, items used, removed sentences, tokens, cost). Email/Teams watches get a stub row in `delivery_log`.
+
+```powershell
+docker compose run --rm agent digest --as ana
+docker compose run --rm agent digest --as bram
+docker compose run --rm agent digests --as ana
+```
+
+Lessons from tuning, with the checker as the safety net:
+- With a document example in the prompt but no document items, the model invented 5 document headlines (even "Bloomberg"). The checker dropped all 5 (ids no tool returned). Now the document instructions are only included when a document item exists.
+- With placeholder examples, the model copied the item lines verbatim. Now it gets a concrete example sentence, and code removes copied item lines.
+
+## Evaluation: the error rate
+
+`agent/agent/evals/questions.json` holds 18 questions with answers checked against the database:
+- 8 data questions
+- 4 document questions (CREG, ACER)
+- 4 "should say I don't know" (a date not collected, TenneT not approved, a cause no document explains, ENTSO-E not connected)
+- 2 role checks (ana's digest must hold the 780.8 spike and leave out the -1000 price; bram's must hold the -1000)
+
+Code scores each answer, with no LLM judging:
+- expected numbers, times and names must be in the CHECKED answer (format-agnostic, minus signs must match)
+- a valid citation of the right kind must be present
+- "don't know" questions must refuse and must not name forbidden causes
+Results go to `eval_runs` / `eval_results` (migration `14_evals.sql`).
+
+```powershell
+docker compose run --rm agent eval                 # all 18, about $0.004
+docker compose run --rm agent eval --only idk      # a subset by id prefix
+docker compose run --rm agent eval --history       # error rate per run
+```
+
+What the first run (15/18) found, and what was fixed:
+1. **A wrong fact that passed the citation checker.** Asked for the LOWEST price, the model said 696 EUR/MWh. The tool `top_values` had silently defaulted to the HIGHEST five, and 696 really is in claim 501, so the citation was valid. Fix: `order` is now required and every row says "1 of the lowest". Lesson: citation checks catch wrong numbers, not wrong words like "lowest", which is why the eval set exists.
+2. No tool for one exact quarter-hour, so the model wrote "???". Fix: a new `value_at` tool.
+3. A correct refusal ("I don't have an explanation for 3 December 2026") was dropped because its date counted as an uncited number. Fix: numbers the user wrote in the question need no citation.
+4. A correct average was cited together with the day's minimum claim, so the checker dropped the sentence. This is kept on purpose: a wrong citation next to a right number is still wrong. The prompt now says to cite only the source for averages.
+
+Result after the fixes: 3 full runs, 53/54 passed (1.9% error rate). The one miss was a safe "I found no data" on the 3 Dec average, with no wrong facts in any run. The model is non-deterministic, so the rate is reported over several runs, not one.
+
+## Verifier agent: a second model checks the MEANING (Domen, 2026-12-05)
+
+The citation checker (code) proves that the number in a sentence belongs to the item it cites. It cannot see meaning: "the LOWEST price was 696 [claim:501]" passes, because 696 really is claim 501, but claim 501 is the 5th HIGHEST. The verifier closes that gap.
+
+How it works (`agent/agent/verify.py`):
+1. The tools record what each item MEANS, not only its number: claim 617 = "MAXIMUM imbalance price on UTC day 2026-12-03: 780.8 EUR/MWh at 14:15, the highest of 96 quarter-hours" (`Seen.context` in `tools.py`).
+2. After the code check, every remaining sentence goes to the verifier model (`VERIFIER_MODEL`, gpt-5-mini) in ONE batched call. The model sees only each sentence's cited items: the database row, what the tool said it meant, and, for comparisons only, the other tool results of that run. For a digest, it sees the items the briefer was given plus who the reader is.
+3. Verdict per sentence: `supported`, `partly` (core right, adds a cause, duration, "ever", time zone, ...) or `not_supported` (wrong ranking, day, unit, direction or actor).
+4. `partly` and `not_supported` are both removed and listed with the reason. If nothing is left, the answer is the standard "I don't know: no statement could be verified against the approved sources."
+5. If the verifier itself fails (error or daily budget reached), the text is kept but marked "not verified". It is never silently passed and never silently deleted.
+6. Every verdict goes to `verifier_log` (migration `16_verifier.sql`, append-only). The cost goes to `llm_usage` under the verifier's model and counts against the same daily cap.
+
+Settings in `.env`:
+- `VERIFIER_MODEL=openai/gpt-5-mini`
+- `VERIFIER_PRICE_IN_PER_M=0.25` and `VERIFIER_PRICE_OUT_PER_M=2.00`: standard tier, checked 2026-12-05 on developers.openai.com/api/docs/pricing
+- `VERIFY=on`: set it to `off` to switch the verifier off
+
+The API service gets the same settings, and `/ask` and `/digests` return `verified`, `verifier_cost_usd` and `verifier_latency_s`.
+
+```powershell
+docker compose run --rm agent traps                               # trap set, verifier = gpt-5-mini
+docker compose run --rm agent traps --model openai/gpt-5-nano     # same set, cheaper model
+docker compose run --rm agent eval --no-verify                    # eval without the verifier, to compare
+```
+
+### Trap set (`agent/agent/evals/traps.json`)
+
+The set has 12 wrong sentences and 13 right ones. Each runs the real tools first, so the evidence is genuine. The traps:
+- a wrong ranking
+- the wrong day
+- the wrong direction (fell vs rose)
+- an invented cause ("low wind")
+- the wrong unit (EUR/MWh vs MW)
+- the wrong actor (CREG vs E-Control)
+- an invented duration
+- "highest ever"
+- "UTC" added to a CREG time
+- uncited general knowledge
+
+The right sentences include honest limit statements ("I only have Belgian data").
+
+| Run (5 Dec) | Code alone | gpt-5-mini caught | mini false alarms | gpt-5-nano caught | nano false alarms |
+|---|---|---|---|---|---|
+| first 20 sentences (mini: 2 runs) | 0/10 | 10/10, 10/10 | 0/10, 0/10 | 10/10 | 0/10 |
+| 24 sentences | 0/12 | 12/12 | 0/12 | 11/12 (missed the UTC trap) | 0/12 |
+| 25 sentences, 3 more runs | 0/12 | 11/12, 12/12, 12/12 | 0/13, 2/13, 0/13 | – | – |
+
+What this says:
+- Code alone catches **none** of these traps, and the verifier catches almost all of them. Over 5 mini runs: 55 of 56 wrong sentences caught, and 2 false alarms out of 58 right ones. The 2 were pedantic: "manipulating the electricity market" when the text says "the balancing energy market", and a limit statement.
+- The verifier is itself a model, so it varies from run to run. It is a second safety net, not a guarantee.
+- Nano was as good on the simple traps but missed the subtle one, so mini stays.
+
+### Eval set with vs without the verifier (3 runs each, after fixes)
+
+| | Passed | Per answer | Per digest |
+|---|---|---|---|
+| without verifier | 54/54 | 2.5 s, about $0.00023 | 1.8 s, about $0.00015 |
+| with verifier | 47/54 | 5.2 s (+2.7 s), verifier +$0.00054 | 9.6 s (+7.8 s), verifier +$0.0017 |
+
+Why "with" scores lower:
+- **5 of the 7 failures are not the verifier's doing.** In those answers the model put the citation in the NEXT sentence ("...was 780.8 at 14:15." then "The value is cited from the data [claim:617]."), so the code checker removed the fact. This is random behaviour of the answering model, and it also happened in an earlier batch without the verifier.
+- **1 is a real catch.** The verifier removed a wrong digest headline for Bram ("-1000 EUR/MWh ... with a period of zero value around 04:45-05:00"). The scorer counts that as a fail because the -1000 is then missing.
+- **1 is a false alarm.** Honest "I can't give the German price from Belgian data" sentences were removed. Fixed afterwards: statements about the assistant's own limits are always allowed. Trap R13 now covers this.
+
+The eval questions are "clean", so it barely shows what the verifier is for: the wrong-meaning sentences in the trap set.
+
+What building it found and fixed:
+- **A real error, found by the verifier.** The answer prompt said "all times UTC", so the model also stamped UTC on CREG document times, which are most likely Belgian local time. The prompt now says to copy document times as written.
+- **Repeatable answers.** Several quarter-hours on 3 Dec tie at 50 EUR/MWh, and `daily_stats` returned a different one each run. Ties now go to the earliest time.
+- **Fewer false alarms.**
+  - The verifier now gets the claim's area ("BE imbalance = Belgium").
+  - Digest sentences are labelled headline or interpretation.
+  - It is told who the reader is, so "could affect aFRR bidding" for Ana counts as interpretation, not as a new fact.
+- **A scorer bug.** The standard "I don't know: ..." answer now counts as a refusal.
+
+### Second round (Domen, 2026-12-05: go with both recommendations)
+
+What changed:
+1. **Digest advice is judged more gently.** In the "Why this matters" and "Watch next" sections, only `not_supported` is removed. Headlines and answers stay strict: `partly` is removed too.
+2. **A citation one sentence late now counts.** When a sentence states a number with no citation and the next sentence has one, the first sentence borrows it (`citations._lend_citations`). The normal checks still run, so "999 EUR/MWh [claim:617]" is still dropped.
+3. **A step-wasting bug is fixed.** After a document search, the model often called `get_sources` with chunk ids. That used up its 4 steps, so it sometimes answered "I don't have access right now". The tool description and the prompt now say the source list is added by code.
+
+Result: 3 eval runs with the verifier gave **51/54** (17, 16, 18), up from 47/54. There were no wrong facts. The remaining misses are the answering model sometimes giving up ("I don't have access right now") on document questions. On the trap set, mini caught 11/12 with 0/13 false alarms; it missed the subtle UTC trap again, which it catches in about 3 of 5 runs.
+
+### Gemini (free tier) tried as verifier (Domen, 2026-12-05: stay with gpt-5-mini)
+
+The verifier stays **gpt-5-mini**. Gemini is an option you can turn on with a setting:
+- `VERIFIER_MODEL=gemini/gemini-3.5-flash-lite` in `.env` (needs `GEMINI_API_KEY`).
+- `VERIFIER_FALLBACK_MODEL` (default `openai/gpt-5-mini`) judges when the main verifier is busy or out of quota. The result says so.
+- Calls to "busy" (503) or rate-limited (429) providers retry 3 times with a pause. A used-up daily quota is reported in plain words and not retried.
+
+Trap set results, 5 Dec, one run each:
+
+| Verifier | Wrong caught | False alarms | Per check | Cost |
+|---|---|---|---|---|
+| gpt-5-mini (5 runs) | 55/56 | 2/58 | about 3 s | about $0.0005 |
+| gemini-3.5-flash-lite (free) | 11/12 | 1/13 | 3.1 s average, 41 s worst (rate-limit waits) | $0 (paid tier: about $0.0005) |
+| gemini-3.8-flash (free) | 7/7 before its quota ran out | 0/1 | 40–175 s | $0, but only **20 requests per day** |
+
+Before using the free tier:
+- Google may use free-tier inputs to improve its products. That is fine for public data like ours, but not for company data; use the paid tier or an enterprise/EU contract for production.
+- Free limits are small and Google doesn't publish them per model; check https://aistudio.google.com/rate-limit.
+- Daily quotas reset at midnight Pacific time.
+
+## Knowledge graph: who did what to which market (Domen, 2026-12-05; backend only, no viewer yet)
+
+Bubbles are **entities**: regulators, TSOs, organisations, products, regulations, documents and events (our alerts). Lines are **relations**: publishes, decides_on, approves, consults_on, fines, applies_to, concerns, about_product and mentions.
+
+Every line is a claim like any other fact here. It keeps:
+- the document part it came from
+- an **exact quote**
+- the three dates (happened, published, learned)
+- the **verifier's verdict**
+
+It is append-only (migration `18_graph.sql`). Only verified lines from approved sources are visible (`approved_relations`), seen through the resolver's merges (`graph_lines`).
+
+How a line is made (`agent/agent/graph.py`):
+1. **Code lines ($0):**
+   - publisher → publishes → document
+   - document → about_product → aFRR, mFRR, … when the text names the product (the quote is that sentence)
+   - every data alert becomes an event: Elia → publishes → event → about_product → imbalance
+2. **Extractor** (gpt-5-nano, JSON): reads one document part and proposes named entities and up to 6 lines, each with an exact quote. Descriptions ("reporting energy data") and values ("€150,000") are refused as bubbles.
+3. **Code check:** the quote must really be in the text. This is free and stops invented quotes.
+4. **Verifier** (gpt-5-mini): one call per document part judges every line against the text. Only `supported` lines are shown, and the rest stay in the audit (`GET /graph/rejected`).
+
+```powershell
+docker compose run --rm agent graph build            # code lines, then the extractor on parts not done yet
+docker compose run --rm agent graph summary          # counts, top bubbles, example lines with sources
+docker compose run --rm agent graph show E-Control   # one bubble with all its lines
+docker compose run --rm agent eval --only graph      # 6 graph questions, scored by code, $0
+```
+
+First build (5 Dec), over 102 CREG and ACER document parts, cost $0.048:
+- The extractor proposed 385 lines. 301 were refused because they named a description, not a thing.
+- Of the rest, 14 had a quote that is not in the text, the verifier rejected 25, and 44 were verified.
+- Visible now: 170 lines between 100 bubbles.
+- Example: E-Control → fines → managing director of a balancing service provider, quoting "E-Control, has fined the managing director of a balancing service provider (BSP) €150,000" [ACER, published 13 Nov 2026, link].
+
+## Resolver agent: one thing, one bubble (Domen, 2026-12-05)
+
+`agent/agent/resolver.py`, migration `19_resolver.sql`. It compares every pair of visible bubbles.
+
+**Certain matches: the agent merges them itself, logged as `resolver-agent`:**
+- `normalised`: the same name after dropping case, accents, punctuation, "the" and legal forms (SA, NV, BV, GmbH, Ltd, …)
+- `acronym`: the initials of the other name ("BSP" = "balancing service provider")
+- `bracket`: "inside information platforms (IIPs)" = "IIPs"
+
+**Uncertain matches go to a review queue:**
+- `spelling`: names that are 80–97% alike
+- `words`: one name's words are all inside the other's
+- `kind`: the same words, but the extractor gave the two names different kinds
+
+The LLM (gpt-5-nano) adds a suggestion (same, different or unsure) with a reason. **It never merges anything.** Only a user with the `approve` permission can accept or reject a queued pair. The database enforces this, and the agent can't make review merges itself.
+
+**Values are not things.** The resolver flags names that are amounts, dates or counts ("€150,000", "0.49 GW", "July 2027", "8 countries") as `not_an_entity`, and they leave the graph.
+
+**Nothing is overwritten.**
+- A merge is a row in `entity_merges` that records who, what, why, the method and the score.
+- Undo adds a new `undo` row; the merge row stays.
+- Decisions, suggestions and flags are rows too.
+- The graph reads every bubble through `canonical_entity()`, so a merged name resolves to its bubble, and future text with that name lands there directly. All of the merged bubble's names become aliases.
+- **Multilingual names** are kept as aliases: CREG (EN/FR/NL), ACER (EN/FR/NL), European Commission (FR/NL), and the aFRR, FCR and imbalance products in French and Dutch.
+
+```powershell
+docker compose run --rm agent resolve run [--dry-run]                   # flag values, merge certain, queue the rest
+docker compose run --rm agent resolve review list
+docker compose run --rm agent resolve review accept 1 --as ana --reason "same report series"
+docker compose run --rm agent resolve review reject 2 --as ana --reason "a person is not the company"
+docker compose run --rm agent resolve undo 3 --as ana --reason "..."
+docker compose run --rm agent resolve log
+docker compose run --rm --entrypoint python agent -m agent.selftest_resolver   # proves the rules, rolled back
+```
+
+First run (5 Dec):
+- 6 value bubbles flagged.
+- 1 certain merge: "BSP" → "balancing service provider".
+- 4 pairs in the review queue, waiting for an approver, for example "REMIT Quarterly" (regulation) vs "REMIT Quarterlies" (organisation), where the LLM says unsure. Another is "managing director of balancing service provider" vs "balancing service provider", where the LLM says different.
+- LLM cost: $0.00008.
+
+The self-test shows:
+- bram (proposer) is refused
+- ana (approver) can merge, undo and reject
+- the agent cannot make a review merge
+- nothing can be deleted
+
+## Wiring: one daily pipeline, the agents connected (Domen, 2026-12-05)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_daily.ps1                 # the whole day
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_daily.ps1 -SkipCollect    # no web fetches
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_daily.ps1 -ForceDigests   # digests now, even if done today
+```
+
+| Step | What | Cost |
+|---|---|---|
+| 1 collect | fetch approved sources | free |
+| 2 graph | read only NEW document parts into the graph (a part read once is never paid for again) | LLM |
+| 3 resolve | merge certain names, flag values, queue unsure pairs | LLM hints only |
+| 4 detect | changes once for everyone, including new graph facts; deliver to watches | free |
+| 5 digests | a verified briefing for each watch that is due (`agent due`) | LLM |
+
+- Every step's output, exit code and time go to `logs/pipeline-<time>.log` (ignored by git), along with the spend before and after.
+- At the daily cap, a paid step stops by itself (exit 3). The pipeline then skips the paid steps, still runs the free ones, and the next run picks up where this one stopped.
+
+**How the resolver now feeds the other agents** (`common/names.py`, one shared `norm()`):
+- **Watches** match publishers and topics through the alias list. A watch on the French name of ACER gets ACER alerts. A topic's other names match as whole words.
+- **Search** (`search_documents`) adds the other names of things named in the question to its keyword half. "BSP" also searches "balancing service provider", and REMIT also searches "Regulation (EU) No 1227/2011".
+- **Graph facts become alerts**: new rule `graph_fact` (migration 20).
+  - Each verified fact line ("E-Control fines …", "ACER consults on …") from an approved source published in the last 60 days becomes one change per actor, verb and document. Three lines about one fine are one alert, with the quote that carries the amount.
+  - `fines` is major; `applies_to` is info (background); the rest are notable.
+  - A watch that follows `new_document` also gets the facts read from those documents, still filtered by its topics, publishers and severity.
+  - In digests, a fact is cited by its document part `[doc:ID]`, so it gets the same quote rule, link and verifier as any document.
+- **Q&A graph tool** `graph_lookup(entity, predicate?, depth?)` returns verified facts with their quote and a ready `[doc:ID]` citation, so the citation checker and the verifier check every answer built from it. A typed lookup ("fines", about REMIT) looks one step further, because the fine line is E-Control → BSP and REMIT is next to it.
+
+Example run (5 Dec, `-ForceDigests`), $0.004 in total, 2 minutes (mostly fetching):
+- collect: 0 new, nothing changed at the sources.
+- graph: 0 new parts (102 already read, $0).
+- resolve: 0 merges, 4 pairs still waiting for an approver.
+- detect: 4 new graph facts.
+- digests: 2 built.
+
+The E-Control fine (major) went to Ana's aFRR watch and into her digest as a verified, linked headline. Bram's watch follows only data alerts, so it got nothing. He can add `graph_fact`.
+
+Eval after the wiring: 25/27, with graph 6/6 and graph Q&A 3/3 ("who was fined under REMIT, by whom, how much" → E-Control, €150,000, linked). The 2 misses were "don't know" questions where gpt-5-nano added Belgian numbers to its refusal; asked again, both refused correctly. No wrong facts.
+
+## Corrections to changes (Domen, 2026-12-05)
+
+Changes stay append-only. When a known event now reads differently (wording, severity, values), `detect` adds a CORRECTING row:
+- `supersedes` points to the old row, and `correction_reason` records why (`--reason "..."`)
+- the old row stays as history (migration `15_change_corrections.sql`)
+- `approved_changes`, which feeds, digests and the API use, shows only the latest version
+- the correction takes over the earlier alert in each feed and keeps its read/unread state, so there's no duplicate alert. Email/Teams stubs say "CORRECTION of an earlier alert".
+
+Applied once: the 4 stored price-spike changes said "N quarter-hours above 500 EUR/MWh", but only some were above 500 (the rest were above the 99th percentile). They're corrected to, for example, "26 quarter-hours were flagged … 10 of them above 500".
+
+## For the frontend team: the REST API
+
+**Run it** (Docker Desktop running, in the `market-radar` folder):
+
+```powershell
+docker compose up -d api
+```
+
+- Base URL: `http://localhost:8000`
+- Interactive docs: http://localhost:8000/docs. Click **Authorize** and paste a token.
+- OpenAPI spec: http://localhost:8000/openapi.json. Generate TypeScript types with `npx openapi-typescript http://localhost:8000/openapi.json -o src/api.d.ts`.
+- CORS allows `localhost:3000`, `5173` and `8080`.
+- Code is mounted live. After editing Python, run `docker compose restart api`.
+
+**Login (demo).** There's no password: pick a demo user and get a token valid for 12 hours. Send it on every call.
+
+```
+POST /login            {"username": "ana"}        -> {"token": "...", "user": {...}}
+GET  /me               Authorization: Bearer <token>  -> role + permissions (use it to show/hide buttons)
+GET  /users            (no login) demo users for a login picker
+```
+
+Demo users:
+- `chloe`: viewer (read, ask)
+- `bram`: proposer (+ propose, onboard)
+- `ana`: approver (+ approve)
+- `admin` / `domen`: admin
+
+In production, the login is replaced by Microsoft Entra ID (the `current_user` function in `api/api/main.py`). Every other endpoint stays the same.
+
+**Endpoints** (full schemas in /docs):
+
+| Area | Calls |
+|---|---|
+| auth | `POST /login`, `GET /me`, `GET /users`, `GET /health` |
+| registry | `GET /sources`, `GET /sources/{id}` (settings, onboarding report, approval history, runs), `POST /sources` (propose), `POST /sources/{id}/approve\|reject\|disable\|reopen` `{"reason"}`, `POST /onboard` `{"url","publisher","dry_run":true}` |
+| changes | `GET /changes?severity=major&rule=price_spike&since=2026-12-01` (rule `graph_fact` = new verified graph facts), `GET /change-rules` |
+| watches | `GET /watch-templates`, `GET /watches`, `POST /watches` `{"name","template":"afrr-po","overrides":{"price_above":400}}`, `PATCH /watches/{id}`, `POST /watches/{id}/disable` |
+| feed | `GET /feed?unread=true` (each item includes its sources with URL + dates), `POST /feed/{id}/read`, `POST /feed/read-all` |
+| digests | `GET /digests`, `GET /digests/{id}` (Markdown in `markdown`), `POST /digests` `{"watch_id":1,"period":"daily"}` (LLM) |
+| agent | `POST /ask` `{"question"}` (LLM; `answer_markdown`, `sentences`, `removed`, `sources`, `verified`, `cost_usd`), `GET /usage` |
+| graph | `GET /graph/entities?search=&kind=`, `GET /graph/entity/{id}` (other names, merges, every line with quote + link + dates + verdict), `GET /graph/neighbourhood?entity=CREG&depth=2&as_of=&products=aFRR` (`nodes` + `edges`: what a graph viewer loads), `GET /graph/rejected` (audit) |
+| resolver | `GET /graph/resolver/queue`, `POST /graph/resolver/queue/{id}/accept` or `/reject` `{"reason"}` (approvers), `GET /graph/resolver/merges`, `POST /graph/resolver/merges/{id}/undo` `{"reason"}` (approvers) |
+
+**Every sentence comes with its sources and both checks** (Domen, 2026-12-05: "verification and links … need to be combined"). `POST /ask`, `POST /digests` and `GET /digests/{id}` return:
+
+```json
+{
+  "answer_markdown": "The highest imbalance price on 3 December 2026 was 780.8 EUR/MWh, at 14:15. [Elia ods134 · imbalance_price 780.8 EUR/MWh · 03 Dec 14:15 UTC · published 05 Dec](https://opendata.elia.be/...) ✓ verified",
+  "sentences": [
+    {
+      "text": "The highest imbalance price on 3 December 2026 was 780.8 EUR/MWh, at 14:15 [claim:617].",
+      "section": null,
+      "citations": [
+        {"type": "claim", "id": 617, "publisher": "Elia ods134", "metric": "imbalance_price", "value": "780.8 EUR/MWh",
+         "label": "Elia ods134 · imbalance_price 780.8 EUR/MWh · 03 Dec 14:15 UTC · published 05 Dec",
+         "url": "https://opendata.elia.be/api/explore/v2.1/catalog/datasets/ods134/records?where=...",
+         "happened_at": "2026-12-03T14:15:00+00:00", "published_at": "2026-12-05T05:11:38+00:00",
+         "learned_at": "2026-12-05T10:02:18+00:00"}
+      ],
+      "code_check": {"ok": true},
+      "verification": {"verdict": "supported", "reason": "Evidence gives 780.8 EUR/MWh at 2026-12-03 14:15 UTC.",
+                       "model": "openai/gpt-5-mini"}
+    }
+  ],
+  "removed": [
+    {"text": "The lowest price was 696 EUR/MWh.", "removed_by": "verifier",
+     "reason": "verifier: not supported: 696 is rank 5 of the highest, not the lowest"}
+  ]
+}
+```
+
+How to show it:
+- **Citation types.** `type` is `claim` (one data value), `source` (a whole data fetch, used for averages) or `doc` (a CREG or ACER publication; it also has a `title`). Show `label` as the link text and `url` as the link target.
+- **The mark.** Use `verification.verdict`:
+  - `supported` → ✓ verified
+  - `partly` → ◐ partly supported. This only appears in a digest's interpretation sections, which drop only `not_supported`.
+  - `null` → ⚠ not verified (the verifier was off or failed)
+  - A sentence with no citations and no verification (e.g. "I don't know") needs no mark.
+- **Digests.** `section` is `headline` or `interpretation`, and the digest's `markdown` is already rendered this way.
+- **The audit trail.** `removed` lists what the checks took out. Show it behind a "removed by the checks" toggle. Digests also print it at the bottom of `markdown` and keep it in `GET /digests/{id}` (migration `17_digest_sentences.sql`).
+
+**Errors to handle:**
+- `401`: not logged in.
+- `403`: not allowed. The `detail` text comes straight from the database rule, e.g. "bram (role proposer) may not approve sources: that needs an approver". Show it to the user.
+- `422`: bad input, e.g. a watch on an unapproved source.
+- `429`: the daily LLM budget was reached.
+
+**Example (fetch):**
+
+```js
+const { token } = await (await fetch("http://localhost:8000/login", {method: "POST",
+  headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: "ana"})})).json();
+const feed = await (await fetch("http://localhost:8000/feed", {headers: {Authorization: `Bearer ${token}`}})).json();
+```
+
+**Check that everything works:** `python scripts/api_smoke.py` (16 flows; add `--llm` to also test `/digests` and `/ask`, about $0.0005).
+
+Security notes:
+- The API logs in to Postgres as `market_api` (migration `13_api_role.sql`), which can read approved views only and delete nothing.
+- Roles, four-eyes and append-only rules are enforced by database triggers, so neither the API nor a UI bug can bypass them.
+- Secrets (`API_DB_PASSWORD`, `API_TOKEN_SECRET`) are created by `scripts\set_api_password.ps1` into `.env`.
+
+## Parked (2026-12-05, Domen: focus on the other agents first)
+
+**Source 12 (EC Energy news)** is left `proposed`, untouched. Domen chose to add the EC press corner (`ec.europa.eu`), but its pages are a JavaScript app with an empty HTML body. The text comes from a public JSON API that robots.txt allows: `ec.europa.eu/commission/presscorner/api/documents?reference=IP/26/2614&language=en`. A small presscorner adapter in the RSS collector is needed first; otherwise those items would be stored empty.
+
+**Planned: sources that need API keys** (design only, not built):
+1. Key vault: a `secrets` table, encrypted with Fernet and a master key that only the collector container gets.
+   - A separate collector DB login; `market_agent` can't see the table.
+   - Only admins add or rotate keys. Changes go to an append-only `secrets_log` (who and when, never the value).
+   - Keys are added with `vault set <name>` at a hidden prompt, never in chat.
+   - A source config refers to a key only by name.
+2. Auth types: api_key in a header, api_key in the query, bearer now; basic and oauth2 client_credentials later.
+3. A generic `api_json` collector driven by the mapping config that onboarding already drafts, then an XML variant for ENTSO-E.
+4. `onboard --secret <name>` tests with the key and reports only its name.
+
+Test plan without the ENTSO-E token: Elia ods086 (no key), then a local fake API that only accepts a dummy key.

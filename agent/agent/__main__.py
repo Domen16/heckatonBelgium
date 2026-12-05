@@ -1,0 +1,233 @@
+"""The agent loop.
+
+  python -m agent ask "question"     answer one question
+  python -m agent usage              spend so far
+  python -m agent digest --as USER [--watch ID] [--period daily|weekly|all]   one-page briefing (brief.py)
+  python -m agent digests --as USER  list stored briefings
+  python -m agent due [--force]      pipeline step: a digest for every watch that is due
+
+Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
+Guards: at most LLM_MAX_STEPS model calls (the last one may not call tools),
+LLM_MAX_TOKENS output per call, 20 rows per tool, and a daily $ budget.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import uuid
+from decimal import Decimal
+
+import psycopg
+
+from . import citations, evidence, llm, tools, verify
+
+SYSTEM = """You answer questions about the Belgian electricity balancing market using ONLY the tools.
+Data: Elia quarter-hour imbalance data (dataset ods134), Nov 30 - Dec 4 2026. All data times UTC. Prices EUR/MWh, imbalance MW.
+Times inside documents: copy them as written; never add "UTC" (documents often use Belgian local time).
+Documents: CREG publications and ACER news, searchable with search_documents (cite them as [doc:ID]).
+- For "who fined / decided / consults on what" or "what is connected to X", use graph_lookup (verified facts
+  with quotes; cite each as its [doc:ID]). Use the quote's own numbers, never round or add to them.
+- For "why" or "what changed" questions, search documents. Only use a document if it is clearly about the
+  same topic and period. If none explains it, say exactly: "No document in the database explains this."
+  Never guess causes (weather, outages, etc.) that no document states.
+Rules:
+- Call tools to get facts. Never use outside knowledge for numbers or dates.
+- If the question has several parts (e.g. a number AND what a regulator said), call a tool for EACH part
+  before answering. Only cite ids that a tool returned; never make up an id.
+- End EVERY sentence that states a value with its citation, copied from the tool row, before the period.
+  Each row holds ready-made citations such as [claim:617] or [source:3] (for a value, a minimum, a maximum
+  or an average). Write only the bracketed citation itself, nothing else.
+  Example: "The highest price was 780.8 EUR/MWh at 14:15 UTC [claim:617]."
+  Only cite a claim in a sentence that states that claim's own value.
+- For an average, cite only its avg_cite (the source), never the min or max claim.
+- For the value at one specific time, use value_at.
+- Never answer with a promise ("let me fetch"): call the tool first, then answer.
+- You never need to look up sources or URLs: code adds the source list. After search_documents, answer.
+- One fact per sentence.
+- If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
+
+
+def spent_today(conn) -> Decimal:
+    with conn.cursor() as cur:
+        cur.execute("SELECT coalesce(sum(cost_usd), 0) FROM llm_usage WHERE at >= date_trunc('day', now())")
+        return cur.fetchone()[0]
+
+
+def log(conn, run_id, step, question, u: llm.Usage):
+    with conn.transaction():
+        conn.execute("""INSERT INTO llm_usage (run_id, model, step, question, tokens_in, tokens_out, cost_usd)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                     (run_id, llm.MODEL, step, question, u.tokens_in, u.tokens_out, u.cost))
+
+
+class Refused(Exception):
+    """A guard stopped the run (no API key, budget reached). .code is the CLI exit code."""
+    def __init__(self, msg: str, code: int):
+        super().__init__(msg)
+        self.code = code
+
+
+def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = None) -> dict:
+    """Runs the agent loop once. Returns the checked answer as data (used by the CLI and the API).
+
+    Two checks after the model answers: citations.check (code: numbers belong to their citations),
+    then verify.judge (second model: the meaning follows from the cited items). VERIFY=off skips the second."""
+    t0 = time.monotonic()
+    if not os.environ.get("OPENAI_API_KEY") and llm.MODEL.startswith("openai/"):
+        raise Refused("OPENAI_API_KEY is not set. Add the line OPENAI_API_KEY=... to market-radar\\.env", 2)
+    today = spent_today(conn)
+    if today >= llm.DAILY_BUDGET:
+        raise Refused(f"Daily budget reached: ${today:.4f} of ${llm.DAILY_BUDGET}. Raise LLM_DAILY_BUDGET_USD in .env.", 3)
+
+    run_id = uuid.uuid4()
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
+    seen = tools.Seen()
+    total = llm.Usage(0, 0)
+    reply, steps = "", []
+
+    for step in range(1, llm.MAX_STEPS + 1):
+        last = step == llm.MAX_STEPS
+        msg, u = llm.chat(messages, tools.SCHEMAS, force_answer=last)
+        log(conn, run_id, step, question, u)
+        total = llm.Usage(total.tokens_in + u.tokens_in, total.tokens_out + u.tokens_out)
+        messages.append(msg)
+        calls = msg.get("tool_calls") or []
+        steps.append({"step": step, "tokens_in": u.tokens_in, "tokens_out": u.tokens_out,
+                      "tool_calls": [{"name": c["function"]["name"], "arguments": c["function"]["arguments"]}
+                                     for c in calls]})
+        if verbose:
+            print(f"  step {step}: {u.tokens_in} in / {u.tokens_out} out"
+                  + (f"  -> {', '.join(c['function']['name'] + c['function']['arguments'] for c in calls)}" if calls else "  -> answer"))
+        if not calls:
+            reply = msg["content"]
+            break
+        for c in calls:
+            result, shown = tools.run(conn, c["function"]["name"], c["function"]["arguments"])
+            seen |= shown
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+
+    if not (seen.claims or seen.sources or seen.chunks):
+        # Nothing came back from any tool: say so in one fixed sentence, whatever the model wrote.
+        reply = ("I found no data from an approved source for this question. "
+                 "Either it is not collected yet, or its source is not approved.")
+    text, dropped, used = citations.check(conn, reply, seen, question=question)
+
+    verified, vcost, vlat, vmap, vmodel = "off", 0.0, 0.0, None, None
+    if (verify.enabled() if verify_on is None else verify_on) and text and (seen.claims or seen.sources or seen.chunks):
+        v = verify.judge(conn, citations.sentences(text), seen, kind="ask", ref=str(run_id), question=question)
+        vcost, vlat = v["cost_usd"], v["latency_s"]
+        if v["error"]:
+            verified = f"not verified ({v['error']})"         # text kept, but marked
+        else:
+            verified = f"yes, by {v['model']}"
+            vmap, vmodel = {x["sentence"]: x for x in v["verdicts"]}, v["model"]
+            dropped += [f"{sent}   <- {why}" for sent, why in v["removed"]]
+            text = "\n".join(v["kept"])
+            kept_cites = {(k.lower(), int(i)) for k, i in citations.CITE.findall(text)}
+            used = {k: {i for i in ids if (k, i) in kept_cites} for k, ids in used.items()}
+            if not text:
+                text = verify.IDK
+        if verbose:
+            print(f"  verifier: {verified}, removed {len(v['removed'])}, ${vcost:.6f}, {vlat:.1f}s")
+    footer = citations.sources_footer(conn, used)
+    text = text or "(no traceable answer: nothing the model said could be tied to a claim or source)"
+    # One structure per sentence: text + clickable sources + both checks; removed sentences stay visible.
+    sents = evidence.build(conn, citations.sentences(text), vmap, vmodel)
+    result = {"question": question, "run_id": str(run_id),
+              "answer": text,
+              "answer_markdown": "\n".join(evidence.render(s) for s in sents),
+              "sentences": sents, "removed": evidence.removed(dropped),
+              "verified": verified, "verifier_cost_usd": vcost, "verifier_latency_s": vlat,
+              "latency_s": round(time.monotonic() - t0, 2),
+              "dropped": dropped, "sources": footer.splitlines() if footer else [],
+              "used": {k: sorted(v) for k, v in used.items()}, "steps": steps,
+              "tokens_in": total.tokens_in, "tokens_out": total.tokens_out, "cost_usd": float(total.cost) + vcost,
+              "spent_today_usd": float(spent_today(conn)), "daily_budget_usd": float(llm.DAILY_BUDGET),
+              "model": llm.MODEL}
+    conn.rollback()
+    return result
+
+
+def ask(conn, question: str) -> int:
+    try:
+        r = answer(conn, question, verbose=True)
+    except Refused as e:
+        print(e)
+        return e.code
+    print("\nANSWER")
+    print(r["answer_markdown"])
+    if r["removed"]:
+        print(f"\nREMOVED (failed a check): {len(r['removed'])} sentence(s)")
+        for s in r["removed"]:
+            print(f"  - [{s['removed_by']}] {s['text']}   <- {s['reason']}")
+    if r["sources"]:
+        print("\nSOURCES\n" + "\n".join(r["sources"]))
+    print(f"\nCOST  {r['tokens_in']} tokens in / {r['tokens_out']} out  = ${r['cost_usd']:.6f}"
+          f"   (today ${r['spent_today_usd']:.6f} of ${r['daily_budget_usd']} budget, model {r['model']})"
+          f"\nVERIFIED {r['verified']}  (verifier ${r['verifier_cost_usd']:.6f}, {r['verifier_latency_s']:.1f}s; "
+          f"whole answer {r['latency_s']:.1f}s)")
+    return 0
+
+
+def usage(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("""SELECT at::date, model, count(DISTINCT run_id), sum(tokens_in), sum(tokens_out), sum(cost_usd)
+                       FROM llm_usage GROUP BY 1, 2 ORDER BY 1""")
+        print("day         model                 questions  tokens_in  tokens_out  cost_usd")
+        for d, m, q, ti, to, c in cur:
+            print(f"{d}  {m:20s}  {q:9d}  {ti:9d}  {to:10d}  ${c:.6f}")
+        cur.execute("SELECT coalesce(sum(cost_usd),0) FROM llm_usage")
+        print(f"all time: ${cur.fetchone()[0]:.6f}")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
+                                                   "resolve"):
+        print(__doc__)
+        return 2
+    if sys.argv[1] == "resolve":
+        from . import resolver
+        return resolver.main(sys.argv[2:])
+    if sys.argv[1] == "graph":
+        from . import graph
+        return graph.main(sys.argv[2:])
+    if sys.argv[1] == "due":                      # pipeline step: digests for every watch that is due
+        from . import brief
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            return brief.run_due(conn, "--force" in sys.argv)
+    if sys.argv[1] == "traps":
+        from .evals import traps
+        model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else None
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            return traps.run(conn, model)
+    if sys.argv[1] == "eval":
+        from .evals import run as ev
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            if "--history" in sys.argv:
+                return ev.history(conn)
+            only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+            return ev.run(conn, only, verify_on="--no-verify" not in sys.argv)
+    if sys.argv[1] in ("digest", "digests"):
+        import argparse
+        from . import brief
+        a = argparse.ArgumentParser(prog=f"agent {sys.argv[1]}")
+        a.add_argument("--as", dest="by", required=True)
+        a.add_argument("--watch", type=int)
+        a.add_argument("--period", choices=list(brief.PERIOD))
+        args = a.parse_args(sys.argv[2:])
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            if sys.argv[1] == "digests":
+                return brief.list_digests(conn, args.by.lower())
+            return brief.digest(conn, args.by.lower(), args.watch, args.period)
+    # autocommit: every usage row is saved the moment it is written. (Without it, the
+    # rollback a tool does after its read-only query also undid the previous usage row.)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        if sys.argv[1] == "usage":
+            return usage(conn)
+        return ask(conn, " ".join(sys.argv[2:]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

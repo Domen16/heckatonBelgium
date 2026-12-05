@@ -1,0 +1,396 @@
+"""Tools the model may call. Each one is a fixed, parameterised SQL query:
+the model chooses WHICH tool and the arguments, never writes SQL itself.
+
+Every row carries claim_id and/or source_id so the answer can be traced.
+Only approved data: every query reads the approved_* views (migration 08), and the agent's
+database login (market_agent) cannot read anything else.
+Revisions: we always use the latest-learned claim per quarter-hour.
+All times are UTC.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+MAX_ROWS = 20
+PREDICATES = ["imbalance_price", "system_imbalance",
+              "marginal_incremental_price", "marginal_decremental_price"]
+
+# Latest-known version of each (subject, predicate, quarter-hour).
+LATEST = """
+  SELECT DISTINCT ON (subject, predicate, happened_at) *
+  FROM approved_claims
+  WHERE predicate = %(predicate)s
+    AND happened_at >= %(start)s::date AND happened_at < %(end)s::date + 1
+  ORDER BY subject, predicate, happened_at, learned_at DESC, id DESC
+"""
+
+
+def _date_args(a: dict) -> dict:
+    start = a["start_date"]
+    end = a.get("end_date") or start
+    return {"predicate": a["predicate"], "start": start, "end": end}
+
+
+def latest_values(cur, a: dict):
+    as_of = a.get("as_of") or dt.datetime.now(dt.timezone.utc).isoformat()
+    cur.execute("""SELECT id AS claim_id, source_id, subject, predicate, value_num AS value, unit,
+                          happened_at, published_at, learned_at,
+                          qualifiers->>'quality_status' AS quality
+                   FROM claims_as_of_approved(%s) ORDER BY predicate""", (as_of,))
+    return cur
+
+
+def daily_stats(cur, a: dict):
+    cur.execute(f"""
+      WITH c AS ({LATEST})
+      SELECT (happened_at AT TIME ZONE 'UTC')::date AS day_utc, count(*) AS quarter_hours,
+             round(avg(value_num), 2) AS avg, min(unit) AS unit,
+             min(value_num) AS min, (array_agg(id ORDER BY value_num ASC, happened_at))[1] AS min_claim_id,
+             (array_agg(happened_at ORDER BY value_num ASC, happened_at))[1] AS min_at,
+             max(value_num) AS max, (array_agg(id ORDER BY value_num DESC, happened_at))[1] AS max_claim_id,
+             (array_agg(happened_at ORDER BY value_num DESC, happened_at))[1] AS max_at,
+             array_agg(DISTINCT source_id) AS source_ids
+      FROM c GROUP BY 1 ORDER BY 1 LIMIT {MAX_ROWS}""", _date_args(a))
+    return cur
+
+
+def top_values(cur, a: dict):
+    if a.get("order") not in ("highest", "lowest"):
+        # No silent default: a missing order once made the model call the 5th-HIGHEST value the lowest.
+        raise ValueError("say order='highest' or order='lowest'")
+    order = "ASC" if a["order"] == "lowest" else "DESC"
+    limit = max(1, min(int(a.get("limit", 5)), MAX_ROWS))
+    cur.execute(f"""
+      WITH c AS ({LATEST})
+      SELECT row_number() OVER (ORDER BY value_num {order}, happened_at) || ' of the {a["order"]}' AS rank,
+             id AS claim_id, source_id, predicate, value_num AS value, unit, happened_at,
+             qualifiers->>'quality_status' AS quality
+      FROM c ORDER BY value_num {order}, happened_at LIMIT {limit}""", _date_args(a))
+    return cur
+
+
+def get_sources(cur, a: dict):
+    ids = [int(i) for i in a.get("source_ids", [])][:MAX_ROWS]
+    cur.execute("""SELECT id AS source_id, publisher, url, fetched_at
+                   FROM approved_sources WHERE id = ANY(%s) ORDER BY id""", (ids,))
+    return cur
+
+
+DOC_LIMIT = 5
+DOC_CHARS = 700
+STOPWORDS = set("""the and for with what which why how was were are has have had did does about from this that
+these those into over under than then there their recent recently latest new any all its been being will would
+could should can may also creg acer elia les des une pour dans het een van voor met""".split())
+
+
+def search_documents(cur, a: dict):
+    """Hybrid search over document chunks.
+
+    Two rankings, merged with Reciprocal Rank Fusion (score = sum of 1/(60 + rank)):
+      - meaning:  cosine distance between the question's embedding and each chunk's (HNSW index)
+      - keywords: Postgres full-text match on the words of the question (GIN index)
+    Meaning search finds paraphrases ("balancing reserves" ~ "aFRR capacity"); keyword search
+    finds exact names and codes ("Z3300", "MOG II") that embeddings blur.
+    """
+    import re
+
+    from common import embeddings
+
+    query = a["query"]
+    qvec = embeddings.to_pgvector(embeddings.embed_query(query))
+    # Keyword half: drop filler words and publisher names, which match almost every chunk.
+    words = [w for w in re.findall(r"\w{3,}", query.lower()) if w not in STOPWORDS][:12]
+    # Other names of things named in the question, from the resolver's alias list:
+    # "BSP" also searches "balancing service provider", "CREG" also its French and Dutch names.
+    from common.names import names_in, norm
+    for _name, others in names_in(cur, query):
+        for o in others:
+            parts = [w for w in norm(o).split() if w not in STOPWORDS]
+            if parts and len(words) < 24:
+                words.append(" <-> ".join(parts) if len(parts) > 1 else parts[0])
+    words = list(dict.fromkeys(words))
+    tsq = " | ".join(f"({w})" for w in words) or "nothing"
+    limit = max(1, min(int(a.get("limit", DOC_LIMIT)), DOC_LIMIT))
+    cur.execute(f"""
+      WITH v AS (
+        SELECT c.id, row_number() OVER (ORDER BY c.embedding <=> %(q)s::vector) AS r,
+               1 - (c.embedding <=> %(q)s::vector) AS similarity
+        FROM approved_chunks c JOIN approved_sources s ON s.id = c.source_id
+        WHERE c.embedding IS NOT NULL
+          AND (%(publisher)s::text IS NULL OR s.publisher = %(publisher)s)
+          AND (%(since)s::date IS NULL OR s.published_at >= %(since)s::date)
+        ORDER BY c.embedding <=> %(q)s::vector LIMIT 30),
+      k AS (
+        SELECT c.id, row_number() OVER (ORDER BY ts_rank(c.tsv, to_tsquery('simple', %(tsq)s)) DESC) AS r
+        FROM approved_chunks c JOIN approved_sources s ON s.id = c.source_id
+        WHERE c.tsv @@ to_tsquery('simple', %(tsq)s)
+          AND (%(publisher)s::text IS NULL OR s.publisher = %(publisher)s)
+          AND (%(since)s::date IS NULL OR s.published_at >= %(since)s::date)
+        LIMIT 30),
+      fused AS (
+        SELECT id, sum(1.0 / (60 + r)) AS score FROM (SELECT id, r FROM v UNION ALL SELECT id, r FROM k) x
+        GROUP BY id ORDER BY score DESC LIMIT {limit})
+      SELECT c.id AS chunk_id, s.id AS source_id, s.publisher, s.title, s.kind,
+             s.published_at::date AS published, c.learned_at::date AS learned, s.url,
+             round(v.similarity::numeric, 3) AS similarity, left(c.text, {DOC_CHARS}) AS text
+      FROM fused f JOIN approved_chunks c ON c.id = f.id JOIN approved_sources s ON s.id = c.source_id
+      LEFT JOIN v ON v.id = f.id
+      ORDER BY f.score DESC""",
+      {"q": qvec, "tsq": tsq, "publisher": a.get("publisher"), "since": a.get("since")})
+    return cur
+
+
+def value_at(cur, a: dict):
+    """The latest-known value for the quarter-hour that contains `at` (UTC)."""
+    cur.execute("""
+      SELECT DISTINCT ON (subject) id AS claim_id, source_id, subject, predicate, value_num AS value, unit,
+             happened_at, published_at, qualifiers->>'quality_status' AS quality
+      FROM approved_claims
+      WHERE predicate = %(p)s
+        AND happened_at = to_timestamp(floor(extract(epoch FROM %(at)s::timestamptz) / 900) * 900)
+      ORDER BY subject, learned_at DESC, id DESC""", {"p": a["predicate"], "at": a["at"]})
+    return cur
+
+
+GRAPH_PREDICATES = ["publishes", "decides_on", "approves", "consults_on", "fines", "applies_to", "concerns",
+                    "about_product", "mentions"]
+
+
+def graph_lookup(cur, a: dict):
+    """Verified facts from the knowledge graph about one thing (an organisation, product, regulation...).
+
+    Only lines the verifier marked supported, from approved sources, with names merged by the resolver
+    (graph_lines). Each row is one fact with the exact quote it was read from and the document part
+    to cite, so the normal citation and verifier checks apply to anything said from it.
+    depth 2 also returns the facts of the things directly connected to it.
+    """
+    from common.names import norm
+    name = norm(a["entity"])
+    cur.execute("""
+        SELECT DISTINCT canonical_entity(entity_id) FROM entity_aliases WHERE alias_norm = %(n)s
+        UNION
+        SELECT canonical_entity(entity_id) FROM entity_aliases
+        WHERE NOT EXISTS (SELECT 1 FROM entity_aliases WHERE alias_norm = %(n)s)
+          AND length(%(n)s) >= 4 AND alias_norm LIKE '%%' || %(n)s || '%%'
+        LIMIT 5""", {"n": name})
+    ids = [r[0] for r in cur.fetchall()]
+    # a fact type given ("who fines, about REMIT?") looks one step further: the fine line is E-Control -> BSP,
+    # REMIT is a neighbour of it, not one of its ends. The type filter keeps that small.
+    depth = 2 if a.get("predicate") or int(a.get("depth", 1) or 1) >= 2 else 1
+    cur.execute(f"""
+      WITH start AS (SELECT unnest(%(ids)s::bigint[]) AS id),
+      near AS (
+        SELECT id FROM start
+        UNION
+        SELECT CASE WHEN g.subject_cid = s.id THEN g.object_cid ELSE g.subject_cid END
+        FROM graph_lines g JOIN start s ON s.id IN (g.subject_cid, g.object_cid)
+        WHERE %(depth)s = 2 AND g.predicate <> 'mentions')
+      SELECT g.chunk_id, g.source_id, se.name AS subject, g.predicate, oe.name AS object, g.detail, g.quote,
+             src.publisher, src.title, coalesce(g.published_at, src.published_at)::date AS published,
+             g.learned_at::date AS learned, src.url
+      FROM graph_lines g
+      JOIN entities se ON se.id = g.subject_cid JOIN entities oe ON oe.id = g.object_cid
+      JOIN approved_sources src ON src.id = g.source_id
+      WHERE g.chunk_id IS NOT NULL AND g.verdict IN ('supported', 'by_code')
+        AND (g.subject_cid IN (SELECT id FROM near) OR g.object_cid IN (SELECT id FROM near))
+        AND (%(p)s::text IS NULL OR g.predicate = %(p)s)
+      ORDER BY (g.subject_cid = ANY(%(ids)s) OR g.object_cid = ANY(%(ids)s)) DESC,
+               g.predicate = 'mentions', published DESC NULLS LAST, g.id
+      LIMIT {MAX_ROWS}""", {"ids": ids, "depth": depth, "p": a.get("predicate")})
+    return cur
+
+
+RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
+           "top_values": top_values, "get_sources": get_sources,
+           "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup}
+
+_range = {
+    "predicate": {"type": "string", "enum": PREDICATES},
+    "start_date": {"type": "string", "description": "YYYY-MM-DD (UTC day)"},
+    "end_date": {"type": "string", "description": "YYYY-MM-DD inclusive; omit for one day"},
+}
+SCHEMAS = [
+    {"type": "function", "function": {
+        "name": "latest_values",
+        "description": "Most recent known value of every Belgian imbalance fact, optionally as known at a past moment.",
+        "parameters": {"type": "object", "properties": {
+            "as_of": {"type": "string", "description": "ISO timestamp; omit for now"}}}}},
+    {"type": "function", "function": {
+        "name": "daily_stats",
+        "description": "Per UTC day: count, avg, min and max (with the claim_id and time of min/max) for one metric.",
+        "parameters": {"type": "object", "properties": _range,
+                       "required": ["predicate", "start_date"]}}},
+    {"type": "function", "function": {
+        "name": "value_at",
+        "description": "The value of one metric at one specific quarter-hour (UTC), e.g. 'the price at 07:45 on 3 Dec'.",
+        "parameters": {"type": "object", "properties": {
+            "predicate": _range["predicate"],
+            "at": {"type": "string", "description": "ISO timestamp in UTC, e.g. 2026-12-03T07:45:00Z"}},
+            "required": ["predicate", "at"]}}},
+    {"type": "function", "function": {
+        "name": "top_values",
+        "description": "Highest or lowest quarter-hours for one metric in a date range.",
+        "parameters": {"type": "object", "properties": {
+            **_range,
+            "order": {"type": "string", "enum": ["highest", "lowest"],
+                      "description": "REQUIRED: 'lowest' for minimum/most negative, 'highest' for maximum"},
+            "limit": {"type": "integer", "description": f"1-{MAX_ROWS}, default 5"}},
+            "required": ["predicate", "start_date", "order"]}}},
+    {"type": "function", "function": {
+        "name": "search_documents",
+        "description": ("Search regulator publications and news (CREG publications, ACER news) by meaning and "
+                        "keywords. Returns up to 5 text chunks with title, publisher, dates, URL and similarity. "
+                        "Similarity is compressed: ~0.75 unrelated, 0.80-0.85 same broad topic, 0.87+ strong match. "
+                        "A chunk only explains something if its text is about the same subject AND period. "
+                        "Use for 'why', 'what changed', 'what was decided'."),
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "what to look for, in plain words"},
+            "publisher": {"type": "string", "enum": ["CREG", "ACER"]},
+            "since": {"type": "string", "description": "YYYY-MM-DD, only documents published on/after"},
+            "limit": {"type": "integer", "description": "1-5"}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "graph_lookup",
+        "description": ("Verified facts about one named thing from the knowledge graph: who fines, decides on, "
+                        "approves or consults on what, which documents concern a product, who publishes what. "
+                        "Knows other names (BSP = balancing service provider, CREG in French/Dutch). Each row is "
+                        "one fact with its exact quote and a ready [doc:ID] citation. Use for 'who', 'which', "
+                        "'how is X connected to Y' questions about organisations, products and regulations; "
+                        "use search_documents for longer explanations."),
+        "parameters": {"type": "object", "properties": {
+            "entity": {"type": "string", "description": "the thing, e.g. 'E-Control', 'aFRR', 'REMIT', 'CREG'"},
+            "predicate": {"type": "string", "enum": GRAPH_PREDICATES, "description": "only this kind of fact"},
+            "depth": {"type": "integer", "description": "1 (default) = its own facts; 2 = also facts of things "
+                                                        "directly connected to it"}},
+            "required": ["entity"]}}},
+    {"type": "function", "function": {
+        "name": "get_sources",
+        "description": ("URL, publisher and fetch time of data sources, by source_id. Rarely needed: code adds the "
+                        "full source list to every answer. Never call it after search_documents (its rows already "
+                        "hold url, publisher and dates) and never pass chunk_ids."),
+        "parameters": {"type": "object", "properties": {
+            "source_ids": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["source_ids"]}}},
+]
+
+
+def _jsonable(v):
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (dt.datetime, dt.date)):
+        return v.isoformat()
+    return v
+
+
+@dataclass
+class Seen:
+    """Everything tool results showed the model during one run: the only things it may cite."""
+    claims: set = field(default_factory=set)
+    sources: set = field(default_factory=set)
+    values: set = field(default_factory=set)
+    chunks: set = field(default_factory=set)
+    # What each cited item MEANS, as the tool showed it: "claim:617" -> ["MAXIMUM imbalance_price ..."].
+    # The citation checker only knows that 780.8 belongs to claim 617; the verifier also needs to know
+    # that 617 was the MAXIMUM of 3 December, so it can catch "780.8 was the LOWEST" or "on 2 December".
+    context: dict = field(default_factory=dict)
+
+    def __ior__(self, other: "Seen") -> "Seen":
+        self.claims |= other.claims
+        self.sources |= other.sources
+        self.values |= other.values
+        self.chunks |= other.chunks
+        for k, v in other.context.items():
+            self.context.setdefault(k, [])
+            self.context[k] += [x for x in v if x not in self.context[k]]
+        return self
+
+
+def _hm(ts) -> str:
+    """'2026-12-03T14:15:00+00:00' -> '2026-12-03 14:15 UTC'."""
+    return str(ts)[:16].replace("T", " ") + " UTC" if ts else "?"
+
+
+def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
+    """(item, meaning) pairs for one result row, in plain words."""
+    pred = r.get("predicate") or args.get("predicate", "?")
+    unit = r.get("unit") or ""
+    q = f", quality {r['quality']}" if r.get("quality") else ""
+    if name == "daily_stats":
+        day, n = r["day_utc"], r["quarter_hours"]
+        out = [(f"claim:{r['min_claim_id']}",
+                f"MINIMUM (lowest) {pred} on UTC day {day}: {r['min']} {unit} at {_hm(r['min_at'])}, "
+                f"the lowest of {n} quarter-hours that day"),
+               (f"claim:{r['max_claim_id']}",
+                f"MAXIMUM (highest) {pred} on UTC day {day}: {r['max']} {unit} at {_hm(r['max_at'])}, "
+                f"the highest of {n} quarter-hours that day")]
+        out += [(f"source:{s}", f"AVERAGE {pred} on UTC day {day}: {r['avg']} {unit} over {n} quarter-hours "
+                                f"(computed from this source)") for s in r.get("source_ids") or []]
+        return out
+    if name == "top_values":
+        period = f"{args.get('start_date')}..{args.get('end_date') or args.get('start_date')}"
+        return [(f"claim:{r['claim_id']}", f"{pred} = {r['value']} {unit} at {_hm(r['happened_at'])}; "
+                                           f"rank {r['rank']} in the period {period} (UTC days){q}")]
+    if name in ("value_at", "latest_values"):
+        return [(f"claim:{r['claim_id']}", f"{pred} = {r['value']} {unit} at {_hm(r['happened_at'])}{q}"),
+                (f"source:{r['source_id']}", f"source of the {pred} value at {_hm(r['happened_at'])}")]
+    if name == "search_documents":
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} {r['kind']} '{r['title']}', published {r['published']}"),
+                (f"source:{r['source_id']}", f"{r['publisher']} '{r['title']}', published {r['published']}")]
+    if name == "graph_lookup":
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title']}', published {r['published']}; graph fact: "
+                                         f"{r['subject']} {r['predicate']} {r['object']}")]
+    if name == "get_sources":
+        return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
+    return []
+
+
+def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
+    """Execute a tool. Returns (compact JSON for the model, what it showed)."""
+    try:
+        args = json.loads(args_json or "{}")
+        with conn.cursor() as cur:
+            RUNNERS[name](cur, args)
+            cols = [d.name for d in cur.description]
+            rows = [{c: _jsonable(v) for c, v in zip(cols, r)} for r in cur.fetchmany(MAX_ROWS)]
+        conn.rollback()  # read-only: never keep anything open
+    except Exception as e:  # bad arguments etc. go back to the model as an error
+        conn.rollback()
+        return json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}), Seen()
+
+    # Tell the model exactly what to cite for each value (small models need it spelled out).
+    for r in rows:
+        if "chunk_id" in r:
+            r["cite"] = f"[doc:{r['chunk_id']}]"
+        if "claim_id" in r:
+            r["cite"] = f"[claim:{r['claim_id']}]"
+        if "min_claim_id" in r:
+            r["min_cite"] = f"[claim:{r['min_claim_id']}]"
+            r["max_cite"] = f"[claim:{r['max_claim_id']}]"
+            r["avg_cite"] = " ".join(f"[source:{s}]" for s in r.get("source_ids") or [])
+
+    claim_ids, source_ids, values = set(), set(), set()
+    chunk_ids = {int(r["chunk_id"]) for r in rows if r.get("chunk_id") is not None}
+    for r in rows:
+        values.update(float(v) for k, v in r.items()
+                      if isinstance(v, (int, float)) and not k.endswith("id")
+                      and k not in ("quarter_hours", "similarity"))
+        for k in ("claim_id", "min_claim_id", "max_claim_id"):
+            if r.get(k) is not None:
+                claim_ids.add(int(r[k]))
+        if r.get("source_id") is not None:
+            source_ids.add(int(r["source_id"]))
+        source_ids.update(int(s) for s in r.get("source_ids") or [])
+    context: dict = {}
+    for r in rows:
+        try:
+            for item, meaning in _meaning(name, args, r):
+                context.setdefault(item, [])
+                if meaning not in context[item]:
+                    context[item].append(meaning)
+        except (KeyError, TypeError):  # a meaning is a help for the verifier, never a reason to fail
+            pass
+    return (json.dumps({"rows": rows}, separators=(",", ":"), ensure_ascii=False),
+            Seen(claim_ids, source_ids, values, chunk_ids, context))

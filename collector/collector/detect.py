@@ -1,0 +1,420 @@
+"""Change detector: finds candidate changes ONCE for everyone. Plain code, no LLM, $0.
+
+  python -m collector detect [--dry-run]
+
+Reads only the approved_* views (data from unapproved sources can never become a change).
+Each rule's thresholds live in the change_rules table, so admins tune them without code.
+Writes to `changes` with a unique dedup_key: running it twice adds nothing new.
+Personal watches (watch.py) then decide which changes reach which person.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+import statistics
+from dataclasses import dataclass, field
+
+from psycopg.types.json import Jsonb
+
+from . import store, watch
+
+QH = dt.timedelta(minutes=15)
+
+
+@dataclass
+class Change:
+    rule: str
+    severity: str
+    subject: str
+    predicate: str | None
+    happened_from: dt.datetime
+    summary: str
+    dedup_key: str
+    happened_to: dt.datetime | None = None
+    old_value: float | None = None
+    new_value: float | None = None
+    unit: str | None = None
+    baseline: dict | None = None
+    title: str | None = None
+    claim_ids: list[int] = field(default_factory=list)
+    source_ids: list[int] = field(default_factory=list)
+    products: list[str] = field(default_factory=list)
+    regions: list[str] = field(default_factory=list)
+    publisher: str | None = None
+
+
+# ------------------------------------------------------------------ data access
+def rules(conn) -> dict[str, dict]:
+    return {n: p for n, p in conn.execute("SELECT name, params FROM change_rules WHERE enabled")}
+
+
+def series(conn, predicate: str) -> list[tuple]:
+    """Latest known value per quarter-hour: (happened_at, value, unit, claim_id, source_id, subject)."""
+    return conn.execute("""
+        SELECT DISTINCT ON (subject, happened_at) happened_at, value_num::float, unit, id, source_id, subject
+        FROM approved_claims
+        WHERE predicate = %s AND value_num IS NOT NULL
+        ORDER BY subject, happened_at, learned_at DESC, id DESC""", (predicate,)).fetchall()
+
+
+def _fmt(t: dt.datetime) -> str:
+    return f"{t:%Y-%m-%d %H:%M}"
+
+
+def _events(points: list[tuple], flagged, gap_minutes: int = 60) -> list[list[tuple]]:
+    """Group flagged quarter-hours into events; flags less than gap_minutes apart are one event."""
+    out: list[list[tuple]] = []
+    gap = max(QH, dt.timedelta(minutes=gap_minutes))
+    for p in points:
+        if not flagged(p):
+            continue
+        if out and p[0] - out[-1][-1][0] <= gap:
+            out[-1].append(p)
+        else:
+            out.append([p])
+    return out
+
+
+def _percentile(values: list[float], q: float) -> float:
+    s = sorted(values)
+    return s[min(len(s) - 1, int(q * len(s)))]
+
+
+# ------------------------------------------------------------------ number rules
+def price_spike(conn, p: dict) -> list[Change]:
+    pts = series(conn, p["predicate"])
+    window, min_days = dt.timedelta(days=p["window_days"]), dt.timedelta(days=p["min_days"])
+    first = pts[0][0] if pts else None
+    thresholds: dict = {}
+
+    def threshold(t):
+        day = t.date()
+        if day not in thresholds:
+            start = dt.datetime.combine(day, dt.time(), t.tzinfo)
+            base = [v for (h, v, *_ ) in pts if start - window <= h < start]
+            # Too little history -> no percentile; only the absolute 'major' line applies.
+            thresholds[day] = (_percentile(base, p["percentile"]), len(base)) \
+                if first and start - first >= min_days else (None, len(base))
+        return thresholds[day]
+
+    def flagged(pt):
+        thr, _ = threshold(pt[0])
+        return pt[1] > p["major_above"] or (thr is not None and pt[1] > thr)
+
+    out = []
+    for ev in _events(pts, flagged, p.get("merge_gap_minutes", 60)):
+        peak = max(ev, key=lambda x: x[1])
+        thr, n = threshold(ev[0][0])
+        sev = "major" if peak[1] > p["major_above"] else "notable"
+        out.append(Change(
+            "price_spike", sev, peak[5], p["predicate"], ev[0][0],
+            # Say exactly what was flagged: a merged event mixes quarter-hours above the 99th
+            # percentile with (for majors) quarter-hours above the absolute line.
+            f"Imbalance price spike: peak {peak[1]:g} {peak[2]} at {_fmt(peak[0])} UTC; "
+            f"{len(ev)} quarter-hour(s) between {_fmt(ev[0][0])} and {ev[-1][0] + QH:%H:%M} UTC were flagged ("
+            + (f"above the 7-day 99th percentile of {thr:g}" if thr is not None else "")
+            + (" or " if thr is not None else "") + f"above {p['major_above']} {peak[2]}"
+            + f"; {sum(1 for x in ev if x[1] > p['major_above'])} of them above {p['major_above']})",
+            f"price_spike:{peak[5]}:{ev[0][0].isoformat()}",
+            happened_to=ev[-1][0] + QH, new_value=peak[1], unit=peak[2],
+            baseline={"p99": thr, "baseline_points": n, "major_above": p["major_above"]},
+            claim_ids=[x[3] for x in ev], source_ids=sorted({x[4] for x in ev}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+def negative_price(conn, p: dict) -> list[Change]:
+    pts = series(conn, p["predicate"])
+    out = []
+    for ev in _events(pts, lambda x: x[1] < p["below"], p.get("merge_gap_minutes", 60)):
+        low = min(ev, key=lambda x: x[1])
+        sev = "major" if low[1] <= p["major_at_or_below"] else "notable"
+        out.append(Change(
+            "negative_price", sev, low[5], p["predicate"], ev[0][0],
+            f"Negative imbalance price: lowest {low[1]:g} {low[2]} at {_fmt(low[0])} UTC, "
+            f"{len(ev)} quarter-hour(s) below {p['below']} between {_fmt(ev[0][0])} and {ev[-1][0] + QH:%H:%M} UTC",
+            f"negative_price:{low[5]}:{ev[0][0].isoformat()}",
+            happened_to=ev[-1][0] + QH, new_value=low[1], unit=low[2],
+            baseline={"below": p["below"], "major_at_or_below": p["major_at_or_below"]},
+            claim_ids=[x[3] for x in ev], source_ids=sorted({x[4] for x in ev}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+def imbalance_extreme(conn, p: dict) -> list[Change]:
+    pts = series(conn, p["predicate"])
+    out = []
+    for ev in _events(pts, lambda x: abs(x[1]) > p["abs_above"], p.get("merge_gap_minutes", 60)):
+        peak = max(ev, key=lambda x: abs(x[1]))
+        side = "long (surplus)" if peak[1] > 0 else "short (deficit)"
+        out.append(Change(
+            "imbalance_extreme", "notable", peak[5], p["predicate"], ev[0][0],
+            f"System imbalance {side}: peak {peak[1]:g} {peak[2]} at {_fmt(peak[0])} UTC, "
+            f"{len(ev)} quarter-hour(s) beyond +/-{p['abs_above']} {peak[2]} between {_fmt(ev[0][0])} and {ev[-1][0] + QH:%H:%M} UTC",
+            f"imbalance_extreme:{peak[5]}:{ev[0][0].isoformat()}",
+            happened_to=ev[-1][0] + QH, new_value=peak[1], unit=peak[2],
+            baseline={"abs_above": p["abs_above"]},
+            claim_ids=[x[3] for x in ev], source_ids=sorted({x[4] for x in ev}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+def daily_move(conn, p: dict) -> list[Change]:
+    pts = series(conn, p["predicate"])
+    days: dict = {}
+    for h, v, unit, cid, sid, subj in pts:
+        days.setdefault(h.date(), []).append((v, sid, subj, unit))
+    full = sorted(d for d, vs in days.items() if len(vs) == 96)       # only complete UTC days
+    out = []
+    for prev, cur in zip(full, full[1:]):
+        a = statistics.fmean(v for v, *_ in days[prev])
+        b = statistics.fmean(v for v, *_ in days[cur])
+        if abs(a) < 10:                                               # % of ~0 is meaningless
+            continue
+        pct = (b - a) / abs(a) * 100
+        if abs(pct) <= p["pct"]:
+            continue
+        subj, unit = days[cur][0][2], days[cur][0][3]
+        out.append(Change(
+            "daily_move", "notable", subj, p["predicate"],
+            dt.datetime.combine(cur, dt.time(), dt.timezone.utc),
+            f"Daily average imbalance price {cur}: {b:.2f} {unit}, {pct:+.0f}% vs {prev} ({a:.2f} {unit})",
+            f"daily_move:{subj}:{cur}",
+            happened_to=dt.datetime.combine(cur, dt.time(), dt.timezone.utc) + dt.timedelta(days=1),
+            old_value=round(a, 2), new_value=round(b, 2), unit=unit,
+            baseline={"previous_day": str(prev), "pct_threshold": p["pct"]},
+            source_ids=sorted({s for _, s, *_ in days[prev] + days[cur]}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+# ------------------------------------------------------------------ document rules
+REGION = {"CREG": "BE", "Elia": "BE", "ACER": "EU", "European Commission": "EU", "ENTSO-E": "EU"}
+PRODUCTS = ("aFRR", "mFRR", "FCR")
+PDF_LINE = re.compile(r"\n?Full document \(PDF\):.*$", re.S)
+
+
+def _documents(conn) -> dict[str, list[tuple]]:
+    """All versions per document URL, oldest first: (id, publisher, title, published_at, fetched_at, text)."""
+    docs: dict[str, list[tuple]] = {}
+    for row in conn.execute("""SELECT url, id, publisher, title, published_at, fetched_at, coalesce(raw_text, '')
+                               FROM approved_sources WHERE coalesce(kind, 'data') <> 'data'
+                               ORDER BY url, fetched_at, id"""):
+        docs.setdefault(row[0], []).append(row[1:])
+    return docs
+
+
+def _words(text: str, words: list[str]) -> list[str]:
+    return [w for w in words if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I)]
+
+
+def new_document(conn, p: dict) -> list[Change]:
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for url, versions in _documents(conn).items():
+        sid, pub, title, published, fetched, text = versions[0]
+        when = published or fetched
+        if now - when > dt.timedelta(days=p["max_age_days"]):
+            continue
+        # match_in: "title" (default; whole texts mention 'capacity' everywhere) or "text"
+        hits = _words(title or "" if p.get("match_in", "title") == "title" else f"{title or ''} {text}",
+                      p["watch_words"])
+        out.append(Change(
+            "new_document", "notable" if hits else "info", pub, "published_document", when,
+            f"{pub} published \"{title}\" ({when:%Y-%m-%d})" + (f"; mentions {', '.join(hits)}" if hits else ""),
+            f"new_document:{url}", title=title, source_ids=[sid], publisher=pub,
+            baseline={"watch_words_found": hits},
+            products=[w for w in hits if w in PRODUCTS], regions=[REGION.get(pub, "EU")]))
+    return out
+
+
+def document_version(conn, p: dict) -> list[Change]:
+    out = []
+    for url, versions in _documents(conn).items():
+        for old, new in zip(versions, versions[1:]):
+            if old[5] == new[5]:
+                continue
+            only_pdf = PDF_LINE.sub("", old[5]).strip() == PDF_LINE.sub("", new[5]).strip()
+            what = "only the list of attached PDF links changed" if only_pdf else \
+                f"text changed ({len(old[5])} -> {len(new[5])} characters)"
+            out.append(Change(
+                "document_version", "info" if only_pdf else "notable", new[1], "published_document", new[4],
+                f"{new[1]} \"{new[2]}\": new version fetched {new[4]:%Y-%m-%d %H:%M} UTC; {what}",
+                f"document_version:{new[0]}", title=new[2], source_ids=[old[0], new[0]], publisher=new[1],
+                baseline={"previous_version": old[0], "only_pdf_links": only_pdf},
+                regions=[REGION.get(new[1], "EU")]))
+    return out
+
+
+VERB = {"fines": "fines", "decides_on": "decides on", "approves": "approves", "consults_on": "consults on",
+        "applies_to": "applies to"}
+
+
+def graph_fact(conn, p: dict) -> list[Change]:
+    """New verified fact lines from the knowledge graph (graph_lines: verified, approved, merged names)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    # One alert per (who, what they do, document): three lines about one fine are ONE alert, not three.
+    groups: dict[tuple, list[tuple]] = {}
+    for row in conn.execute("""
+            SELECT g.id, g.predicate, s.name, s.kind, o.name, o.kind, g.quote, g.detail, g.source_id, src.publisher,
+                   coalesce(g.published_at, src.published_at, src.fetched_at), g.subject_cid
+            FROM graph_lines g JOIN entities s ON s.id = g.subject_cid JOIN entities o ON o.id = g.object_cid
+            JOIN approved_sources src ON src.id = g.source_id
+            WHERE g.origin = 'extracted' AND g.verdict = 'supported' AND g.predicate = ANY(%s)
+            ORDER BY g.id""", (p["predicates"],)):
+        if row[10] is None or now - row[10] > dt.timedelta(days=p.get("max_age_days", 60)):
+            continue
+        groups.setdefault((row[11], row[1], row[8]), []).append(row)
+    out = []
+    for (_cid, pred, sid), rows in groups.items():
+        first = rows[0]
+        subj, pub, published = first[2], first[9], first[10]
+        objs = list(dict.fromkeys(r[4] for r in rows))
+        # the quote that carries a number (an amount, a date) says most; else the first one
+        quote = next((r[6] for r in rows if re.search(r"\d", r[6])), first[6])
+        q = quote if len(quote) <= 220 else quote[:217] + "..."
+        products = sorted({r[4] for r in rows if r[5] == "product"} | ({subj} if first[3] == "product" else set())
+                          | set(_words(" ".join(r[6] for r in rows), list(PRODUCTS))))
+        severity = ("major" if pred in p.get("major", []) else "info" if pred in p.get("info", []) else "notable")
+        what = f"{subj} {VERB.get(pred, pred)} {'; '.join(objs[:4])}" + (f" (+{len(objs) - 4} more)" if len(objs) > 4 else "")
+        out.append(Change(
+            "graph_fact", severity, subj, pred, published,
+            f'{what}: "{q}" ({pub}, {published:%Y-%m-%d})',
+            f"graph:{first[0]}", title=what, source_ids=[sid], publisher=pub,
+            baseline={"relation_ids": [r[0] for r in rows], "objects": objs}, products=products,
+            regions=[REGION.get(pub, "EU")]))
+    return out
+
+
+# ------------------------------------------------------------------ revisions (the 3 dates at work)
+def _history(conn):
+    """Each claim next to the previous claim for the same quarter-hour and series."""
+    return conn.execute("""
+        SELECT * FROM (
+          SELECT id, subject, predicate, happened_at, value_num::float, unit, source_id, published_at,
+                 qualifiers->>'quality_status' AS q,
+                 lag(id)        OVER w AS prev_id,
+                 lag(value_num::float) OVER w AS prev_value,
+                 lag(published_at) OVER w AS prev_published,
+                 lag(qualifiers->>'quality_status') OVER w AS prev_q,
+                 lag(source_id) OVER w AS prev_source
+          FROM approved_claims WHERE value_num IS NOT NULL
+          WINDOW w AS (PARTITION BY subject, predicate, happened_at ORDER BY learned_at, id)
+        ) x WHERE prev_id IS NOT NULL""").fetchall()
+
+
+def _pub(t):
+    return f"{t:%Y-%m-%d %H:%M}" if t else "?"
+
+
+def revision(conn, p: dict) -> list[Change]:
+    out = []
+    for (cid, subj, pred, hap, val, unit, sid, pub, q, pid, pval, ppub, pq, psid) in _history(conn):
+        if pval is None or abs(val - pval) < 1e-9:
+            continue
+        out.append(Change(
+            "revision", "major", subj, pred, hap,
+            f"Elia revised {pred} for {_fmt(hap)} UTC: {pval:g} -> {val:g} {unit or ''} "
+            f"(first published {_pub(ppub)}, revised {_pub(pub)})",
+            f"revision:{cid}", old_value=pval, new_value=val, unit=unit,
+            baseline={"previous_claim": pid}, claim_ids=[pid, cid], source_ids=sorted({psid, sid}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+def validation(conn, p: dict) -> list[Change]:
+    out = []
+    for (cid, subj, pred, hap, val, unit, sid, pub, q, pid, pval, ppub, pq, psid) in _history(conn):
+        if q == pq or (pval is not None and abs(val - pval) >= 1e-9):     # value changes are revisions
+            continue
+        out.append(Change(
+            "validation", "info", subj, pred, hap,
+            f"{pred} for {_fmt(hap)} UTC ({val:g} {unit or ''}): quality status {pq} -> {q}",
+            f"validation:{cid}", old_value=pval, new_value=val, unit=unit,
+            baseline={"previous_status": pq, "status": q}, claim_ids=[pid, cid], source_ids=sorted({psid, sid}),
+            products=["imbalance"], regions=["BE"], publisher="Elia"))
+    return out
+
+
+RULES = {"price_spike": price_spike, "negative_price": negative_price,
+         "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
+         "new_document": new_document, "document_version": document_version,
+         "revision": revision, "validation": validation, "graph_fact": graph_fact}
+
+
+# ------------------------------------------------------------------ run
+def _current(conn, key: str):
+    """The latest version of an event (its dedup_key, or key#2, key#3 ... for corrections)."""
+    return conn.execute("""
+        SELECT id, summary, severity, new_value, old_value,
+               (SELECT count(*) FROM changes v WHERE split_part(v.dedup_key, '#', 1) = %(k)s) AS versions
+        FROM changes c WHERE split_part(c.dedup_key, '#', 1) = %(k)s
+          AND NOT EXISTS (SELECT 1 FROM changes n WHERE n.supersedes = c.id)""", {"k": key}).fetchone()
+
+
+def _same(row, c: Change) -> bool:
+    def num(v):
+        return None if v is None else round(float(v), 6)
+    return (row[1] == c.summary and row[2] == c.severity
+            and num(row[3]) == num(c.new_value) and num(row[4]) == num(c.old_value))
+
+
+def save(conn, changes: list[Change], reason: str | None = None) -> tuple[int, int]:
+    """Insert new events; if a known event now reads differently, add a CORRECTING row
+    (append-only: the old row stays, the new one points to it with a reason)."""
+    new = corrected = 0
+    with conn.transaction():
+        for c in changes:
+            cur_row = _current(conn, c.dedup_key)
+            if cur_row and _same(cur_row, c):
+                continue
+            supersedes, key, why = None, c.dedup_key, None
+            if cur_row:
+                supersedes, key = cur_row[0], f"{c.dedup_key}#{cur_row[5] + 1}"
+                why = reason or "re-detected: the rule's output for this event changed"
+            conn.execute("""
+                INSERT INTO changes (rule, severity, subject, predicate, happened_from, happened_to, old_value,
+                    new_value, unit, baseline, summary, title, claim_ids, source_ids, products, regions,
+                    publisher, dedup_key, supersedes, correction_reason)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (c.rule, c.severity, c.subject, c.predicate, c.happened_from, c.happened_to, c.old_value,
+                 c.new_value, c.unit, Jsonb(c.baseline) if c.baseline is not None else None, c.summary,
+                 c.title, c.claim_ids, c.source_ids, c.products, c.regions, c.publisher, key,
+                 supersedes, why))
+            if supersedes:
+                corrected += 1
+                print(f"  CORRECTION of change {supersedes}: {c.summary[:110]}")
+            else:
+                new += 1
+    return new, corrected
+
+
+def run(args) -> int:
+    with store.connect() as conn:
+        active = rules(conn)
+        found: list[Change] = []
+        for name, fn in RULES.items():
+            if name in active:
+                got = fn(conn, active[name])
+                print(f"  {name:18} {len(got)} found")
+                found += got
+        conn.rollback()
+        new, corrected = (0, 0) if args.dry_run else save(conn, found, args.reason)
+        delivered = 0 if args.dry_run else watch.deliver(conn)
+    order = {"major": 0, "notable": 1, "info": 2}
+    if not args.quiet:
+        for c in sorted(found, key=lambda c: (order[c.severity], c.happened_from)):
+            print(f"  [{c.severity:7}] {c.summary}")
+    print(f"\n{len(found)} change(s) found: " + ("dry run, nothing written" if args.dry_run else
+                                               f"{new} new, {corrected} corrected, "
+                                               f"{len(found) - new - corrected} unchanged; "
+                                               f"{delivered} new notification(s) for watches"))
+    return 0
+
+
+def add_parser(sub) -> None:
+    d = sub.add_parser("detect", help="find changes in approved data (once, for everyone)")
+    d.add_argument("--dry-run", action="store_true")
+    d.add_argument("--reason", help="logged on any correcting entry this run creates")
+    d.add_argument("--quiet", action="store_true", help="only print the totals and corrections")
+    d.set_defaults(func=run)

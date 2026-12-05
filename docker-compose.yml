@@ -1,0 +1,100 @@
+# Block 1 — the MEMORY layer of market-radar.
+# One Postgres 17 container with the pgvector extension baked in.
+# Everything in ./db/init runs ONCE, the first time the data volume is empty.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: market-radar-db
+    restart: unless-stopped
+    # No env_file here: the db gets only the 3 variables it needs, never the API key.
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"   # host:container (5432 on this PC is already used)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Block 2 — the COMPUTE/RUNTIME for ingestion. Not a long-running server:
+  # a job you start, it fetches, writes, and exits.
+  #   docker compose run --rm collector elia --days 3
+  # The "jobs" profile keeps it out of a plain `docker compose up`.
+  collector:
+    build: ./collector
+    profiles: ["jobs"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Inside the compose network the database is reachable as host "db", port 5432.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      FASTEMBED_CACHE: /models
+    volumes:
+      - ./collector/collector:/app/collector:ro   # live code, no rebuild after edits
+      - ./common:/app/common:ro                   # shared embedding code (block 4)
+      - models:/models                            # embedding model cache, downloaded once
+
+  # Block 3 — the Q&A agent. Also a job: one question in, one answer out.
+  #   docker compose run --rm agent ask "your question"
+  agent:
+    build: ./agent
+    profiles: ["jobs"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env          # OPENAI_API_KEY + LLM_* settings reach only this container
+    environment:
+      # The agent logs in as market_agent: it can read ONLY the approved_* views (migration 08).
+      DATABASE_URL: postgresql://market_agent:${AGENT_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      FASTEMBED_CACHE: /models
+    volumes:
+      - ./agent/agent:/app/agent:ro
+      - ./common:/app/common:ro
+      - models:/models
+
+  # The REST API for the frontend team. Long-running: `docker compose up -d api`.
+  #   http://localhost:8000/docs   (interactive docs)   http://localhost:8000/openapi.json
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    # Only what the API needs; no env_file, so the database owner password never reaches it.
+    environment:
+      DATABASE_URL: postgresql://market_api:${API_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_PRICE_IN_PER_M: ${LLM_PRICE_IN_PER_M}
+      LLM_PRICE_OUT_PER_M: ${LLM_PRICE_OUT_PER_M}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS}
+      LLM_MAX_STEPS: ${LLM_MAX_STEPS}
+      LLM_DAILY_BUDGET_USD: ${LLM_DAILY_BUDGET_USD}
+      VERIFIER_MODEL: ${VERIFIER_MODEL}
+      VERIFIER_PRICE_IN_PER_M: ${VERIFIER_PRICE_IN_PER_M}
+      VERIFIER_PRICE_OUT_PER_M: ${VERIFIER_PRICE_OUT_PER_M}
+      VERIFY: ${VERIFY:-on}
+      VERIFIER_FALLBACK_MODEL: ${VERIFIER_FALLBACK_MODEL:-openai/gpt-5-mini}
+      GEMINI_TIER: ${GEMINI_TIER:-free}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}     # only used if VERIFIER_MODEL is a gemini/ model
+      FASTEMBED_CACHE: /models
+    volumes:
+      - ./api/api:/app/api:ro
+      - ./agent/agent:/app/agent:ro
+      - ./collector/collector:/app/collector:ro
+      - ./common:/app/common:ro
+      - models:/models
+
+volumes:
+  pgdata:
+  models:      # ~2.2 GB multilingual-e5-large, shared by collector and agent

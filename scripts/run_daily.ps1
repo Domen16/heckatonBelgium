@@ -1,0 +1,75 @@
+# One daily pipeline: every agent in the right order, each step logged, stopping cleanly at the daily cap.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_daily.ps1
+#   ... -SkipCollect       use what is already in the database (no web fetches)
+#   ... -ForceDigests      build digests even for watches that already got one today
+#
+# Steps (free = no LLM, $0):
+#   1 collect   fetch approved sources (Elia data, CREG/ACER pages)                     free
+#   2 graph     read NEW document parts into the knowledge graph (verified lines)       LLM
+#   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
+#   4 detect    find changes ONCE for everyone (prices, documents, new graph facts)
+#               and deliver them to matching watches (feeds; email/Teams are stubs)     free
+#   5 digests   a verified one-page briefing for each watch that is due                 LLM
+# Paid steps stop by themselves at the daily cap (LLM_DAILY_BUDGET_USD); when one does (exit 3),
+# the pipeline still runs the free steps and skips the paid ones. Nothing is lost: the next run
+# picks up where this one stopped (done document parts are never read or paid for twice).
+param([switch]$SkipCollect, [switch]$ForceDigests)
+
+$ErrorActionPreference = "Continue"
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Set-Location (Join-Path $PSScriptRoot "..")
+New-Item -ItemType Directory -Force logs | Out-Null
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$log = "logs/pipeline-$stamp.log"
+
+function Write-Log([string]$text) {
+    $line = "$(Get-Date -Format 'HH:mm:ss') $text"
+    Write-Host $line
+    Add-Content -Path $log -Value $line -Encoding UTF8
+}
+
+function Get-Spent {
+    $q = "SELECT round(coalesce(sum(cost_usd),0),4) FROM llm_usage WHERE at >= date_trunc('day', now())"
+    $v = $q | docker compose exec -T db sh -c 'psql -tA -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    return "$v".Trim()
+}
+
+$results = @()
+$capped = $false
+function Invoke-Step([string]$name, [string]$service, [string]$cmd, [bool]$paid) {
+    if ($paid -and $script:capped) {
+        Write-Log "== $name : SKIPPED (daily cap reached earlier in this run)"
+        $script:results += [pscustomobject]@{Step = $name; Result = "skipped (cap)"; Seconds = 0}
+        return
+    }
+    Write-Log "== $name : docker compose run --rm $service $cmd"
+    $t0 = Get-Date
+    $out = cmd /c "docker compose run --rm $service $cmd 2>&1"
+    $code = $LASTEXITCODE
+    foreach ($l in $out) { if ("$l" -notmatch '^\s*Container ') { Write-Log "   $l" } }
+    $secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+    $result = switch ($code) { 0 { "ok" } 3 { "stopped at daily cap" } default { "FAILED (exit $code)" } }
+    if ($code -eq 3) { $script:capped = $true }
+    Write-Log "== $name : $result in ${secs}s"
+    $script:results += [pscustomobject]@{Step = $name; Result = $result; Seconds = $secs}
+}
+
+Write-Log "PIPELINE START  log: $log   spent today before: `$$(Get-Spent)"
+if ($SkipCollect) {
+    Write-Log "== 1 collect : SKIPPED (-SkipCollect)"
+    $results += [pscustomobject]@{Step = "1 collect"; Result = "skipped"; Seconds = 0}
+} else {
+    Invoke-Step "1 collect" "collector" "collect all" $false
+}
+Invoke-Step "2 graph"   "agent"     "graph build" $true
+if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
+else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }
+Invoke-Step "4 detect"  "collector" "detect --quiet" $false
+Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
+
+Write-Log "PIPELINE END    spent today after: `$$(Get-Spent)"
+$results | Format-Table -AutoSize | Out-String | ForEach-Object { Write-Log $_ }
+if ($results.Result -match "FAILED") { exit 1 }
+if ($capped) { exit 3 }
+exit 0

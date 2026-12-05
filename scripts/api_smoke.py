@@ -1,0 +1,114 @@
+"""Walks through the main API flows over HTTP. Standard library only.
+
+  python scripts/api_smoke.py            (API must be running: docker compose up -d api)
+  python scripts/api_smoke.py --llm      (also calls /digests and /ask: about $0.0005)
+
+The source it proposes is a clearly labelled test entry; it ends DISABLED (nothing is ever deleted).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+BASE = "http://localhost:8000"
+
+
+def call(method: str, path: str, token: str | None = None, body: dict | None = None):
+    req = urllib.request.Request(BASE + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json",
+                                          **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+
+
+def step(label: str, status: int, data, expect: int) -> bool:
+    ok = status == expect
+    detail = data.get("detail") if isinstance(data, dict) and "detail" in data else ""
+    print(f"{'PASS' if ok else 'FAIL'}  {status}  {label}" + (f"  -> {detail}" if detail else ""))
+    return ok
+
+
+def main() -> int:
+    llm = "--llm" in sys.argv
+    results = []
+    tok = {u: call("POST", "/login", body={"username": u})[1]["token"] for u in ("ana", "bram", "chloe")}
+
+    s, d = call("GET", "/me")
+    results.append(step("no token -> 401", s, d, 401))
+    s, d = call("GET", "/me", tok["bram"])
+    results.append(step(f"bram /me: role {d.get('role')}, permissions {d.get('permissions')}", s, d, 200))
+
+    src = {"name": "API smoke test source (will be disabled)", "publisher": "Test", "type": "rss",
+           "start_url": "https://example.org/feed.xml", "allowed_domains": ["example.org"],
+           "reason": "API smoke test"}
+    s, d = call("POST", "/sources", tok["chloe"], src)
+    results.append(step("chloe (viewer) proposes -> refused by the database", s, d, 403))
+    existing = [x for x in call("GET", "/sources", tok["bram"])[1] if x["name"] == src["name"]]
+    if existing:      # re-runs reuse the same test source: bram puts it back to 'proposed'
+        sid = existing[0]["id"]
+        s, d = call("POST", f"/sources/{sid}/reopen", tok["bram"], {"reason": "API smoke test re-run"})
+        results.append(step(f"bram re-proposes test source {sid}", s, d, 200))
+    else:
+        s, d = call("POST", "/sources", tok["bram"], src)
+        results.append(step(f"bram proposes -> source {d.get('id')}", s, d, 201))
+        sid = d.get("id")
+    s, d = call("POST", f"/sources/{sid}/approve", tok["bram"], {"reason": "my own"})
+    results.append(step("bram approves -> refused (needs approver)", s, d, 403))
+    s, d = call("POST", f"/sources/{sid}/approve", tok["ana"], {"reason": "API smoke test: four-eyes demo"})
+    results.append(step("ana approves -> ok", s, d, 200))
+    s, d = call("POST", f"/sources/{sid}/disable", tok["ana"], {"reason": "API smoke test finished"})
+    results.append(step("ana disables the test source -> ok", s, d, 200))
+    s, d = call("GET", f"/sources/{sid}", tok["chloe"])
+    results.append(step("history: " + " | ".join(f"{h['new_status']} by {h['actor']}" for h in d.get("history", [])),
+                        s, d, 200))
+
+    s, d = call("GET", "/feed", tok["ana"])
+    results.append(step(f"ana's feed: {len(d)} items, first: {d[0]['summary'][:70] if d else '-'}", s, d, 200))
+    s, d = call("GET", "/feed", tok["bram"])
+    results.append(step(f"bram's feed: {len(d)} items, first: {d[0]['summary'][:70] if d else '-'}", s, d, 200))
+    s, d = call("POST", "/watches", tok["bram"], {"name": "TenneT", "publishers": ["TenneT"]})
+    results.append(step("bram watches an unapproved source -> refused", s, d, 422))
+    s, d = call("GET", "/digests/1", tok["bram"])
+    results.append(step("bram reads ana's digest -> not found for him", s, d, 404))
+    s, d = call("GET", "/changes?severity=major", tok["chloe"])
+    results.append(step(f"major changes: {len(d)}", s, d, 200))
+
+    # knowledge graph + resolver (reads only; the queue is left for a person to decide)
+    s, d = call("GET", "/graph/entities?search=CREG", tok["chloe"])
+    results.append(step(f"graph: search CREG -> {[(x['name'], x['lines']) for x in d][:2]}", s, d, 200))
+    s, d = call("GET", "/graph/neighbourhood?entity=E-Control&depth=2", tok["chloe"])
+    results.append(step(f"graph: around E-Control, depth 2 -> {len(d.get('nodes', []))} bubbles, "
+                        f"{len(d.get('edges', []))} lines", s, d, 200))
+    bsp = call("GET", "/graph/entities?search=BSP", tok["chloe"])[1]
+    s, d = call("GET", f"/graph/entity/{bsp[0]['id']}" if bsp else "/graph/entity/0", tok["chloe"])
+    results.append(step(f"graph: 'BSP' resolves to '{d.get('name')}', other names {d.get('aliases')}", s, d, 200))
+    s, d = call("GET", "/graph/resolver/queue", tok["chloe"])
+    results.append(step(f"resolver queue: {len(d)} open", s, d, 200))
+    if d:
+        s, d2 = call("POST", f"/graph/resolver/queue/{d[0]['id']}/accept", tok["bram"], {"reason": "smoke test"})
+        results.append(step("bram (proposer) accepts a merge -> refused", s, d2, 403))
+
+    if llm:
+        s, d = call("POST", "/digests", tok["ana"], {})
+        results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",
+                            s, d, 201))
+        if s == 201:
+            print("\n" + d["markdown"].split("## Sources")[0])
+        s, d = call("POST", "/ask", tok["chloe"],
+                    {"question": "What was the highest imbalance price on 3 December 2026, and when?"})
+        results.append(step(f"chloe asks: {d.get('answer', '')[:100]}  ({d.get('cost_usd')} USD)", s, d, 200))
+    s, d = call("GET", "/usage", tok["chloe"])
+    results.append(step(f"usage today: {d.get('today_usd')} of {d.get('daily_budget_usd')} USD", s, d, 200))
+
+    print(f"\n{sum(results)}/{len(results)} passed")
+    return 0 if all(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
