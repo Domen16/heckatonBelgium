@@ -695,3 +695,34 @@ def channel_test(body: ChannelTestIn, user=Depends(current_user), conn=Depends(d
 def chat_messages(limit: int = 100, user=Depends(require("manage_users")), conn=Depends(db)):
     return conn.execute("""SELECT id, at, channel, sender, username, question, reply, status, cost_usd
                            FROM chat_messages ORDER BY id DESC LIMIT %s""", (min(limit, 500),)).fetchall()
+
+
+# ------------------------------------------------------------------ role starter packs (migration 22)
+class OnboardUserIn(BaseModel):
+    username: str = Field(description="lowercase login, e.g. rita")
+    display_name: str = ""
+    pack: str = Field(description="role pack key, see GET /role-packs")
+    access: Literal["viewer", "proposer", "approver"] = "viewer"
+
+
+@app.get("/role-packs", tags=["users"], summary="Job-role starter packs: default watches, digest style, starter questions")
+def role_packs(user=Depends(current_user), conn=Depends(db)):
+    return conn.execute("""SELECT key, job_title, description, products, regions, watches, digest,
+                                  starter_questions, default_channel FROM role_packs ORDER BY key""").fetchall()
+
+
+@app.get("/me/pack", tags=["users"], summary="My role pack: starter questions to show on day one, digest style")
+def my_pack(user=Depends(current_user), conn=Depends(db)):
+    row = conn.execute("""SELECT p.key, p.job_title, p.digest, p.starter_questions, p.default_channel
+                          FROM app_users u JOIN role_packs p ON p.key = u.role_pack WHERE u.username = %s""",
+                       (user["username"],)).fetchone()
+    return row or {"key": None, "starter_questions": [], "note": "no role pack yet: an admin can onboard you"}
+
+
+@app.post("/users/onboard", tags=["users"], status_code=201,
+          summary="Create (or update) a user from a role pack, with the pack's watches (admins)")
+def onboard_user(body: OnboardUserIn, user=Depends(require("manage_users")), conn=Depends(db)):
+    row = conn.execute("SELECT * FROM onboard_user(%s, %s, %s, %s, %s)",
+                       (user["username"], body.username, body.display_name, body.pack, body.access)).fetchone()
+    delivered = _deliver(conn) if row["watch_ids"] else 0
+    return {**row, "pack": body.pack, "alerts_delivered": delivered}

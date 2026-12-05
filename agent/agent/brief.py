@@ -30,6 +30,7 @@ SECTIONS = (("Headlines", "HEADLINES"), ("Why this matters for you", "WHY THIS M
 
 PROMPT = """You write a one-page market briefing for {name}, {job} (products: {products}; regions: {regions}).
 Use ONLY the numbered items below. Never add facts, causes, sources or numbers that are not in an item.
+Style for this reader: {style}
 Write exactly these three sections, each header on its own line:
 HEADLINES
 Exactly {n} bullets: one per item, in the given order. Rewrite each item as ONE short plain sentence in
@@ -41,8 +42,11 @@ your own words (do not copy the item line), ending with that item's citation bef
 WATCH NEXT
 1 or 2 sentences on which items to follow up. No predictions, no numbers."""
 
-DOC_RULE = """- document item: say who published what and when, and include a short exact quote (5 to 12 words)
-  copied from its text, in double quotes. Only document items get quotes.
+DOC_RULE = """- document item: say who published what and when, and you MUST include a short exact quote (5 to 12 words)
+  copied word for word from its text, in double quotes. A document sentence without a quote is deleted.
+  Example of the style:
+  - ACER reported on 13 Nov that E-Control "has fined the managing director of a balancing service provider" [doc:120].
+  Only document items get quotes.
 """
 ECHO = re.compile(r"\b(?:data|document)\s*\||\bcite as\b|\btext:|<<|>>", re.I)   # copied item lines
 
@@ -70,11 +74,18 @@ def _evidence(conn, row, seen: tools.Seen) -> str:
         # a verified graph fact: cite the document part its line was read from
         ids = (row[11] or {}).get("relation_ids", [])
         ch = conn.execute("""
-            SELECT c.id, c.text FROM graph_lines g JOIN approved_chunks c ON c.id = g.chunk_id
-            WHERE g.id = ANY(%s) ORDER BY g.id LIMIT 1""", (ids,)).fetchone()
+            SELECT c.id, c.text, g.quote FROM graph_lines g JOIN approved_chunks c ON c.id = g.chunk_id
+            WHERE g.id = ANY(%s) ORDER BY g.quote ~ '[0-9]' DESC, g.id LIMIT 1""", (ids,)).fetchone()
         if ch:
             seen.chunks.add(ch[0])
-            return f"document | {summary} | cite as [doc:{ch[0]}] | text: <<{ch[1][:600]}>>"
+            # the verified quote, cut to at most 12 words: small models copy a given quote, but rarely pick one
+            words = ch[2].split()
+            quote = " ".join(words[:12])
+            if getattr(seen, "quotes", None) is not None:
+                seen.quotes[ch[0]] = quote
+            what = summary.split(': "')[0]                 # "E-Control fines ..." without the long quote
+            return (f'document | {what} | quote to copy exactly: "{quote}" '
+                    f"| cite as [doc:{ch[0]}] | text: <<{ch[1][:600]}>>")
         return f"{summary} (no document text available; do not cite it)"
     if rule in DOC_RULES:
         ch = conn.execute("""
@@ -100,6 +111,16 @@ def _evidence(conn, row, seen: tools.Seen) -> str:
     return f"data | {summary} | cite as [source:{source_ids[-1]}]"
 
 
+def _add_quote(line: str, quotes: dict[int, str]) -> str:
+    """A headline that cites a graph fact's document but quotes nothing gets that fact's VERIFIED quote,
+    added by code (small models rarely copy one). The quote is exact by construction; the citation check
+    and the verifier still judge the whole sentence."""
+    m = re.search(r"\[doc:(\d+)\]", line)
+    if not m or '"' in line or "“" in line or int(m.group(1)) not in quotes:
+        return line
+    return line[:m.start()].rstrip().rstrip(".") + f' ("{quotes[int(m.group(1))]}") ' + line[m.start():]
+
+
 def _sections(text: str) -> dict[str, str]:
     out, cur = {"HEADLINES": [], "WHY THIS MATTERS": [], "WATCH NEXT": []}, None
     for line in text.splitlines():
@@ -114,11 +135,15 @@ def _sections(text: str) -> dict[str, str]:
 def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
     """Builds, verifies and stores one digest. Returns it as data (used by the CLI and the API)."""
     from .__main__ import Refused, log, spent_today            # same cost log and budget as `ask`
-    user = conn.execute("""SELECT display_name, job_title, products, regions FROM app_users
-                           WHERE username = %s AND active""", (owner,)).fetchone()
+    user = conn.execute("""SELECT u.display_name, u.job_title, u.products, u.regions, p.digest
+                           FROM app_users u LEFT JOIN role_packs p ON p.key = u.role_pack
+                           WHERE u.username = %s AND u.active""", (owner,)).fetchone()
     if not user:
         raise Refused(f"{owner} is not an active user", 1)
-    name, job, products, regions = user
+    name, job, products, regions, pack = user
+    pack = pack or {}                     # role pack (migration 22): how many headlines, in which style
+    n_items = max(1, min(int(pack.get("headlines", 5)), MAX_ITEMS))
+    style = pack.get("style", "Clear and short.")
     w = conn.execute("""SELECT id, name, timing, channel FROM watches WHERE owner = %s AND active
                         AND (%s::bigint IS NULL OR id = %s) ORDER BY id LIMIT 1""",
                      (owner, watch_id, watch_id)).fetchone()
@@ -129,7 +154,7 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     since = now - PERIOD[period]
 
-    rows = _rank(_items(conn, owner, wid, since), products, regions)[:5]
+    rows = _rank(_items(conn, owner, wid, since), products, regions)[:n_items]
     head = (f"# Briefing: {wname}\n_For {name} ({job}) | {period} digest, "
             f"{since:%Y-%m-%d %H:%M} to {now:%Y-%m-%d %H:%M} UTC_\n")
     usage, dropped, used = llm.Usage(0, 0), [], {"claim": set(), "source": set(), "doc": set()}
@@ -141,12 +166,15 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
         if spent_today(conn) >= llm.DAILY_BUDGET:
             raise Refused(f"Daily budget of ${llm.DAILY_BUDGET} reached.", 3)
         seen = tools.Seen()
-        shown = rows[:5]
+        quotes: dict[int, str] = {}          # doc chunk -> verified quote (graph facts), see _add_quote
+        seen.quotes = quotes
+        shown = rows[:n_items]
         items = "\n".join(f"{i}. {_evidence(conn, r, seen)}" for i, r in enumerate(shown, 1))
         has_doc = "document |" in items
         msgs = [{"role": "system", "content": PROMPT.format(
                     name=name, job=job, products=", ".join(products or []) or "any",
-                    regions=", ".join(regions or []) or "any", n=len(shown), doc_rule=DOC_RULE if has_doc else "")},
+                    regions=", ".join(regions or []) or "any", n=len(shown), doc_rule=DOC_RULE if has_doc else "",
+                    style=style)},
                 {"role": "user", "content": "ITEMS\n" + items}]
         msg, usage = llm.chat(msgs, max_tokens=900)
         log(conn, uuid.uuid4(), 1, f"digest watch {wid} for {owner}", usage)
@@ -156,6 +184,8 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
         sections = {}
         for title, key in SECTIONS:
             raw_lines = parts[key].splitlines()
+            if key == "HEADLINES":
+                raw_lines = [_add_quote(l, quotes) for l in raw_lines]
             echoes = [l for l in raw_lines if ECHO.search(l)]
             dropped += [f"{l.strip()}   <- copied an item line instead of writing a sentence" for l in echoes]
             kept, drop, _ = citations.check(conn, "\n".join(l for l in raw_lines if not ECHO.search(l)),

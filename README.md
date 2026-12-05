@@ -21,7 +21,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
-| Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI |
+| Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
 Authentication decision (Domen, 2026-12-05):
 - Production: the company's Active Directory / SSO (Microsoft Entra ID). Users and roles (viewer, proposer, approver, admin) come from AD groups.
@@ -530,6 +530,43 @@ The old "Office 365 connector" webhooks were retired in May 2026, which is why w
 - the `market_alert` template approved in WhatsApp Manager
 
 It is paid per message. The code change is small: replace "simulated" with one HTTPS call.
+
+## Role starter packs: useful on day one, in any job (Domen, 2026-12-05)
+
+Migration `22_role_packs.sql`. A pack is a job role with:
+- default watches
+- a digest style: how many headlines, daily or weekly, and how to write them
+- 5 starter questions to show on day one
+- a default channel
+
+The person can change everything afterwards. Later the pack can come from their AD/Entra group (`auth_group`).
+
+| Pack | Watches | Digest | Channel | Demo user |
+|---|---|---|---|---|
+| `afrr-po` aFRR product owner | prices + aFRR documents | daily, 5, numbers first | feed | ana |
+| `bsp-am` BSP account manager | negative prices, imbalances, revisions | daily, 5 | email | bram |
+| `analyst` Market analyst | everything notable | daily, 8, detailed | feed | chloe |
+| `reg-affairs` Regulatory affairs | documents, consultations, fines (graph facts) | weekly, 5, quotes first | email | rita |
+| `exec` Management | major items only | weekly, 3, plain words | email | marc |
+| `trading` Trading desk | price events as they happen, no documents | daily, 5, numbers only | teams (instant) | tom |
+| `comms` Communications | major events + who said what | weekly, 4, reusable by a journalist | email | cora |
+
+```powershell
+docker compose run --rm collector user packs
+docker compose run --rm collector user onboard sam --name "Sam" --pack trading --as admin   # admins only
+docker compose run --rm collector user show rita
+docker compose run --rm agent digest --as rita
+```
+
+API: `GET /role-packs`, `GET /me/pack` (starter questions for the home screen), `POST /users/onboard` (admins).
+
+How onboarding stays safe:
+- It is one database function (`onboard_user`) that needs `manage_users`.
+- A pack never makes an admin.
+- Running it twice adds no duplicate watches.
+- Every onboarding is logged in `user_onboarding_log`.
+
+**Digest fix found with Rita's example.** The small writer model often left out the exact quote that a document headline needs, so the checks removed every headline and the page was empty. For a verified graph fact, the code now adds that fact's verified quote when the model gives none. The quote is exact by construction, and the citation check and the verifier still judge the whole sentence. Rita's weekly briefing now has 2 verified headlines: the E-Control fine and ACER's consultation open until 17 December.
 
 ## Corrections to changes (Domen, 2026-12-05)
 

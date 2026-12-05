@@ -106,6 +106,14 @@ def main() -> int:
     s, d = call("POST", "/chat/incoming", None, {"channel": "whatsapp", "sender": "+32470000001", "text": "hi"})
     results.append(step("chat door without the shared secret -> refused", s, d, 503 if s == 503 else 401))
 
+    # role packs
+    s, d = call("GET", "/role-packs", tok["chloe"])
+    results.append(step(f"role packs: {[p['key'] for p in d] if isinstance(d, list) else d}", s, d, 200))
+    s, d = call("GET", "/me/pack", tok["ana"])
+    results.append(step(f"ana's pack {d.get('key')}: {len(d.get('starter_questions', []))} starter questions", s, d, 200))
+    s, d = call("POST", "/users/onboard", tok["bram"], {"username": "zz-test", "pack": "exec"})
+    results.append(step("bram (not an admin) onboards a user -> refused", s, d, 403))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",
