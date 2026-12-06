@@ -68,6 +68,20 @@ def score_answer(q: dict, r: dict) -> list[str]:
     for w in q.get("forbid", []):
         if re.search(rf"\b{re.escape(w)}\b", text, re.I):           # 'wind', not 'window'
             reasons.append(f"guessed a cause: '{w}'")
+    if q.get("chart"):              # chart questions: the right chart was drawn, from approved points
+        ch = next((b for b in r.get("blocks", []) if b["type"] == "chart"), None)
+        if not ch:
+            reasons.append("no chart drawn")
+        else:
+            for k, want in q["chart"].items():
+                got = ch["spec"].get(k)
+                if (sorted(got) != sorted(want)) if isinstance(want, list) else got != want:
+                    reasons.append(f"chart {k} is {got}, expected {want}")
+            pts = [p for v in ch["data"].values() for p in (v if isinstance(v, list) else
+                                                             [x for d in v.values() for x in d])]
+            if not pts or not all(p.get("claim_id") or p.get("min_claim_id") or p.get("claim_ids") is not None
+                                  for p in pts):
+                reasons.append("chart points without claim ids")
     return reasons
 
 

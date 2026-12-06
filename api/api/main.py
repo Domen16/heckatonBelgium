@@ -473,6 +473,16 @@ def ask(body: AskIn, user=Depends(require("ask"))):
             raise HTTPException(429 if e.code == 3 else 400, str(e))
 
 
+@app.get("/charts/{chid}", tags=["agent"],
+         summary="A chart the agent made: spec, data points (each with claim id, source, dates), markers, sources")
+def chart(chid: int, user=Depends(require("read")), conn=Depends(db)):
+    c = conn.execute("""SELECT id, created_at, question, spec, data, markers, sources, summary
+                        FROM charts WHERE id = %s""", (chid,)).fetchone()
+    if not c:
+        raise HTTPException(404, "No such chart")
+    return {"type": "chart", **c}
+
+
 @app.get("/usage", tags=["agent"], summary="LLM spend per day and today's budget")
 def usage(user=Depends(require("read")), conn=Depends(db)):
     days = conn.execute("""SELECT at::date AS day, model, count(DISTINCT run_id) AS runs, sum(tokens_in) AS tokens_in,

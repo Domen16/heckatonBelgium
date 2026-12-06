@@ -16,6 +16,7 @@ LLM_MAX_TOKENS output per call, 20 rows per tool, and a daily $ budget.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 import uuid
@@ -23,7 +24,7 @@ from decimal import Decimal
 
 import psycopg
 
-from . import citations, evidence, llm, tools, verify
+from . import charts, citations, evidence, llm, tools, verify
 
 SYSTEM = """You answer questions about the Belgian electricity balancing market using ONLY the tools.
 Data: Elia quarter-hour imbalance data (dataset ods134), Nov 30 - Dec 4 2026. All data times UTC. Prices EUR/MWh, imbalance MW.
@@ -48,6 +49,8 @@ Rules:
 - Never answer with a promise ("let me fetch"): call the tool first, then answer.
 - You never need to look up sources or URLs: code adds the source list. After search_documents, answer.
 - One fact per sentence.
+- If the user asks to see, plot, chart, compare or show a trend or distribution, call make_chart (one call), then
+  describe the chart in 1-3 sentences citing the min_cite / max_cite / avg_cite it returns.
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
 
 
@@ -88,10 +91,11 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
     seen = tools.Seen()
     total = llm.Usage(0, 0)
     reply, steps = "", []
+    made: list[dict] = []          # charts drawn in this run (blocks for the app)
 
     for step in range(1, llm.MAX_STEPS + 1):
         last = step == llm.MAX_STEPS
-        msg, u = llm.chat(messages, tools.SCHEMAS, force_answer=last)
+        msg, u = llm.chat(messages, tools.SCHEMAS + [charts.SCHEMA], force_answer=last)
         log(conn, run_id, step, question, u)
         total = llm.Usage(total.tokens_in + u.tokens_in, total.tokens_out + u.tokens_out)
         messages.append(msg)
@@ -106,7 +110,12 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
             reply = msg["content"]
             break
         for c in calls:
-            result, shown = tools.run(conn, c["function"]["name"], c["function"]["arguments"])
+            if c["function"]["name"] == "make_chart":
+                result, shown, ch = charts.run(conn, c["function"]["arguments"], run_id, question)
+                if ch and len(made) < 2:
+                    made.append(ch)
+            else:
+                result, shown = tools.run(conn, c["function"]["name"], c["function"]["arguments"])
             seen |= shown
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
 
@@ -114,6 +123,7 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         # Nothing came back from any tool: say so in one fixed sentence, whatever the model wrote.
         reply = ("I found no data from an approved source for this question. "
                  "Either it is not collected yet, or its source is not approved.")
+    reply = re.sub(r",?\s*\bcited as\b:?\s*", " ", reply or "")       # small models echo the field name
     text, dropped, used = citations.check(conn, reply, seen, question=question)
 
     verified, vcost, vlat, vmap, vmodel = "off", 0.0, 0.0, None, None
@@ -148,6 +158,13 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
               "tokens_in": total.tokens_in, "tokens_out": total.tokens_out, "cost_usd": float(total.cost) + vcost,
               "spent_today_usd": float(spent_today(conn)), "daily_budget_usd": float(llm.DAILY_BUDGET),
               "model": llm.MODEL}
+    # Blocks (additive): charts first, then the checked text, then a small table per chart.
+    result["chart_ids"] = [ch["id"] for ch in made]
+    result["blocks"] = ([{"type": "chart", **{k: ch[k] for k in ("id", "spec", "data", "markers", "sources",
+                                                                 "summary")}} for ch in made]
+                        + [{"type": "text", "markdown": result["answer_markdown"], "sentences": sents,
+                            "removed": result["removed"]}]
+                        + [charts.table_block(ch) for ch in made])
     conn.rollback()
     return result
 

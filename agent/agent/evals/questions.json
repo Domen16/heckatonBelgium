@@ -57,5 +57,15 @@
   {"id": "gask-2", "kind": "graph_ask", "question": "Which regulator fined a BSP, and for what?",
    "expect": ["E-Control", "manipulat"], "cite": ["doc"]},
   {"id": "gask-3", "kind": "graph_ask", "question": "What is ACER consulting stakeholders on, and until when can they respond?",
-   "expect": ["17 December"], "cite": ["doc"]}
+   "expect": ["17 December"], "cite": ["doc"]},
+  {"id": "chart-1", "kind": "chart", "question": "Show me a chart of the imbalance price on 3 December.",
+   "chart": {"chart_type": "line", "series": ["imbalance_price"], "start": "2026-12-03", "end": "2026-12-03"},
+   "expect": ["780.8"], "cite": ["claim"]},
+  {"id": "chart-2", "kind": "chart", "question": "Plot the daily average imbalance price from 30 November to 4 December as bars.",
+   "chart": {"chart_type": "daily_bars", "series": ["imbalance_price"], "start": "2026-11-30", "end": "2026-12-04"},
+   "cite": ["claim", "source"]},
+  {"id": "chart-3", "kind": "chart", "question": "Chart the imbalance price together with the system imbalance on 3 December.",
+   "chart": {"series": ["imbalance_price", "system_imbalance"], "start": "2026-12-03"}, "cite": ["claim", "source"]},
+  {"id": "chart-4", "kind": "chart", "question": "How were the system imbalance values distributed between 30 November and 4 December? Show a distribution chart.",
+   "chart": {"chart_type": "distribution", "series": ["system_imbalance"]}, "cite": ["claim", "source"]}
 ]
