@@ -70,6 +70,12 @@ small = {**base, "message_id": "m2", "unavailable_mw": 58}
 check("58 MW (below 100) -> no alert", detect.outage_events([small], P, now) == [])
 old = {**base, "message_id": "m3", "ends_at": now - dt.timedelta(hours=1)}
 check("an outage that already ended -> no alert", detect.outage_events([old], P, now) == [])
+shortened = {**base, "message_id": "m4", "version": 2, "ends_at": now - dt.timedelta(hours=1), "id": 5}
+check("an old version that was later shortened to an end in the past -> no alert",
+      detect.outage_events([{**base, "message_id": "m4"}, shortened], P, now) == [])
+stale = {**base, "message_id": "m5", "learned_at": now, "published_at": now - dt.timedelta(days=60)}
+check("first load of a message published 60 days ago -> no 'new' alert (publisher's time counts, not ours)",
+      detect.outage_events([stale], P, now) == [])
 
 conn = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
 feeds = dict(conn.execute("SELECT key, status FROM outage_feeds").fetchall())

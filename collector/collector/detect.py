@@ -565,11 +565,12 @@ def procurement_award(conn, p: dict) -> list[Change]:
 def _outage_rows(conn, p: dict) -> list[dict]:
     keys = ("id", "feed", "message_id", "version", "asset_name", "company_id", "fuel", "zone", "unavailable_mw",
             "installed_mw", "starts_at", "ends_at", "planned", "status", "reason", "publisher", "url", "source_id",
-            "learned_at")
+            "learned_at", "published_at")
     try:
         return [dict(zip(keys, r)) for r in conn.execute("""
             SELECT id, feed, message_id, version, asset_name, company_id, fuel, bidding_zone, unavailable_mw,
-                   installed_mw, starts_at, ends_at, planned, status, reason, publisher, url, source_id, learned_at
+                   installed_mw, starts_at, ends_at, planned, status, reason, publisher, url, source_id, learned_at,
+                   published_at
             FROM approved_outage_events WHERE NOT planned AND bidding_zone = ANY(%s)
             ORDER BY feed, message_id, version, id""", (p["zones"],))]
     except Exception:                   # table not there yet (migration 34)
@@ -593,15 +594,22 @@ def _when(t) -> str:
 
 def outage_events(rows: list[dict], p: dict, now: dt.datetime) -> list[tuple[str, dict, dict | None]]:
     """(rule, version, previous version) for new big forced outages and big updates to them. Pure: easy to test.
-    New: the first version of a message, min_mw or more, not cancelled, not ended, learned in the last max_age_days.
-    Update: a later version of such a message that moves the end later or changes the MW by mw_change or more."""
+    New: the first version of a message, min_mw or more, published by the publisher in the last max_age_days.
+    Update: a later version of such a message that moves the end later or changes the MW by mw_change or more.
+    A message whose latest version is cancelled or has ended gives no alert (old versions are not judged alone)."""
+    latest = {}
+    for r in rows:
+        latest[(r["feed"], r["message_id"])] = r
     out, prev = [], {}
     for r in rows:
         k = (r["feed"], r["message_id"])
         before = prev.get(k)
         prev[k] = r
+        last = latest[k]
+        if last["status"] == "cancelled" or (last["ends_at"] is not None and last["ends_at"] < now):
+            continue
         mw = float(r["unavailable_mw"] or 0)
-        recent = r["learned_at"] >= now - dt.timedelta(days=p["max_age_days"])
+        recent = (r.get("published_at") or r["learned_at"]) >= now - dt.timedelta(days=p["max_age_days"])
         ended = r["ends_at"] is not None and r["ends_at"] < now
         if not recent or ended or r["status"] == "cancelled":
             continue

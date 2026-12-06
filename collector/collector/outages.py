@@ -107,17 +107,18 @@ def fuel_lookup(src: dict) -> dict[str, str]:
 
 
 def fetch(src: dict, today: dt.date | None = None) -> tuple[list[dict], dict]:
-    """All message versions updated in the last days_back days. Returns (rows, raw records by dataset)."""
+    """All message versions updated in the last days_back days, plus every version whose end is still to come
+    (long outages are often last updated weeks ago). Returns (rows, raw records by dataset)."""
     cfg = src["config"]
     since = ((today or dt.date.today()) - dt.timedelta(days=int(cfg.get("days_back", 14)))).isoformat()
-    where = f"lastupdated >= date'{since}'"
+    where = "lastupdated >= date'{since}' OR {end} >= date'{since}'"
     raw, rows = {}, []
     if "ods202" in cfg["datasets"]:
         fuel = fuel_lookup(src) if cfg.get("fuel_from") == "ods179" else {}
-        raw["ods202"] = _records(src, "ods202", where, "lastupdated")
+        raw["ods202"] = _records(src, "ods202", where.format(since=since, end="endoutagetstime"), "lastupdated")
         rows += [dict(parse_generation(r, fuel), raw=r) for r in raw["ods202"]]
     if "ods203" in cfg["datasets"]:
-        raw["ods203"] = _records(src, "ods203", where, "lastupdated")
+        raw["ods203"] = _records(src, "ods203", where.format(since=since, end="enddatetime"), "lastupdated")
         rows += [dict(parse_grid(r), raw=r) for r in raw["ods203"]]
     return [r for r in rows if r["starts_at"] and r["asset_name"]], raw
 
@@ -127,7 +128,7 @@ def save(conn, src: dict, rows: list[dict], raw: dict) -> dict:
     from psycopg.types.json import Jsonb
 
     from . import store
-    url = f"{BASE}/{'+'.join(sorted(raw))}/records?lastupdated>=last {src['config'].get('days_back', 14)} days"
+    url = f"{BASE}/{'+'.join(sorted(raw))}/records?lastupdated or end >= last {src['config'].get('days_back', 14)} days"
     res = store.save_fetch(conn, url=url, publisher="Elia", raw=store.canonical(raw), published_at=None, claims=[],
                            registry_id=src["id"])
     if res["status"] == "unchanged":
