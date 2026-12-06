@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -22,6 +23,10 @@ from pydantic import BaseModel, Field
 from . import anomalies, catalog, config, db
 from .ai import chat, classifier, composer, dataset, llm, newsmatch, taxonomy
 from .sources import entsoe, news
+
+logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+for _noisy in ("httpx", "httpx2"):  # one INFO line per HTTP request
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 UTC = timezone.utc
 NICE_BUCKETS = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800]

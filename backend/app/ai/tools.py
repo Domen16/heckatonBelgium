@@ -14,6 +14,8 @@ from .analysts import BXL, when
 from .llm import ToolSpec
 from .taxonomy import IMPORTANCE, PRODUCTS
 
+RULE_IDS = {r.id for r in anomalies.rules()}
+
 UTC = timezone.utc
 BUCKETS = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 2592000]
 
@@ -86,7 +88,16 @@ def make_tools(src: Sources) -> list[ToolSpec]:
             {"series": r["id"], "name": r["name"], "value": round(r["value"], 2), "unit": r["unit"], "interval_start": _bxl(r["ts"]),
              "quality": r["quality"] or "as published", "cite": _series_cite(src, r["id"], r["ts"], r["ts"])} for r in rows]}
 
-    def series_stats(series_ids: list[str], start: str, end: str, points: int = 24) -> dict:
+    def _threshold(ids: list[str], t0: datetime, t1: datetime, op: str, level: float) -> dict[str, dict]:
+        rows = _rows(f"""SELECT series_id, count(*) AS n,
+                                  count(DISTINCT (ts AT TIME ZONE 'Europe/Brussels')::date) AS days,
+                                  min(ts) AS first_ts, max(ts) AS last_ts
+                           FROM observations WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value {op} %s
+                           GROUP BY series_id""", (ids, t0, t1, level))
+        return {r["series_id"]: r for r in rows}
+
+    def series_stats(series_ids: list[str], start: str, end: str, points: int = 24,
+                     below: float | None = None, above: float | None = None) -> dict:
         t0 = parse_time(start, datetime.now(UTC) - timedelta(days=1))
         t1 = parse_time(end, datetime.now(UTC))
         if t1 <= t0:
@@ -98,6 +109,7 @@ def make_tools(src: Sources) -> list[ToolSpec]:
         stats = _rows("""SELECT series_id, count(*) AS n, avg(value) AS mean, min(value) AS min, max(value) AS max,
                                 (array_agg(ts ORDER BY value ASC))[1] AS min_ts, (array_agg(ts ORDER BY value DESC))[1] AS max_ts,
                                 min(ts) AS first_ts, max(ts) AS last_ts,
+                                extract(epoch FROM max(ts) - min(ts)) / nullif(count(*) - 1, 0) AS step_s,
                                 count(*) FILTER (WHERE coalesce(lower(quality), 'validated') <> 'validated') AS provisional
                          FROM observations WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value IS NOT NULL
                          GROUP BY series_id""", (ids, t0, t1))
@@ -107,14 +119,23 @@ def make_tools(src: Sources) -> list[ToolSpec]:
         by = {i: [] for i in ids}
         for r in curve:
             by[r["series_id"]].append([_bxl(r["t"])[:16], round(r["v"], 1)])
+        limits = [(name, op, float(level), _threshold(ids, t0, t1, op, float(level)))
+                  for name, op, level in (("below", "<", below), ("above", ">", above)) if level is not None]
         out = []
         for s in stats:
             d = catalog.definition(s["series_id"])
+            step_min = round(s["step_s"] / 60) if s["step_s"] else None
+            counts = {}
+            for name, op, level, found in limits:
+                f = found.get(s["series_id"])
+                counts[name] = {"threshold": level, "points": f["n"] if f else 0, "days": f["days"] if f else 0,
+                                "hours": round(f["n"] * step_min / 60, 2) if f and step_min else None,
+                                "first_at": _bxl(f["first_ts"]) if f else None, "last_at": _bxl(f["last_ts"]) if f else None}
             out.append({"series": s["series_id"], "name": d.name if d else s["series_id"], "unit": d.unit if d else "",
                         "points": s["n"], "mean": round(s["mean"], 2), "min": round(s["min"], 2), "min_at": _bxl(s["min_ts"]),
                         "max": round(s["max"], 2), "max_at": _bxl(s["max_ts"]), "data_from": _bxl(s["first_ts"]),
-                        "data_to": _bxl(s["last_ts"]), "provisional_points": s["provisional"],
-                        "curve_bucket_minutes": bucket // 60, "curve": by.get(s["series_id"], []),
+                        "data_to": _bxl(s["last_ts"]), "minutes_per_point": step_min, "provisional_points": s["provisional"],
+                        **counts, "curve_bucket_minutes": bucket // 60, "curve": by.get(s["series_id"], []),
                         "cite": _series_cite(src, s["series_id"], s["first_ts"], s["last_ts"])})
         missing = [i for i in ids if i not in {s["series"] for s in out}]
         return {"window": [_bxl(t0), _bxl(t1)], "results": out, "no_data_for": missing}
@@ -128,8 +149,12 @@ def make_tools(src: Sources) -> list[ToolSpec]:
             conds.append("ts_start < %s")
             params.append(parse_time(end, datetime.now(UTC)))
         if rule:
+            wanted = [r.strip() for r in rule.split(",") if r.strip()]
+            unknown = [r for r in wanted if r not in RULE_IDS]
+            if unknown:
+                return {"error": f"unknown rule ids {unknown}; valid ids: {sorted(RULE_IDS)}"}
             conds.append("rule = ANY(%s)")
-            params.append([r.strip() for r in rule.split(",")])
+            params.append(wanted)
         if severity:
             conds.append("severity = ANY(%s)")
             params.append([s.strip() for s in severity.split(",")])
@@ -208,13 +233,20 @@ def make_tools(src: Sources) -> list[ToolSpec]:
         ToolSpec("get_latest", "Latest published value (at or before now) of one or more series, with its time and quality.",
                  {"type": "object", "properties": {"series_ids": arr}, "required": ["series_ids"]}, get_latest),
         ToolSpec("series_stats", "Statistics of up to 8 series over a time window: mean, min and max with their times, data "
-                 "coverage, number of provisional points, and a coarse curve. Times: YYYY-MM-DD (Brussels midnight) or ISO 8601.",
+                 "coverage, number of provisional points, and a coarse curve. Curve values are averages per bucket: never count "
+                 "occurrences or find extremes from the curve. For 'how often / how many hours was X below or above a level' pass "
+                 "below and/or above: the result counts points, distinct Brussels days and hours beyond the level, with the "
+                 "first and last time. Times: YYYY-MM-DD (Brussels midnight) or ISO 8601.",
                  {"type": "object", "properties": {"series_ids": arr, "start": s, "end": s,
-                                                   "points": {"type": "integer", "description": "curve points, 4-96 (default 24)"}},
+                                                   "points": {"type": "integer", "description": "curve points, 4-96 (default 24)"},
+                                                   "below": {"type": "number", "description": "count points strictly below this value (e.g. 0 for negative prices)"},
+                                                   "above": {"type": "number", "description": "count points strictly above this value"}},
                   "required": ["series_ids", "start", "end"]}, series_stats),
         ToolSpec("find_events", "Anomaly events found by the rules (price spikes, negative prices, large imbalance, forecast misses, "
-                 "FCR price jumps), newest first, with counts per rule. Use it for 'what happened' and 'has this happened before'.",
-                 {"type": "object", "properties": {"start": s, "end": s, "rule": {**s, "description": "comma-separated rule ids"},
+                 "FCR price jumps), newest first, with counts per rule. An event groups consecutive points beyond a rule's "
+                 "threshold, so event counts are not point counts. Use it for 'what happened' and 'has this happened before'.",
+                 {"type": "object", "properties": {"start": s, "end": s,
+                                                   "rule": {**s, "description": "comma-separated rule ids: " + ", ".join(sorted(RULE_IDS))},
                                                    "severity": {**s, "description": "warning, serious, critical"},
                                                    "limit": {"type": "integer"}}}, find_events),
         ToolSpec("event_briefing", "Full analysis of one event: facts from the specialist analysts (balancing, prices, renewables, "

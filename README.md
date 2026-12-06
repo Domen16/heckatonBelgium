@@ -181,6 +181,7 @@ ORDER BY value DESC LIMIT 20;
 | `WEB_PORT`, `DB_PORT` | `8080`, `5433` | host ports |
 | `LLM_PROVIDER` | `auto` | `gemini`, `anthropic` or `none`. `auto` uses Gemini if its key is set, else Claude. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | empty, `gemini-3.8-flash` | Use a key from a Cloud project **with billing**: Gemini's terms allow only paid services for apps used in the EEA. |
+| `GEMINI_FALLBACK_MODELS`, `GEMINI_TIMEOUT_S` | `gemini-3.1-flash-lite`, `30` | Tried in order when the first model is overloaded (503/504), out of quota (429) or slow. A failing model is skipped for a while (longer after each failure). The last model gets twice the timeout. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | empty, `claude-opus-5-5` | chat and briefing alternative; also the teacher that labels news (`LABEL_MODEL`) |
 | `LLM_MAX_CALLS_PER_MIN`, `BRIEFING_LLM_PER_HOUR` | `10`, `6` | spending guards |
 | `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |

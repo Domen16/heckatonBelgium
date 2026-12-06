@@ -69,6 +69,7 @@ Only two steps use a hosted LLM: the writer and the chat. Everything that produc
 - **What the free tier gives.** Quotas are per project, shown in AI Studio, and small. Third-party reports differ a lot, so check the AI Studio rate-limit view before relying on a number.
 - **What to do.** Link the key's Cloud project to a billing account (same key, paid quota) and set a budget alert. The app caps itself at `LLM_MAX_CALLS_PER_MIN` (default 10) and `BRIEFING_LLM_PER_HOUR` (default 6).
 - **Model.** The default `GEMINI_MODEL=gemini-3.8-flash` is listed as stable on Google's models page (December 2026). Google's page recommends "Gemini 4 Hydrogen or 3.5 Flash-Lite" for new projects; try them by changing the variable.
+- **Overload and quota (seen on 6 Dec on the free tier).** Gemini 3.8 Flash answered 503 "high demand" or timed out (504) on almost every call, and one call hung for 163 s. The app now tries `GEMINI_FALLBACK_MODELS` (default `gemini-3.1-flash-lite`) after a 30 s timeout or a 429/5xx error. It skips a failing model for 30 s to 1 h, and the answer records which model replied. Flash Lite then answered in 1–6 s per call. The paid tier gets priority capacity, which is one more reason to enable billing before the demo.
 - **Alternative.** `LLM_PROVIDER=anthropic` uses Claude for chat and briefings instead (default `claude-opus-5-5`, with server-side refusal fallback on).
 
 ## 6. The local classifier ("our Laya")

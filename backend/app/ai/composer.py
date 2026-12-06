@@ -29,7 +29,9 @@ Rules:
 - "summary": two to four sentences on what happened, most important first (kind "fact").
 - "drivers": up to three sentences on what may explain it (kind "interpretation"). Present them as possibilities
   ("coincided with", "may reflect"), never as established causes. A news item supports a driver only if it is
-  clearly about the same market, time and mechanism; otherwise leave it out.
+  clearly about the same market, time and mechanism; otherwise leave it out. Compare sizes: if a deviation is small next
+  to the event (for example a 26 MW wind miss against a 1,440 MW imbalance), say it explains only a small part, or leave
+  it out. Never present a small deviation as the explanation.
 - "unknowns": short sentences, without numbers, on what the data and news do not show (for example that no news
   item explains the event, or that values are provisional and may be revised).
 - "headline": at most twelve words, no number that is not in the facts.
@@ -78,14 +80,14 @@ def _prompt(ev: dict, facts: list[dict], news: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _write(ev: dict, facts: list[dict], news: list[dict]) -> tuple[dict | None, dict | None, str | None, int]:
+def _write(ev: dict, facts: list[dict], news: list[dict], meta: dict) -> tuple[dict | None, dict | None, str | None, int]:
     provider = llm.get()
     prompt = _prompt(ev, facts, news)
     best, best_report, attempts = None, None, 0
     try:
         for _ in range(2):
             attempts += 1
-            raw = provider.json(WRITER_SYSTEM, prompt, SCHEMA)
+            raw = provider.json(WRITER_SYSTEM, prompt, SCHEMA, meta=meta)
             cleaned, report = verify.check(raw, facts, news)
             cleaned["unknowns"] = [u for u in cleaned.get("unknowns") or [] if not analysts.numbers_in(u)]
             if best_report is None or len(report["dropped"]) < len(best_report["dropped"]):
@@ -112,12 +114,13 @@ def compose(event_id: int, *, trigger: str = "manual", use_llm: bool = True, sto
     matched = newsmatch.rank(ev, products)
     news = matched["items"]
     narrative = checks = error = None
+    meta: dict = {}
     provider = llm.get() if use_llm else None
     if provider is not None:
-        narrative, checks, error, _ = _write(ev, facts, news)
+        narrative, checks, error, _ = _write(ev, facts, news, meta)
     row = {
         "event_id": event_id, "trigger": trigger, "provider": provider.name if provider else None,
-        "model": provider.model if provider else None, "facts": facts,
+        "model": (meta.get("model") or provider.model) if provider else None, "facts": facts,
         "news": {"window": matched["window"], "n_candidates": matched["n_candidates"], "labelled": matched["labelled"],
                  "items": news, "analysts": ran, "products": products},
         "narrative": narrative, "checks": checks, "error": error, "ms": int((time.monotonic() - t0) * 1000),

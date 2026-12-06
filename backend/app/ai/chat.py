@@ -24,7 +24,8 @@ generation by fuel, cross-border flows, 1-minute balancing data), day-ahead pric
 press, EU institutions and Elia, labelled by importance and product ({products}).{role}
 
 Rules:
-1. Use tools before answering. Never give a number, date or name from memory.
+1. Use tools before answering. Never give a number, date or name from memory. State a count, duration or ranking only
+   if a tool returned it; otherwise say what the tools did return. If a tool reports an error, fix the call and retry.
 2. End every factual sentence with the citation markers of the tool results it rests on, like [2] or [1][3]. Use only
    markers that tools returned.
 3. Give the date and time (Brussels) with every figure. Mention when values are provisional (not validated by Elia).
@@ -36,7 +37,7 @@ Rules:
 8. Answer in the language of the question."""
 
 
-def _check(answer: str, sources: list[dict]) -> tuple[str, list[dict], dict]:
+def _check(answer: str, sources: list[dict], question: str = "") -> tuple[str, list[dict], dict]:
     valid = {s["n"] for s in sources}
     used: list[int] = []
     unknown: list[int] = []
@@ -50,8 +51,9 @@ def _check(answer: str, sources: list[dict]) -> tuple[str, list[dict], dict]:
     if unknown:
         answer = MARKER.sub(lambda m: m.group(0) if int(m.group(1)) in valid else "", answer)
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", answer) if s.strip()]
-    uncited = [s.strip() for s in sentences if re.search(r"\d", MARKER.sub("", s)) and not MARKER.search(s)
-               and not s.strip().endswith("?")]
+    asked = set(re.findall(r"\d+", question))  # "the last 14 days" repeats the question, it is not a claim
+    uncited = [s.strip() for s in sentences if not MARKER.search(s) and not s.strip().endswith("?")
+               and set(re.findall(r"\d+", MARKER.sub("", s))) - asked]
     cited_sources = [s for s in sources if s["n"] in used]
     return answer, cited_sources, {"citations": len(used), "unknown_markers_removed": unknown,
                                    "sentences_with_numbers_without_source": uncited[:10],
@@ -79,8 +81,8 @@ def ask(messages: list[dict], role: str | None = None) -> dict:
                                products=", ".join(taxonomy.PRODUCTS), role=role_line)
         try:
             run = provider.run_tools(system, history, tools.make_tools(src))
-            answer, cited, checks = _check(run.text, src.items)
-            result.update(answer=answer, sources=cited, checks=checks,
+            answer, cited, checks = _check(run.text, src.items, question)
+            result.update(answer=answer, sources=cited, checks=checks, model=run.model or provider.model,
                           steps=[{"tool": s.tool, "args": s.args, "ms": s.ms, "ok": s.ok, "summary": s.summary} for s in run.steps])
         except llm.LLMError as e:
             result["error"] = str(e)
