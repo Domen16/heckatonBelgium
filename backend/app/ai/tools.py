@@ -9,7 +9,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from .. import anomalies, catalog, db
-from . import composer, newsmatch
+from . import composer, newsmatch, profile
 from .analysts import BXL, when
 from .llm import ToolSpec
 from .taxonomy import IMPORTANCE, PRODUCTS
@@ -68,7 +68,7 @@ def _series_cite(src: Sources, sid: str, start: datetime | None, end: datetime |
                    span, d.license if d else None)
 
 
-def make_tools(src: Sources) -> list[ToolSpec]:
+def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
     def list_series(query: str = "") -> dict:
         q = query.lower().strip()
         rows = _rows("""SELECT s.id, s.name, s.unit, s.category, s.resolution, s.source, st.first_ts, st.last_ts
@@ -188,7 +188,7 @@ def make_tools(src: Sources) -> list[ToolSpec]:
                 "note": "News is matched by time, labels and keywords; it may not explain the event."}
 
     def search_news(query: str = "", start: str = "", end: str = "", products: list[str] | None = None,
-                    min_importance: str = "", company: str = "", limit: int = 15) -> dict:
+                    min_importance: str = "", company: str = "", limit: int = 15, for_me: bool = False) -> dict:
         conds, params = ["n.scope <> 'general'"], []
         for word in [w for w in query.split() if len(w) > 1][:6]:
             conds.append("(n.title ILIKE %s OR n.summary ILIKE %s)")
@@ -214,19 +214,52 @@ def make_tools(src: Sources) -> list[ToolSpec]:
                          LEFT JOIN LATERAL (SELECT * FROM news_labels l WHERE l.news_id = n.id
                                             ORDER BY {newsmatch.LABEL_PRIORITY} LIMIT 1) lab ON true
                          WHERE {' AND '.join(conds)} ORDER BY n.published_at DESC NULLS LAST LIMIT %s""",
-                     (*params, max(1, min(int(limit), 40))))
+                     (*params, max(1, min(int(limit), 40)) * (4 if for_me and prof else 1)))
+        if for_me and prof:
+            rows = sorted(profile.score_news(prof, rows), key=lambda r: -r["score"])[:max(1, min(int(limit), 40))]
         coverage = _rows("SELECT min(published_at) AS first, max(published_at) AS last, count(*) AS n FROM news_items WHERE scope <> 'general'")[0]
         return {"archive": {"items": coverage["n"], "from": _bxl(coverage["first"]), "to": _bxl(coverage["last"])},
                 "results": [{"title": r["title"], "source": r["source"], "language": r["language"], "published": _bxl(r["published_at"]),
                              "summary": (r["summary"] or "")[:500], "importance": r["importance"], "products": r["products"],
                              "type": r["item_type"], "companies": r["companies"],
+                             **({"fit": r["why"]} if "why" in r else {}),
                              "cite": src.add(f"news:{r['id']}", "news", r["title"], r["url"],
                                              r["published_at"].date().isoformat() if r["published_at"] else None, r["source"])}
                             for r in rows]}
 
+    def my_alerts(since: str = "", kind: str = "", limit: int = 20) -> dict:
+        t0 = parse_time(since, datetime.now(UTC) - timedelta(days=7))
+        conds, params = ["a.profile_id = %s", "a.created_at >= %s"], [prof["id"], t0]
+        if kind in ("watch", "news", "event"):
+            conds.append("a.kind = %s")
+            params.append(kind)
+        rows = _rows(f"""SELECT a.*, w.series_id, n.url, n.source, n.published_at
+                         FROM alerts a LEFT JOIN watches w ON w.id = a.watch_id LEFT JOIN news_items n ON n.id = a.news_id
+                         WHERE {' AND '.join(conds)} ORDER BY coalesce(a.ts_start, a.created_at) DESC LIMIT %s""",
+                     (*params, max(1, min(int(limit), 50))))
+        out = []
+        for r in rows:
+            if r["kind"] == "watch":
+                cite = _series_cite(src, r["series_id"], r["ts_start"], r["ts_end"])
+            elif r["kind"] == "event":
+                cite = src.add(f"event:{r['event_id']}", "event", r["title"], f"/events/{r['event_id']}", _bxl(r["ts_start"]),
+                               "Grid Intel anomaly rule")
+            else:
+                cite = src.add(f"news:{r['news_id']}", "news", r["title"], r["url"],
+                               r["published_at"].date().isoformat() if r["published_at"] else None, r["source"])
+            out.append({"kind": r["kind"], "title": r["title"], "detail": r["detail"], "why": r["why"],
+                        "start": _bxl(r["ts_start"]) if r["ts_start"] else None, "read": r["read_at"] is not None,
+                        "rating": r["rating"], "cite": cite})
+        return {"since": _bxl(t0), "results": out}
+
     s = {"type": "string"}
     arr = {"type": "array", "items": {"type": "string"}}
-    return [
+    personal = [ToolSpec("my_alerts", "The colleague's personal alerts: their own thresholds crossed, anomaly events on rules they "
+                         "follow, and news picked for their profile. Use it for 'what matters to me', 'what did I miss'.",
+                         {"type": "object", "properties": {"since": {**s, "description": "default: 7 days ago"},
+                                                           "kind": {**s, "enum": ["watch", "news", "event"]},
+                                                           "limit": {"type": "integer"}}}, my_alerts)] if prof else []
+    return personal + [
         ToolSpec("list_series", "List the time series in the database (id, name, unit, coverage). Use it to find series ids. "
                  "Ids look like be.imbalance.price, be.imbalance.si, be.price.da, nl.price.da, be.wind.measured, be.gen.nuclear.",
                  {"type": "object", "properties": {"query": {**s, "description": "filter on id, name or category"}}}, list_series),
@@ -258,5 +291,7 @@ def make_tools(src: Sources) -> list[ToolSpec]:
                  {"type": "object", "properties": {"query": s, "start": s, "end": s,
                                                    "products": {"type": "array", "items": {"type": "string", "enum": PRODUCTS}},
                                                    "min_importance": {"type": "string", "enum": ["high", "medium", "low"]},
-                                                   "company": s, "limit": {"type": "integer"}}}, search_news),
+                                                   "company": s, "limit": {"type": "integer"},
+                                                   "for_me": {"type": "boolean", "description": "rank by fit to the colleague's profile"}}},
+                 search_news),
     ]

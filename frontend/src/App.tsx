@@ -6,10 +6,13 @@ import Ask from './pages/Ask'
 import EventDetail from './pages/EventDetail'
 import Events from './pages/Events'
 import Explorer from './pages/Explorer'
+import Inbox from './pages/Inbox'
 import Live from './pages/Live'
 import News from './pages/News'
+import ProfilePage from './pages/Profile'
 import Review from './pages/Review'
 import Sources from './pages/Sources'
+import { useProfileId } from './profile'
 import { getThemeChoice, setThemeChoice, type ThemeChoice } from './theme'
 
 function Heartbeat() {
@@ -32,6 +35,13 @@ function ThemeToggle() {
   )
 }
 
+function InboxLink() {
+  const id = useProfileId()
+  const a = usePoll((s) => (id ? api.alerts(id, true, s) : Promise.resolve(null)), [id], 60000)
+  const n = a.data?.unread ?? 0
+  return <NavLink to="/inbox">Inbox{n > 0 ? <span className="count" aria-label={`${n} unread`}>{n > 99 ? '99+' : n}</span> : null}</NavLink>
+}
+
 export default function App() {
   return (
     <>
@@ -46,6 +56,8 @@ export default function App() {
           <NavLink to="/events">Events</NavLink>
           <NavLink to="/news">News</NavLink>
           <NavLink to="/ask">Ask</NavLink>
+          <InboxLink />
+          <NavLink to="/me">My setup</NavLink>
           <NavLink to="/review">Review</NavLink>
           <NavLink to="/sources">Sources</NavLink>
         </nav>
@@ -61,6 +73,8 @@ export default function App() {
           <Route path="/events/:id" element={<EventDetail />} />
           <Route path="/news" element={<News />} />
           <Route path="/ask" element={<Ask />} />
+          <Route path="/inbox" element={<Inbox />} />
+          <Route path="/me" element={<ProfilePage />} />
           <Route path="/review" element={<Review />} />
           <Route path="/sources" element={<Sources />} />
           <Route path="*" element={<p>Page not found.</p>} />

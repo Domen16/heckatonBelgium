@@ -53,6 +53,14 @@ LLM_MAX_CALLS_PER_MIN = int(_env("LLM_MAX_CALLS_PER_MIN", "10"))
 BRIEFING_AUTO = _env("BRIEFING_AUTO", "1") == "1"
 BRIEFING_LLM_PER_HOUR = int(_env("BRIEFING_LLM_PER_HOUR", "6"))
 
+# Embeddings (Gemini) for profile matching, personal news ranking and cross-language similarity. Needs GEMINI_API_KEY.
+EMBED_MODEL = _env("EMBED_MODEL", "gemini-embedding-001")
+EMBED_DIM = int(_env("EMBED_DIM", "768"))
+EMBED_PER_MIN = int(_env("EMBED_PER_MIN", "90"))   # texts per minute; free tier allows 100
+# Personal alerts: how far back a new profile's inbox is filled, and how many news alerts a profile gets per day at most.
+ALERT_BACKFILL_DAYS = int(_env("ALERT_BACKFILL_DAYS", "3"))
+NEWS_ALERTS_PER_DAY = int(_env("NEWS_ALERTS_PER_DAY", "8"))
+
 # Local classifier: any OpenAI-compatible server (Ollama, mlx_lm.server). Empty = off.
 CLASSIFIER_URL = _env("CLASSIFIER_URL", "").rstrip("/")
 CLASSIFIER_MODEL = _env("CLASSIFIER_MODEL", "llama3.1:latest")

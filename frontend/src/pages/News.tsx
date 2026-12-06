@@ -4,6 +4,9 @@ import { LabelChips, Thumbs } from '../components/ai'
 import { Card, ErrorNote } from '../components/ui'
 import { fmtAgo, fmtDayTime, fmtNum } from '../format'
 import { usePoll } from '../hooks'
+import { useProfileId } from '../profile'
+import { Link } from 'react-router-dom'
+import type { RankedNews } from '../api'
 
 const SCOPES = [
   { key: 'energy', label: 'Energy press' },
@@ -19,7 +22,8 @@ const LAST_SEEN = (() => {
   return prev
 })()
 
-function Row({ n, role }: { n: NewsItem; role: string }) {
+function Row({ n, role }: { n: NewsItem | RankedNews; role: string }) {
+  const why = 'why' in n ? n.why : null
   const isNew = LAST_SEEN > 0 && n.fetched_at && new Date(n.fetched_at).getTime() > LAST_SEEN
   return (
     <li>
@@ -35,6 +39,10 @@ function Row({ n, role }: { n: NewsItem; role: string }) {
         <LabelChips n={n} />
         <Thumbs onVote={(r) => api.feedback('news', n.id, r, undefined, role)} />
       </div>
+      {why && why.length > 0 && <div className="meta"><span>For you: {why.join(' · ')}</span></div>}
+      {'also' in n && n.also && n.also.length > 0 && (
+        <div className="meta"><span>Same story: {n.also.map((x, i) => <span key={x.id}>{i > 0 ? ', ' : ''}{x.url ? <a href={x.url} target="_blank" rel="noreferrer noopener">{(x.language ?? x.source).toUpperCase()}</a> : x.source}</span>)}</span></div>
+      )}
       {n.summary && <div className="summary">{n.summary}</div>}
     </li>
   )
@@ -46,6 +54,9 @@ export default function News() {
   const [q, setQ] = useState('')
   const [role, setRole] = useState(() => localStorage.getItem('role') ?? '')
   const [important, setImportant] = useState(false)
+  const profileId = useProfileId()
+  const [forMe, setForMe] = useState(true)
+  const ranked = usePoll((s) => (profileId && forMe ? api.profileNews(profileId, 14, s) : Promise.resolve(null)), [profileId, forMe], 300000)
   const status = usePoll((s) => api.aiStatus(s), [])
   const [qDebounced, setQDebounced] = useState('')
   const [more, setMore] = useState<NewsItem[]>([])
@@ -108,6 +119,20 @@ export default function News() {
             ))}
             <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="Search titles and summaries…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
+          {profileId && (
+            <div className="toolbar">
+              <span className={`chip ${forMe ? 'on' : ''}`} role="button" tabIndex={0} onClick={() => setForMe((v) => !v)}>Ranked for me (last 14 days)</span>
+              {forMe && <span className="small muted">By meaning, labels, your companies and keywords. <Link to="/me">My setup</Link></span>}
+            </div>
+          )}
+          {profileId && forMe ? (
+            <Card title="For me">
+              <ErrorNote error={ranked.error} />
+              {ranked.loading && !ranked.data && <div className="small muted">Ranking…</div>}
+              {ranked.data && !ranked.data.personalised && <div className="small muted">Embeddings are off (no Gemini key), so the ranking uses labels and keywords only.</div>}
+              <ul className="list">{(ranked.data?.items ?? []).map((n) => <Row key={n.id} n={n} role={role} />)}</ul>
+            </Card>
+          ) : (<>
           <div className="toolbar">
             <select className="input" value={role} onChange={(e) => setRole(e.target.value)} aria-label="My focus">
               <option value="">All products</option>
@@ -122,6 +147,7 @@ export default function News() {
             <ul className="list">{items.map((n) => <Row key={n.id} n={n} role={role} />)}</ul>
             {nextBefore && <div style={{ marginTop: 12 }}><button className="btn" onClick={loadMore}>Load older</button></div>}
           </Card>
+          </>)}
         </div>
       </div>
     </>

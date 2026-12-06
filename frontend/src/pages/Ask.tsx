@@ -4,9 +4,15 @@ import { Cited, SourceList, Thumbs } from '../components/ai'
 import { Badge, ErrorNote } from '../components/ui'
 import { fmtAgo } from '../format'
 import { usePoll } from '../hooks'
+import { useProfileId } from '../profile'
+import { Link } from 'react-router-dom'
 
 type Msg = { role: 'user' | 'assistant'; content: string; resp?: ChatResp }
 
+const PERSONAL = [
+  'What did I miss since yesterday that matters for my work?',
+  'Which news this week fits my setup best, and why?',
+]
 const SUGGESTED = [
   'What happened in the Belgian market this week that matters for balancing?',
   'Prices spiked on Thursday evening. What happened, and has this happened before?',
@@ -57,6 +63,8 @@ export default function Ask() {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [input, setInput] = useState('')
   const [role, setRole] = useState(() => localStorage.getItem('role') ?? '')
+  const profileId = useProfileId()
+  const prof = usePoll((s) => (profileId ? api.profile(profileId, s) : Promise.resolve(null)), [profileId])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
@@ -73,7 +81,7 @@ export default function Ask() {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.chat(next.map(({ role, content }) => ({ role, content })), role)
+      const r = await api.chat(next.map(({ role, content }) => ({ role, content })), role, profileId)
       setMsgs([...next, { role: 'assistant', content: r.answer ?? '', resp: r }])
       logs.refresh()
     } catch (e) {
@@ -91,13 +99,18 @@ export default function Ask() {
           <h1>Ask</h1>
           <p>Ask your own market question. The assistant looks things up in the collected data, events and news with read-only tools, and every figure links to its source and date.</p>
         </div>
-        <div className="row small">
-          <label className="muted" htmlFor="role">My focus</label>
-          <select id="role" className="input" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="">All products</option>
-            {Object.entries(status.data?.roles ?? {}).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </div>
+        {profileId ? (
+          <div className="small">Answers use your setup: <b>{prof.data?.label ?? '…'}</b> · <Link to="/me">change</Link></div>
+        ) : (
+          <div className="row small">
+            <label className="muted" htmlFor="role">My focus</label>
+            <select id="role" className="input" value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value="">All products</option>
+              {Object.entries(status.data?.roles ?? {}).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <Link to="/me">Set up my profile</Link>
+          </div>
+        )}
       </div>
       {status.data && !llm?.provider && (
         <div className="notice" style={{ marginBottom: 12 }}>
@@ -110,7 +123,7 @@ export default function Ask() {
             <div className="stack" style={{ gap: 8 }}>
               <div className="small muted">Try one of these:</div>
               <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                {SUGGESTED.map((q) => <button key={q} className="chip" onClick={() => send(q)} disabled={!llm?.provider}>{q}</button>)}
+                {[...(profileId ? PERSONAL : []), ...SUGGESTED].map((q) => <button key={q} className="chip" onClick={() => send(q)} disabled={!llm?.provider}>{q}</button>)}
               </div>
             </div>
           )}

@@ -296,3 +296,8 @@ ol.sources li { margin: 2px 0; }
   footer { padding: 14px 12px 28px; }
   .msg.user { max-width: 100%; }
 }
+
+/* personalisation */
+.nav a .count { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; }
+.btn.tiny.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+textarea.input { font: inherit; line-height: 1.45; }

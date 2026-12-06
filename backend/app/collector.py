@@ -14,7 +14,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import anomalies, config, db
-from .ai import classifier, composer
+from .ai import classifier, composer, embed, links, notify
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
 log = logging.getLogger("collector")
@@ -78,6 +78,11 @@ def main() -> None:
     if classifier.enabled():
         add("classify.local", classifier.run, minutes=5, first=45)
     add("briefings.auto", composer.auto, minutes=5, first=180)
+    # Personalisation: embed new news, recompute which graphs move together (daily), fill personal inboxes
+    if embed.available():
+        add("embed.news", embed.news_job, minutes=10, first=60)
+    add("links.series", links.compute, hours=24, first=240)
+    add("alerts.personal", notify.run, minutes=3, first=120)
     # Backfill (resumable; re-run every 6 h to retry failed chunks)
     if config.ENABLE_BACKFILL:
         add("backfill.elia", lambda: elia.backfill(stop), hours=6, first=30)

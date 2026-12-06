@@ -102,8 +102,10 @@ Only two steps use a hosted LLM: the writer and the chat. Everything that produc
 - `GEMINI_API_KEY` from a billing-enabled project, or `ANTHROPIC_API_KEY`, for chat and written briefings.
 - `ANTHROPIC_API_KEY`, or `ant auth login` on the laptop, for the teacher labels.
 
+**Added on 6 December:** personal setups (onboarding from a description, alert levels with backtests, a personal inbox, news ranked by embeddings, graphs that move together). See `PERSONALISATION.md`.
+
 **Not built yet:**
-- Teams or email alerts and the weekly digest, which the brief asks for ("fits into tools colleagues already use").
+- Teams or email delivery of the inbox and the weekly digest, which the brief asks for ("fits into tools colleagues already use").
 - Area 2 sources (consultation responses, company press releases), needed for "I meet Company X".
 - Duplicate detection across languages (embeddings).
 - The ENTSO-E prices (waiting for the token).

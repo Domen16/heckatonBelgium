@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
@@ -21,7 +22,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from . import anomalies, catalog, config, db
-from .ai import chat, classifier, composer, dataset, llm, newsmatch, taxonomy
+from .ai import chat, classifier, composer, dataset, embed, links, llm, newsmatch, notify, options, taxonomy, thresholds
+from .ai import profile as profiles
 from .sources import entsoe, news
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -356,13 +358,14 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     role: str | None = None
+    profile_id: UUID | None = None
 
 
 @app.post("/api/chat")
 def chat_endpoint(req: ChatRequest):
     """Ask a question. The assistant calls read-only tools and cites a source for every figure."""
     try:
-        return chat.ask([m.model_dump() for m in req.messages], req.role)
+        return chat.ask([m.model_dump() for m in req.messages], req.role, str(req.profile_id) if req.profile_id else None)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 
@@ -449,3 +452,189 @@ def review_save(news_id: int, label: LabelIn):
         raise HTTPException(400, str(e)) from None
     classifier.store(news_id, "human", None, lab)
     return {"ok": True, "label": lab}
+
+
+# ---------------------------------------------------------------- personalisation
+
+@app.get("/api/options")
+def list_options():
+    """Everything a colleague can follow, grouped by kind."""
+    opts = options.all_options()
+    return {"kinds": options.KIND_LABELS, "options": [{k: o[k] for k in ("kind", "key", "label", "group") if k in o} | ({"unit": o["unit"]} if "unit" in o else {}) for o in opts],
+            "sensitivity": thresholds.SENSITIVITY, "forecast_pairs": thresholds.FORECAST_PAIRS,
+            "embeddings": embed.available(), "llm": llm.describe()}
+
+
+class SuggestIn(BaseModel):
+    description: str = Field(min_length=15, max_length=4000)
+
+
+@app.post("/api/profiles/suggest")
+def profile_suggest(body: SuggestIn):
+    """Suggestions from a description of the work: what to track, what may matter, and alert thresholds."""
+    try:
+        return profiles.suggest(body.description)
+    except profiles.ProfileError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+class ItemIn(BaseModel):
+    kind: Literal["series", "rule", "product", "item_type", "market", "company"]
+    key: str = Field(min_length=1, max_length=120)
+    state: Literal["track", "maybe", "off"]
+    origin: Literal["llm", "similarity", "dependency", "user"] | None = None
+    reason: str | None = Field(None, max_length=500)
+    score: float | None = None
+
+
+class WatchIn(BaseModel):
+    id: int | None = None
+    series_id: str = Field(min_length=1, max_length=80)
+    minus_series: str | None = Field(None, max_length=80)
+    op: Literal["above", "below", "outside"]
+    level: float
+    enabled: bool = True
+    origin: Literal["llm", "user"] | None = "user"
+    reason: str | None = Field(None, max_length=500)
+
+
+class ProfileIn(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    description: str = Field(max_length=4000)
+    summary: str | None = Field(None, max_length=400)
+    keywords: list[str] = Field(default_factory=list, max_length=12)
+    min_importance: Literal["high", "medium", "low"] = "medium"
+    news_alerts: bool = True
+    items: list[ItemIn] = Field(default_factory=list, max_length=400)
+    watches: list[WatchIn] = Field(default_factory=list, max_length=30)
+    suggestion: dict | None = None
+
+
+def _refresh_alerts(pid: str) -> None:
+    threading.Thread(target=lambda: _safe(notify.run_profile, pid), daemon=True).start()
+
+
+def _safe(fn, *a):
+    try:
+        fn(*a)
+    except Exception:
+        logging.getLogger(__name__).exception("background job failed")
+
+
+@app.post("/api/profiles")
+def profile_create(body: ProfileIn):
+    try:
+        pid = profiles.save(body.model_dump())
+    except profiles.ProfileError as e:
+        raise HTTPException(400, str(e)) from None
+    _refresh_alerts(pid)
+    return {"id": pid}
+
+
+@app.get("/api/profiles/{profile_id}")
+def profile_get(profile_id: UUID):
+    p = profiles.get(str(profile_id))
+    if p is None:
+        raise HTTPException(404, "profile not found")
+    return p
+
+
+@app.put("/api/profiles/{profile_id}")
+def profile_update(profile_id: UUID, body: ProfileIn):
+    try:
+        pid = profiles.save(body.model_dump(exclude={"suggestion"}), str(profile_id))
+    except profiles.ProfileError as e:
+        raise HTTPException(404 if "not found" in str(e) else 400, str(e)) from None
+    _refresh_alerts(pid)
+    return {"id": pid}
+
+
+@app.delete("/api/profiles/{profile_id}")
+def profile_delete(profile_id: UUID):
+    """Deletes the profile, its alerts and its embedding."""
+    if not profiles.delete(str(profile_id)):
+        raise HTTPException(404, "profile not found")
+    return {"deleted": True}
+
+
+class BacktestIn(BaseModel):
+    series_id: str
+    minus_series: str | None = None
+    op: Literal["above", "below", "outside"]
+    level: float | None = None
+    sensitivity: Literal["rare", "weekly", "daily"] | None = None
+
+
+@app.post("/api/watches/backtest")
+def watch_backtest(body: BacktestIn):
+    """How often a threshold would have fired in the last 90 days; with a sensitivity instead of a level, suggests one."""
+    if body.level is None:
+        return thresholds.suggest_level(body.series_id, body.op, body.sensitivity or "weekly", body.minus_series)
+    return {"level": body.level, "backtest": thresholds.backtest(body.series_id, body.op, body.level, body.minus_series)}
+
+
+@app.get("/api/profiles/{profile_id}/alerts")
+def profile_alerts(profile_id: UUID, unread: bool = False, limit: int = Query(100, ge=1, le=500)):
+    with db.pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(f"""SELECT a.*, w.series_id, w.minus_series, w.op, w.level, n.url, n.source AS news_source
+                            FROM alerts a LEFT JOIN watches w ON w.id = a.watch_id LEFT JOIN news_items n ON n.id = a.news_id
+                            WHERE a.profile_id = %s {"AND a.read_at IS NULL" if unread else ""}
+                            ORDER BY coalesce(a.ts_start, a.created_at) DESC, a.id DESC LIMIT %s""", (str(profile_id), limit))
+            items = cur.fetchall()
+            cur.execute("SELECT count(*) AS n FROM alerts WHERE profile_id = %s AND read_at IS NULL", (str(profile_id),))
+            n_unread = cur.fetchone()["n"]
+    return {"items": items, "unread": n_unread}
+
+
+class ReadIn(BaseModel):
+    ids: list[int] | None = None   # None = all
+
+
+@app.post("/api/profiles/{profile_id}/alerts/read")
+def alerts_read(profile_id: UUID, body: ReadIn):
+    with db.pool.connection() as conn:
+        if body.ids is None:
+            n = conn.execute("UPDATE alerts SET read_at = now() WHERE profile_id = %s AND read_at IS NULL", (str(profile_id),)).rowcount
+        else:
+            n = conn.execute("UPDATE alerts SET read_at = coalesce(read_at, now()) WHERE profile_id = %s AND id = ANY(%s)",
+                             (str(profile_id), body.ids)).rowcount
+    return {"updated": n}
+
+
+class RatingIn(BaseModel):
+    rating: Literal[1, -1, 0]
+
+
+@app.post("/api/profiles/{profile_id}/alerts/{alert_id}/rating")
+def alert_rating(profile_id: UUID, alert_id: int, body: RatingIn):
+    """Thumbs on an alert. On news alerts this moves the profile's ranking (no model is retrained)."""
+    with db.pool.connection() as conn:
+        n = conn.execute("UPDATE alerts SET rating = %s, read_at = coalesce(read_at, now()) WHERE id = %s AND profile_id = %s",
+                         (body.rating or None, alert_id, str(profile_id))).rowcount
+    if not n:
+        raise HTTPException(404, "alert not found")
+    return {"ok": True}
+
+
+@app.get("/api/profiles/{profile_id}/news")
+def profile_news(profile_id: UUID, days: int = Query(14, ge=1, le=90), limit: int = Query(50, ge=1, le=200)):
+    """News of the last days ranked for this profile, with the reasons for each item."""
+    p = profiles.get(str(profile_id))
+    if p is None:
+        raise HTTPException(404, "profile not found")
+    with db.pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(notify.NEWS_SQL.format(where="n.published_at > now() - make_interval(days => %s)")
+                        .replace("n.id, n.source,", "n.id, n.source, n.language, n.scope,"), (days,))
+            rows = cur.fetchall()
+    ranked = profiles.group_same_story(sorted(profiles.score_news(p, rows), key=lambda r: -r["score"]))
+    return {"items": ranked[:limit], "personalised": embed.available(), "days": days}
+
+
+@app.get("/api/series/{series_id}/links")
+def series_links(series_id: str, min_r: float = Query(0.3, ge=0, le=1)):
+    """Graphs that move together with this one (correlation of hourly changes, daily pattern removed)."""
+    return {"series": series_id, "links": links.for_series(series_id, min_r=min_r, limit=12),
+            "method": "Pearson correlation of hourly changes over 90 days after removing each graph's average daily "
+                      "pattern; lags up to 3 h. Co-movement, not cause."}

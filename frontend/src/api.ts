@@ -204,6 +204,45 @@ function qs(params: Params): string {
   return s ? `?${s}` : ''
 }
 
+
+// ---------------------------------------------------------------- personalisation
+export type ItemKind = 'series' | 'rule' | 'product' | 'item_type' | 'market' | 'company'
+export type ItemState = 'track' | 'maybe' | 'off'
+export type Origin = 'llm' | 'similarity' | 'dependency' | 'user'
+export type Option = { kind: ItemKind; key: string; label: string; group: string; unit?: string }
+export type ProfileItem = Option & { state: ItemState; origin: Origin | null; reason: string | null; score: number | null }
+export type Backtest = {
+  days: number; points: number; episodes: number; per_week: number; last: string | null; note: string | null
+  data_from?: string | null; data_to?: string; examples: { start: string; end: string; peak: number; peak_at: string }[]
+  range?: { min: number; p50: number; max: number }
+}
+export type Op = 'above' | 'below' | 'outside'
+export type Watch = {
+  id?: number; series_id: string; minus_series: string | null; op: Op; level: number; enabled: boolean
+  origin: 'llm' | 'user' | null; reason: string | null; label?: string; unit?: string; sensitivity?: string
+  backtest?: Backtest; alerts?: number; liked?: number; disliked?: number; hint?: string
+}
+export type Suggestion = {
+  label: string; summary: string; keywords: string[]; min_importance: 'high' | 'medium' | 'low'
+  items: ProfileItem[]; watches: Watch[]
+  method: { llm: string | null; llm_error: string | null; embeddings: string | null; links: boolean | null }
+}
+export type Profile = {
+  id: string; label: string; description: string; summary: string | null; keywords: string[]
+  min_importance: 'high' | 'medium' | 'low'; news_alerts: boolean; items: ProfileItem[]; watches: Watch[]
+  unread: number; created_at: string; updated_at: string
+}
+export type ProfileIn = Omit<Profile, 'id' | 'unread' | 'created_at' | 'updated_at'> & { suggestion?: unknown }
+export type Alert = {
+  id: number; kind: 'watch' | 'news' | 'event'; title: string; detail: string | null; why: string | null
+  ts_start: string | null; ts_end: string | null; peak_value: number | null; score: number | null
+  created_at: string; read_at: string | null; rating: number | null
+  watch_id: number | null; news_id: number | null; event_id: number | null
+  series_id: string | null; minus_series: string | null; url: string | null; news_source: string | null
+}
+export type RankedNews = NewsItem & { score: number; why: string[]; similarity?: number; also?: { id: number; title: string; source: string; language: string | null; url: string | null }[] }
+export type SeriesLink = { series: string; name: string; unit: string; r: number; lag_hours: number; text: string }
+
 async function get<T>(path: string, params: Params = {}, signal?: AbortSignal): Promise<T> {
   const r = await fetch(`${path}${qs(params)}`, { signal })
   if (!r.ok) {
@@ -211,6 +250,19 @@ async function get<T>(path: string, params: Params = {}, signal?: AbortSignal): 
     try {
       const body = await r.json()
       if (body?.detail) msg = String(body.detail)
+    } catch { /* not JSON */ }
+    throw new Error(msg)
+  }
+  return r.json() as Promise<T>
+}
+
+async function send<T>(method: 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  if (!r.ok) {
+    let msg = `${r.status} ${r.statusText}`
+    try {
+      const b = await r.json()
+      if (b?.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail)
     } catch { /* not JSON */ }
     throw new Error(msg)
   }
@@ -247,12 +299,27 @@ export const api = {
   aiStats: (signal?: AbortSignal) => get<AiStats>('/api/ai/stats', {}, signal),
   briefing: (id: number | string, signal?: AbortSignal) => get<{ briefing: Briefing; llm: LlmInfo }>(`/api/events/${id}/briefing`, {}, signal),
   writeBriefing: (id: number | string) => post<{ briefing: Briefing; llm: LlmInfo }>(`/api/events/${id}/briefing`, {}),
-  chat: (messages: { role: 'user' | 'assistant'; content: string }[], role?: string) => post<ChatResp>('/api/chat', { messages, role: role || null }),
+  chat: (messages: { role: 'user' | 'assistant'; content: string }[], role?: string, profileId?: string | null) =>
+    post<ChatResp>('/api/chat', { messages, role: role || null, profile_id: profileId || null }),
   chatLogs: (signal?: AbortSignal) => get<{ items: { id: number; created_at: string; question: string; answer: string | null; error: string | null; ms: number; votes: number | null }[] }>('/api/chat/logs', { limit: 30 }, signal),
   feedback: (kind: 'news' | 'event_news' | 'briefing' | 'chat', targetId: number, rating: 1 | -1, contextId?: number, role?: string) =>
     post<{ id: number }>('/api/feedback', { kind, target_id: targetId, rating, context_id: contextId ?? null, role: role || null }),
   reviewQueue: (mode: string, signal?: AbortSignal) => get<{ items: ReviewItem[] }>('/api/review/queue', { mode, limit: 30 }, signal),
   saveLabel: (newsId: number, label: LabelIn) => post<{ ok: boolean }>(`/api/review/${newsId}`, label),
+  options: (signal?: AbortSignal) =>
+    get<{ kinds: Record<ItemKind, string>; options: Option[]; sensitivity: Record<string, number>; forecast_pairs: Record<string, string>; embeddings: boolean; llm: LlmInfo }>('/api/options', {}, signal),
+  suggestProfile: (description: string) => post<Suggestion>('/api/profiles/suggest', { description }),
+  createProfile: (p: ProfileIn) => post<{ id: string }>('/api/profiles', p),
+  profile: (id: string, signal?: AbortSignal) => get<Profile>(`/api/profiles/${id}`, {}, signal),
+  updateProfile: (id: string, p: ProfileIn) => send<{ id: string }>('PUT', `/api/profiles/${id}`, p),
+  deleteProfile: (id: string) => send<{ deleted: boolean }>('DELETE', `/api/profiles/${id}`),
+  backtest: (w: { series_id: string; minus_series: string | null; op: Op; level?: number | null; sensitivity?: string }) =>
+    post<{ level: number | null; backtest: Backtest; sensitivity?: string }>('/api/watches/backtest', w),
+  alerts: (id: string, unread = false, signal?: AbortSignal) => get<{ items: Alert[]; unread: number }>(`/api/profiles/${id}/alerts`, { unread: unread ? 'true' : undefined }, signal),
+  readAlerts: (id: string, ids?: number[]) => post<{ updated: number }>(`/api/profiles/${id}/alerts/read`, { ids: ids ?? null }),
+  rateAlert: (id: string, alertId: number, rating: 1 | -1 | 0) => post<{ ok: boolean }>(`/api/profiles/${id}/alerts/${alertId}/rating`, { rating }),
+  profileNews: (id: string, days = 14, signal?: AbortSignal) => get<{ items: RankedNews[]; personalised: boolean; days: number }>(`/api/profiles/${id}/news`, { days, limit: 60 }, signal),
+  seriesLinks: (seriesId: string, signal?: AbortSignal) => get<{ series: string; links: SeriesLink[]; method: string }>(`/api/series/${encodeURIComponent(seriesId)}/links`, {}, signal),
 }
 
 export function csvUrl(ids: string[], start: Date, end: Date): string {

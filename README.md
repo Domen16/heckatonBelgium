@@ -71,7 +71,11 @@ docker compose down -v            # stop and delete all data
   - Labels per item: importance and products (from a colleague, Claude or the local model).
   - "My focus" role filter and a "medium or high importance only" switch.
   - 👍/👎 per item, and a "New" marker since your last visit.
-- **Ask**: chat. Answers cite sources (`[n]` links with dates), show the tool calls behind them, and are checked for figures without a source. History is kept.
+- **Ask**: chat. Answers cite sources (`[n]` links with dates), show the tool calls behind them, and are checked for figures without a source. History is kept. With a profile, answers use the colleague's setup and can list their alerts ("what did I miss?").
+- **My setup** (`/me`): a colleague describes their work in their own words. The assistant suggests graphs, news topics, kinds of news, markets, companies and anomaly rules to follow, with a reason for each, plus "suggestions to add" it is less sure about. It also proposes alert levels computed from 90 days of data, each with a backtest. Everything stays editable. See `docs/PERSONALISATION.md`.
+- **Inbox** (`/inbox`): personal alerts: graphs crossing the colleague's levels, serious or critical events of the rules they follow, and news that fits their setup, each with "why you see this" and 👍/👎.
+- **News** "Ranked for me": the last 14 days ranked for the profile, with the same story in other languages shown once.
+- **Explorer** "Moves with": graphs that move together with the selected ones (correlation of hourly changes, daily pattern removed).
 - **Review**: label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
 - **Sources**:
   - collector job health
@@ -139,6 +143,13 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `GET /api/review/queue`, `POST /api/review/{news_id}` | labelling queue; store a colleague's label |
 | `GET /api/ai/status`, `GET /api/ai/stats` | LLM / classifier configuration; label agreement and dataset sizes |
 | `GET /api/ai/training-data?split=train\|valid\|test\|dpo` | JSONL for `mlx_lm.lora` / DPO |
+| `GET /api/options` | everything a profile can follow, sensitivity targets, forecast pairs |
+| `POST /api/profiles/suggest` | `{description}` → suggested items (track / maybe, with reasons and origin), alert levels with backtests |
+| `POST /api/profiles`, `GET`/`PUT`/`DELETE /api/profiles/{id}` | create, read, update, delete a profile (delete removes its alerts and embedding) |
+| `POST /api/watches/backtest` | `{series_id, op, level}` → how often it would have fired in 90 days; `{…, sensitivity}` → a suggested level |
+| `GET /api/profiles/{id}/alerts`, `POST …/alerts/read`, `POST …/alerts/{alert_id}/rating` | the inbox, mark read, 👍/👎 |
+| `GET /api/profiles/{id}/news?days=14` | news ranked for the profile, with reasons and same-story grouping |
+| `GET /api/series/{id}/links` | graphs that move together with this one |
 
 Timestamps are UTC (ISO 8601). Each observation is stamped with the start of its interval. The UI shows Brussels time.
 
@@ -160,6 +171,10 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `feedback` | 👍/👎 on news, event news, briefings and chat answers |
 | `briefings` | facts, matched news, written text and verifier report per event |
 | `chat_logs` | every question with its answer, sources, tool calls and checks |
+| `profiles`, `profile_items`, `watches` | a colleague's role title, description and setup; what they follow; their alert levels (no names or contact details) |
+| `alerts` | the personal inbox |
+| `embeddings` | Gemini text embeddings of news, the options catalogue and profiles |
+| `series_links` | pairs of graphs that move together, recomputed daily |
 
 Example query: the 20 most expensive quarter-hours of 2026.
 
@@ -185,6 +200,8 @@ ORDER BY value DESC LIMIT 20;
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | empty, `claude-opus-5-5` | chat and briefing alternative; also the teacher that labels news (`LABEL_MODEL`) |
 | `LLM_MAX_CALLS_PER_MIN`, `BRIEFING_LLM_PER_HOUR` | `10`, `6` | spending guards |
 | `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |
+| `EMBED_MODEL`, `EMBED_PER_MIN` | `gemini-embedding-001`, `90` | embeddings for profiles and news (needs `GEMINI_API_KEY`); each text counts against the per-minute quota (free tier: 100) |
+| `ALERT_BACKFILL_DAYS`, `NEWS_ALERTS_PER_DAY` | `3`, `8` | how far back a new inbox is filled; cap on news alerts per profile and day |
 
 ## Development without Docker for the app code
 
@@ -200,6 +217,6 @@ cd ../frontend && npm install && API_PROXY=http://localhost:8000 npm run dev
 ## Next steps (planned)
 
 1. Teacher labels with Claude, a gold set on `/review`, and the first LoRA run (see `training/README.md`).
-2. Notifications (Teams or e-mail) for verified briefings of critical events, and a weekly digest per role.
+2. Delivery of the inbox to Teams or e-mail, and a weekly digest per profile.
 3. Sources on market parties (consultation responses, press releases) for "I meet Company X" questions.
-4. Duplicate detection across languages (embeddings), so the same story in NL, FR and EN counts once.
+4. Same-story grouping (done for the personal feed and alerts) also on the main News page.

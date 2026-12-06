@@ -244,6 +244,8 @@ export default function Explorer() {
             </Card>
           )}
 
+          {ids.length > 0 && <MovesWith ids={ids.slice(0, 3)} selected={ids} add={(id) => setIds([...ids, id])} />}
+
           {ids.length > 0 && (
             <Card title="About the selected series">
               <div className="table-wrap">
@@ -275,5 +277,30 @@ export default function Explorer() {
         </div>
       </div>
     </>
+  )
+}
+
+/** Graphs that move together with the selected ones (correlation of hourly changes, daily pattern removed). */
+function MovesWith({ ids, selected, add }: { ids: string[]; selected: string[]; add: (id: string) => void }) {
+  const links = usePoll((sig) => Promise.all(ids.map((id) => api.seriesLinks(id, sig))), [ids.join(',')])
+  const rows = (links.data ?? []).filter((r) => r.links.length > 0)
+  return (
+    <Card title="Moves with" foot="Correlation of hourly changes over the last 90 days, after removing each graph's usual daily pattern; lags up to 3 hours. Graphs that move together may share a cause: this is not proof that one drives the other.">
+      {links.loading && !links.data && <div className="small muted">Loading…</div>}
+      {links.data && rows.length === 0 && <div className="small muted">No graph moves clearly with the selected ones.</div>}
+      {rows.map((r) => (
+        <div key={r.series} style={{ marginBottom: 8 }}>
+          <div className="small" style={{ fontWeight: 600 }}>{r.series}</div>
+          <ul className="plain small">
+            {r.links.slice(0, 6).map((l) => (
+              <li key={l.series}>
+                {selected.includes(l.series) ? <span className="tag muted">shown</span> : <button className="btn tiny" onClick={() => add(l.series)}>Add</button>}{' '}
+                {l.name} <span className="muted">— {l.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </Card>
   )
 }

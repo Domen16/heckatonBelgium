@@ -144,3 +144,98 @@ CREATE TABLE IF NOT EXISTS chat_logs (
     ms         INT,
     error      TEXT
 );
+
+-- ---------------------------------------------------------------- personalisation
+-- A profile is a role, not a person: a role title and the colleague's own description of their work.
+-- No names, e-mail addresses or other personal data. The browser keeps the profile id.
+CREATE TABLE IF NOT EXISTS profiles (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    label             TEXT NOT NULL,
+    description       TEXT NOT NULL,
+    summary           TEXT,
+    keywords          TEXT[] NOT NULL DEFAULT '{}',
+    min_importance    TEXT NOT NULL DEFAULT 'medium',   -- news alerts at or above this label (unlabelled: by similarity)
+    news_alerts       BOOLEAN NOT NULL DEFAULT true,
+    suggestion        JSONB,                            -- what was suggested at onboarding, for audit
+    news_checked_to   TIMESTAMPTZ,
+    events_checked_to TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- What a profile follows: graphs, news products, item types, markets, companies and anomaly rules.
+CREATE TABLE IF NOT EXISTS profile_items (
+    profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,     -- series | product | item_type | market | company | rule
+    key        TEXT NOT NULL,
+    state      TEXT NOT NULL,     -- track | maybe | off
+    origin     TEXT NOT NULL,     -- llm | similarity | dependency | user
+    reason     TEXT,
+    score      REAL,              -- embedding similarity to the description
+    PRIMARY KEY (profile_id, kind, key)
+);
+
+-- Personal thresholds on a graph (or on a graph minus its forecast).
+CREATE TABLE IF NOT EXISTS watches (
+    id           BIGSERIAL PRIMARY KEY,
+    profile_id   UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    series_id    TEXT NOT NULL,
+    minus_series TEXT,
+    op           TEXT NOT NULL,   -- above | below | outside (beyond +-level)
+    level        DOUBLE PRECISION NOT NULL,
+    enabled      BOOLEAN NOT NULL DEFAULT true,
+    origin       TEXT NOT NULL,   -- llm | user
+    reason       TEXT,
+    checked_to   TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS watches_profile_idx ON watches (profile_id);
+
+-- The personal inbox: threshold crossings, matching news and anomaly events.
+CREATE TABLE IF NOT EXISTS alerts (
+    id          BIGSERIAL PRIMARY KEY,
+    profile_id  UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,    -- watch | news | event
+    watch_id    BIGINT REFERENCES watches(id) ON DELETE CASCADE,
+    news_id     BIGINT REFERENCES news_items(id) ON DELETE CASCADE,
+    event_id    BIGINT REFERENCES events(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    detail      TEXT,
+    why         TEXT,
+    ts_start    TIMESTAMPTZ,
+    ts_end      TIMESTAMPTZ,
+    peak_ts     TIMESTAMPTZ,
+    peak_value  DOUBLE PRECISION,
+    score       REAL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    read_at     TIMESTAMPTZ,
+    rating      SMALLINT
+);
+CREATE INDEX IF NOT EXISTS alerts_profile_idx ON alerts (profile_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_news_uq ON alerts (profile_id, news_id) WHERE news_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_event_uq ON alerts (profile_id, event_id) WHERE event_id IS NOT NULL;
+
+-- Text embeddings (news items, the options catalogue, profile descriptions).
+CREATE TABLE IF NOT EXISTS embeddings (
+    kind       TEXT NOT NULL,     -- news | option | profile
+    key        TEXT NOT NULL,
+    model      TEXT NOT NULL,
+    text_hash  TEXT NOT NULL,
+    vec        REAL[] NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind, key, model)
+);
+
+-- Graphs that move together: correlation of hourly changes after removing the usual daily pattern.
+CREATE TABLE IF NOT EXISTS series_links (
+    a           TEXT NOT NULL,
+    b           TEXT NOT NULL,
+    r           REAL NOT NULL,
+    lag_hours   SMALLINT NOT NULL,  -- b follows a by this many hours (0 = same hour)
+    n           INTEGER NOT NULL,
+    days        INTEGER NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (a, b)
+);
