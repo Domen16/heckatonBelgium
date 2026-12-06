@@ -252,10 +252,27 @@ def market_stats(cur, a: dict):
     return cur
 
 
+def outages_active(cur, a: dict):
+    """Outages (latest version of each message) active at some moment of a UTC day, or at one time, in a zone."""
+    day = a.get("date")
+    cur.execute("""
+      SELECT id AS outage_id, asset_name, asset_type, asset_detail, fuel, bidding_zone, border, installed_mw,
+             unavailable_mw, starts_at, ends_at, planned, reason, version, publisher, url, published_at, source_id
+      FROM current_outages
+      WHERE state <> 'cancelled' AND bidding_zone = upper(coalesce(%(z)s, 'BE'))
+        AND (%(u)s::boolean IS NOT TRUE OR NOT planned)
+        AND starts_at < coalesce(%(at)s::timestamptz, %(d)s::date + 1, now())
+        AND (ends_at IS NULL OR ends_at > coalesce(%(at)s::timestamptz, %(d)s::date::timestamptz, now()))
+      ORDER BY planned, unavailable_mw DESC NULLS LAST LIMIT 20""",
+                {"z": a.get("zone"), "u": a.get("unplanned_only"), "at": a.get("at"), "d": day})
+    return cur
+
+
 RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
-           "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats}
+           "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
+           "outages_active": outages_active}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES},
@@ -329,6 +346,18 @@ SCHEMAS = [
             "from_date": {"type": "string", "description": "YYYY-MM-DD, events on/after"},
             "to_date": {"type": "string", "description": "YYYY-MM-DD, events on/before"}},
             "required": ["topic"]}}},
+    {"type": "function", "function": {
+        "name": "outages_active",
+        "description": ("Outages of generation units (MW unavailable) and grid elements that were active on a UTC day "
+                        "(or at one time) in a bidding zone, from the publisher's own outage messages (latest "
+                        "version): planned or forced, start, end, reason if stated. Each row has a ready [source:ID] "
+                        "citation. Use for 'which outages are/were active in Belgium on X', 'forced outages', "
+                        "'unavailable capacity'. An outage on the same day as a price move is context, not a cause."),
+        "parameters": {"type": "object", "properties": {
+            "zone": {"type": "string", "description": "BE (default), FR, NL, DE"},
+            "date": {"type": "string", "description": "YYYY-MM-DD (UTC day); omit for now"},
+            "at": {"type": "string", "description": "one moment, ISO time; overrides date"},
+            "unplanned_only": {"type": "boolean", "description": "only forced (unplanned) outages"}}}}},
     {"type": "function", "function": {
         "name": "market_stats",
         "description": ("Per UTC day for one market series: min, max, mean, spread (stddev), percentiles p05/p25/"
@@ -449,6 +478,13 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
                                          f"{r['company']} {r['kind']} on {r['topic']} ({r['stance']}"
                                          f"{'' if r['own_source'] else ', as reported by ' + r['publisher']}): "
                                          f"{r['statement']}. Quote: {r['quote']}")]
+    if name == "outages_active":
+        mw = f"{r['unavailable_mw']} MW unavailable of {r['installed_mw']} MW" if r.get("unavailable_mw") is not None \
+            else (r.get("asset_detail") or "grid element")
+        return [(f"source:{r['source_id']}", f"{r['publisher']} outage message (version {r['version']}, updated "
+                                             f"{r['published_at']}): {'planned' if r['planned'] else 'forced'} outage of "
+                                             f"{r['asset_name']} in {r['bidding_zone']}, {mw}, from {r['starts_at']} to "
+                                             f"{r['ends_at'] or 'open end'}" + (f"; reason: {r['reason']}" if r.get('reason') else ""))]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
     return []
@@ -477,6 +513,8 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
             r["min_cite"] = f"[claim:{r['min_claim_id']}]"
             r["max_cite"] = f"[claim:{r['max_claim_id']}]"
             r["avg_cite"] = " ".join(f"[source:{s}]" for s in r.get("source_ids") or [])
+        if "outage_id" in r:        # outages_active: the outage message's fetch is the source
+            r["cite"] = f"[source:{r['source_id']}]"
         if "p50" in r:              # market_stats: mean, spread and percentiles are computed from the sources
             r["stats_cite"] = r["avg_cite"]
 

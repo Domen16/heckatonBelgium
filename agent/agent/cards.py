@@ -16,10 +16,11 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-CATEGORIES = ("market", "regulatory", "companies", "infrastructure", "summary")
-LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies",
+CATEGORIES = ("market", "regulatory", "companies", "infrastructure", "outages", "summary")
+LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
 NOTES = {"infrastructure": "Empty until the TED source is approved (it is proposed; Domen approves it).",
+         "outages": "Empty until the Elia outage source is approved (it is proposed; Domen approves it).",
          "summary": "The top cards of the 4 categories, plus estimates labelled status=estimate (not facts)."}
 SEV = {"major": 0, "notable": 1, "info": 2}
 
@@ -202,11 +203,51 @@ def infrastructure(conn, limit: int = 50) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- outages
+def outages(conn, limit: int = 50) -> list[dict]:
+    """Outages that are active now or end in the future, then those that ended in the last 2 days (latest version)."""
+    try:
+        rows = conn.execute("""
+            SELECT id, feed, message_id, version, asset_name, asset_type, asset_detail, company_id, fuel, bidding_zone,
+                   border, installed_mw, unavailable_mw, starts_at, ends_at, planned, reason, state, publisher, url,
+                   published_at
+            FROM current_outages WHERE state <> 'cancelled' AND (ends_at IS NULL OR ends_at > now() - interval '2 days')
+            ORDER BY (starts_at <= now() AND (ends_at IS NULL OR ends_at > now())) DESC, planned,
+                     unavailable_mw DESC NULLS LAST, starts_at LIMIT %s""", (limit,)).fetchall()
+    except Exception:                       # the outage tables come with migration 34
+        conn.rollback()
+        return []
+    now, out = dt.datetime.now(dt.timezone.utc), []
+    for (oid, feed, mid, ver, name, atype, detail, cid, fuel, zone, border, inst, mw, start, end, planned, reason,
+         state, pub, url, published) in rows:
+        active = start <= now and (end is None or end > now)
+        kind = "planned" if planned else "forced"
+        mwf = float(mw) if mw is not None else None
+        sev = "info" if planned or mwf is None or mwf < 100 else "major" if mwf >= 500 else "notable"
+        when = f"{start:%d %b %H:%M} to " + (f"{end:%d %b %Y %H:%M} UTC" if end else "open end")
+        what = (f"{zone}, {fuel or ('generation unit' if atype == 'generation' else detail or atype)}"
+                + (f", border {border}" if border else ""))
+        out.append({"id": f"outages:{feed}:{mid}", "category": "outages", "kind": f"outage_{kind}",
+                    "title": f"{name}: {kind} outage" + ("" if active else (" (ended)" if end and end <= now
+                                                                           else " (coming)")),
+                    "headline": f"{mwf:,.0f} MW unavailable" if mwf is not None else kind, "trend": None,
+                    "text": f"{what}. {when}" + (f" of {float(inst):,.0f} MW installed" if inst is not None else "")
+                            + "." + (f" Reason: {reason[:120]}." if reason else "")
+                            + (f" Version {ver}." if ver > 1 else ""),
+                    "sources": [{"publisher": pub, "url": url, "published_at": published}],
+                    "happened_at": start, "status": "verified", "severity": sev,
+                    "tags": {"topics": ["outages"], "companies": [cid] if cid else [], "products": []},
+                    "ask_prompt": f"Which outages were active in {'Belgium' if zone == 'BE' else zone} on "
+                                  f"{(now if active else start):%d %B %Y}?",
+                    "ref": {"outage_id": oid, "message_id": mid, "version": ver, "zone": zone, "active": active}})
+    return out
+
+
 # ---------------------------------------------------------------- summary
 def summary(conn, limit: int = 12) -> list[dict]:
     """The most important cards of the 4 categories, then the latest estimates (clearly labelled)."""
     picks = []
-    for cat in ("market", "regulatory", "companies", "infrastructure"):
+    for cat in ("market", "regulatory", "companies", "infrastructure", "outages"):
         cs = BUILDERS[cat](conn, 30)
         cs.sort(key=lambda c: (SEV.get(c["severity"], 3), -(c["happened_at"].timestamp() if c["happened_at"] else 0)))
         picks += cs[:3]
@@ -231,7 +272,7 @@ def summary(conn, limit: int = 12) -> list[dict]:
 
 
 BUILDERS = {"market": market, "regulatory": regulatory, "companies": companies, "infrastructure": infrastructure,
-            "summary": summary}
+            "outages": outages, "summary": summary}
 
 
 def cards(conn, category: str | None = None, limit: int = 50, tags: dict | None = None) -> list[dict]:

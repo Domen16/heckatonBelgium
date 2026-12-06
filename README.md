@@ -25,7 +25,8 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Showcase: 4 categories + a summary, one card format (`GET /intel/cards`, `GET /intel/categories`) | done (2026-12-06); Market, Regulation, Companies, Infrastructure, Summary; cards are built by code from checked data, $0 |
 | New sources, PROPOSED (wait for Domen): World Bank Pink Sheet (id 40, monthly gas / LNG / coal / oil prices), TED procurement (id 42, Elia group + grid equipment in BE/DE) | built and dry-run tested; nothing is collected until approved |
 | "What this may mean for Elia" line | done; one gpt-5-nano call per digest (and `POST /intel/estimate`), always labelled estimate, cites its cards, code-checked; about $0.0001 |
-| Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank) and 42 (TED), 30 (regelleistung.net) and 32 (smartEn) |
+| Outages agent (REMIT unavailability): `outage_events` (every message version), `GET /outages`, Outages tab, alerts, Ask tool, market context, company timeline | built (2026-12-06), $0; Elia source 46 PROPOSED (waits for Domen); ENTSO-E slot waits for the token; Nord Pool UMM and EEX not used (terms) |
+| Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank), 42 (TED), 46 (Elia outages), 30 (regelleistung.net) and 32 (smartEn) |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
 Authentication decision (Domen, 2026-12-05):
@@ -958,10 +959,49 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Validation | verifier (gpt-5-mini) + code checks (citations, extremes, numbers) | built |
 | Knowledge Graph | graph + resolver | built |
 | Reporting | briefer (digests) + intel cards | built |
-| Energy (generation mix, outages) | needs ENTSO-E (token in the vault) | future |
+| Energy: outages | Outages agent (Elia ods202/ods203; ENTSO-E slot) | built; waits for approval of source 46 |
+| Energy: generation mix | needs ENTSO-E (token in the vault) | future |
 | Demand | needs ENTSO-E load / Elia load datasets | future |
 | Technology (storage, hydrogen, HVDC) | could reuse Topics with new topic keys | future |
 | Financial (company results, ratings) | needs approved filings sources | future |
 | Geopolitical | needs approved news / policy sources | future |
 | News | onboarding of news feeds exists; a news agent is not built | future |
 | Business impact & risk | today only the labelled "what this may mean for Elia" estimate | future |
+
+
+## Outages agent: who is offline, how many MW, from when to when (Domen, 2026-12-06)
+
+REMIT unavailability messages, parsed by code (`collector/collector/outages.py`, migration 34). No model: MW, start, end, planned/forced and status are copied from the publisher's own fields.
+
+**Sources (checked 2026-12-06)** are listed in `outage_feeds`:
+
+| Feed | State | Why |
+|---|---|---|
+| Elia ods202: unavailability of technical units (generation above 100 MW) | proposed, source 46 | Elia Open Data Licence (to be confirmed by the approver). Elia's robots.txt asks bots to stay off `/api/`; as for ods134, the config holds the documented-API reason for the approver to accept |
+| Elia ods203: unavailability of 380/220 kV grid components | proposed, same source 46 | same as ods202 |
+| ENTSO-E Transparency: unavailability of generation / production / transmission (BE, FR, NL, DE) | waiting for token | missing credential (ENTSO-E API token in the vault) |
+| Nord Pool UMM API | not used | reads without a key, but the website terms forbid automatic extraction and republishing, and the API terms could not be read |
+| EEX Transparency (UMM) | not used | no free API or download (paid subscription); the disclaimer needs written approval to distribute |
+
+**Data**: `outage_events` has one row per message version (append-only). `current_outages` is the latest version of each message, with `state` active / updated / cancelled.
+
+**Links**:
+- Company timeline: an outage is linked only when a known company's full name is in the unit name. Elia does not publish owners, so most units stay unlinked.
+- Market flags: a forced outage of 100 MW or more in BE or a neighbour that was active on the flagged day is added to the flag's context as "same day; context only, not a cause".
+
+**Alerts**:
+- `outage_new`: a new forced outage of 100 MW or more in BE, FR, NL, DE or LU. Notable; major from 500 MW.
+- `outage_update`: the end moves later, or the MW changes by 50 or more.
+- There is a new topic `outages` and a watch template `outages`.
+
+**Show and ask**:
+- `GET /outages?zone=&active=&unplanned=&at=`.
+- An Outages tab in `/intel/cards`.
+- Ask route `outage` with the tool `outages_active`; answers cite `[source:ID]`.
+- See `docs/dashboard-brief-10.md`.
+
+**Dry run** (nothing stored, robots.txt respected): `docker compose run --rm collector outages dry-run 46 --file /app/collector/fixtures/elia_outages_sample.json --at 2026-12-06T16:00:00+00:00`. It reads six real Elia records saved on 6 Dec. A live dry run runs only after approval.
+
+**Tests**:
+- `collector.selftest_outages`: 22 checks.
+- Eval questions `outage-1..3`: skipped until source 46 has approved data.

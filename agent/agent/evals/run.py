@@ -167,6 +167,13 @@ def run(conn, only: str | None, verify_on: bool = True) -> int:
     timing: dict = {"answer": [], "digest": []}
     vstats: dict = {"answer": [], "digest": []}     # (verifier cost, sentences the verifier removed)
     qs = [q for q in json.loads(QUESTIONS.read_text(encoding="utf-8")) if not only or q["id"].startswith(only)]
+    waiting = []    # questions whose source is not approved (no approved data from it yet): skipped, not counted
+    for q in qs:
+        if q.get("needs_source") and not conn.execute(
+                "SELECT 1 FROM approved_sources WHERE registry_id = %s LIMIT 1", (q["needs_source"],)).fetchone():
+            waiting.append(q)
+            print(f"SKIP  {q['id']:7} waits for source {q['needs_source']} to be approved: {q['question'][:60]}")
+    qs = [q for q in qs if q not in waiting]
     results, total_cost = [], 0.0
     for q in qs:
         t0 = time.monotonic()

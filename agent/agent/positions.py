@@ -340,6 +340,20 @@ def timeline(conn, cid: int, start: str | None = None, end: str | None = None) -
         items.append({"date": r[1], "type": "alert", "topic_key": None, "stance": None, "text": r[4], "quote": None,
                       "publisher": None, "title": f"{r[2]} ({r[3]})", "url": None, "chunk_id": None,
                       "own_source": False, "learned_at": None, "ref": f"change:{r[0]}"})
+    try:                                        # outages of this company's units (Outages agent, migration 34)
+        for r in conn.execute("""
+            SELECT id, starts_at::date, asset_name, unavailable_mw, planned, starts_at, ends_at, state, publisher, url,
+                   learned_at, version
+            FROM current_outages WHERE company_id = %s""", (cid,)):
+            mw = f"{float(r[3]):,.0f} MW unavailable" if r[3] is not None else "unavailable"
+            items.append({"date": r[1], "type": "outage", "topic_key": "outages", "stance": None,
+                          "text": f"{'Planned' if r[4] else 'Forced'} outage of {r[2]}: {mw}, {r[5]:%d %b %Y %H:%M} to "
+                                  + (f"{r[6]:%d %b %Y %H:%M} UTC" if r[6] else "open end")
+                                  + (" (cancelled)" if r[7] == "cancelled" else f" (version {r[11]})"),
+                          "quote": None, "publisher": r[8], "title": "outage message", "url": r[9], "chunk_id": None,
+                          "own_source": False, "learned_at": r[10], "ref": f"outage:{r[0]}"})
+    except Exception:
+        conn.rollback()
     lo = dt.date.fromisoformat(start) if start else dt.date.min
     hi = dt.date.fromisoformat(end) if end else dt.date.max
     items = [i for i in items if i["date"] is None or lo <= i["date"] <= hi]

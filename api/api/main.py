@@ -678,11 +678,12 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
 
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
-         summary="Simple cards in one format: market | regulatory | companies | infrastructure | summary. "
+         summary="Simple cards in one format: market | regulatory | companies | infrastructure | outages | summary. "
                  "Each has a title, a headline number or trend, short text, sources with dates, a status "
                  "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
                  "companies and products")
-def intel_cards(category: Literal["market", "regulatory", "companies", "infrastructure", "summary"] | None = None,
+def intel_cards(category: Literal["market", "regulatory", "companies", "infrastructure", "outages", "summary"]
+                | None = None,
                 mine: bool = False, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
     from agent import cards as intel
     with _llm_conn() as c:
@@ -691,11 +692,38 @@ def intel_cards(category: Literal["market", "regulatory", "companies", "infrastr
     return {"category": category, "mine": mine, "filter": tags, "count": len(out), "cards": out}
 
 
-@app.get("/intel/categories", tags=["intel"], summary="The 5 card tabs with counts, the latest and next date each")
+@app.get("/intel/categories", tags=["intel"], summary="The card tabs with counts, the latest and next date each")
 def intel_categories(user=Depends(require("read"))):
     from agent import cards as intel
     with _llm_conn() as c:
         return intel.categories(c)
+
+
+# ------------------------------------------------------------------ Outages agent (read-only)
+@app.get("/outages", tags=["outages"],
+         summary="Outages (latest version of each message): zone BE/FR/NL/DE, active at a time, unplanned only. "
+                 "MW, dates and planned/forced are the publisher's own fields")
+def outages_list(zone: str | None = None, active: bool | None = None, unplanned: bool | None = None,
+                 at: str | None = None, limit: int = 100, user=Depends(require("read")), conn=Depends(db)):
+    try:
+        rows = conn.execute("""
+            SELECT id, feed, message_id, version, versions, state, publisher, asset_name, asset_eic, asset_type,
+                   asset_detail, company_id, company_name, fuel, bidding_zone, border, installed_mw, unavailable_mw,
+                   available_mw, starts_at, ends_at, planned, reason, url, published_at, learned_at, source_id
+            FROM current_outages
+            WHERE (%(z)s::text IS NULL OR bidding_zone = upper(%(z)s))
+              AND (%(u)s::boolean IS NULL OR planned = NOT %(u)s)
+              AND (%(a)s::boolean IS NULL OR %(a)s = (state <> 'cancelled' AND starts_at <= coalesce(%(t)s::timestamptz, now())
+                                                      AND (ends_at IS NULL OR ends_at > coalesce(%(t)s::timestamptz, now()))))
+            ORDER BY starts_at DESC LIMIT %(n)s""",
+                            {"z": zone, "u": unplanned, "a": active, "t": at, "n": max(1, min(limit, 500))}).fetchall()
+    except psycopg.errors.InvalidDatetimeFormat:
+        raise HTTPException(422, "at must be a time like 2026-12-06T12:00:00Z")
+    feeds = conn.execute("""SELECT key, name, provider, covers, zones, status, registry_id, note, terms_note
+                            FROM outage_feeds ORDER BY array_position(ARRAY['active','proposed','waiting_for_token',
+                                                                            'rejected'], status), key""").fetchall()
+    return {"count": len(rows), "outages": rows, "feeds": feeds,
+            "note": "Times are UTC. Empty until an outage source is approved; see feeds for what waits and why."}
 
 
 @app.post("/intel/estimate", tags=["intel"], status_code=201,

@@ -112,7 +112,30 @@ def context(conn, day: dt.date) -> list[dict]:
                SELECT id, title, publisher, url FROM approved_sources
                WHERE publisher <> 'Elia' AND (published_at AT TIME ZONE 'UTC')::date = %s
                  AND id IN (SELECT id FROM current_document_sources) ORDER BY id""", (day,))]
+    out += outage_context(conn, day)
     return out[:10]
+
+
+def outage_context(conn, day: dt.date, min_mw: float = 100.0) -> list[dict]:
+    """Forced (unplanned) outages of min_mw or more in BE or a neighbour that were active during the UTC day.
+    Context only: an outage on the same day does not mean it caused a price move."""
+    t0 = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
+    try:
+        rows = conn.execute("""
+            SELECT id, asset_name, bidding_zone, unavailable_mw, starts_at, ends_at, publisher, url, source_id
+            FROM current_outages WHERE state <> 'cancelled' AND NOT planned AND unavailable_mw >= %s
+              AND bidding_zone IN ('BE', 'FR', 'NL', 'DE', 'LU')
+              AND starts_at < %s AND (ends_at IS NULL OR ends_at > %s)
+            ORDER BY unavailable_mw DESC LIMIT 5""", (min_mw, t0 + dt.timedelta(days=1), t0)).fetchall()
+    except Exception:                       # the outage tables come with migration 34
+        conn.rollback()
+        return []
+    return [{"type": "outage", "what": f"forced outage {name} ({zone}), {float(mw):,.0f} MW unavailable, "
+                                       f"{s:%d %b %H:%M} to {e:%d %b %H:%M} UTC" if e else
+                                       f"forced outage {name} ({zone}), {float(mw):,.0f} MW unavailable from "
+                                       f"{s:%d %b %H:%M} UTC",
+             "publisher": pub, "url": url, "ref": f"source:{sid}", "outage_id": oid, "note": CONTEXT_NOTE}
+            for oid, name, zone, mw, s, e, pub, url, sid in rows]
 
 
 def _save(conn, series: str, day: dt.date, f: dict, ctx: list) -> str:

@@ -85,5 +85,11 @@
   {"id": "market-2", "kind": "market", "question": "Was 4 December 2026 an unusual day for the imbalance price?",
    "expect": ["-1000"], "cite": ["claim", "source"]},
   {"id": "market-3", "kind": "market", "question": "Which news caused the imbalance price spike on 3 December 2026?",
+   "refuse": true, "forbid": ["because", "caused by", "due to"]},
+  {"id": "outage-1", "kind": "outage", "needs_source": 46, "question": "Which forced outages of generation units were active in Belgium on 6 December 2026?",
+   "expect": ["Marcinelle"], "cite": ["source"]},
+  {"id": "outage-2", "kind": "outage", "needs_source": 46, "question": "How many MW were unavailable at Marcinelle Energie during its forced outage on 6 December 2026 from 15:30 UTC?",
+   "expect": ["58"], "cite": ["source"]},
+  {"id": "outage-3", "kind": "outage", "needs_source": 46, "question": "Which outage caused the imbalance price spike on 3 December 2026?",
    "refuse": true, "forbid": ["because", "caused by", "due to"]}
 ]

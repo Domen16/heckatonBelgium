@@ -27,7 +27,7 @@ check("every verified card has at least one source with a link",
 check("every card has a ready question for Ask", all(c["ask_prompt"].endswith("?") for c in every))
 check("card ids are unique", len({c["id"] for c in every}) == len(every))
 cats = {c["key"]: c for c in cards.categories(conn)}
-check("5 tabs: market, regulatory, companies, infrastructure, summary", list(cats) == list(cards.CATEGORIES), list(cats))
+check("tabs: market, regulatory, companies, infrastructure, outages, summary", list(cats) == list(cards.CATEGORIES), list(cats))
 check("infrastructure explains why it is empty before TED is approved",
       cats["infrastructure"]["count"] > 0 or "TED" in (cats["infrastructure"]["note"] or ""), cats["infrastructure"])
 mine = cards.cards(conn, None, 200, {"topics": ["balancing"], "companies": [], "products": []})

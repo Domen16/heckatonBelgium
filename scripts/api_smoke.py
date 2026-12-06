@@ -207,8 +207,9 @@ def main() -> int:
     s, d = call("GET", "/intel/categories", tok["chloe"])
     results.append(step(f"intel tabs: {[(c['key'], c['count']) for c in d] if isinstance(d, list) else d}",
                         s if isinstance(d, list) and [c["key"] for c in d] == ["market", "regulatory", "companies",
-                                                                               "infrastructure", "summary"] else 0, d, 200))
-    for cat in ("market", "regulatory", "companies", "infrastructure", "summary"):
+                                                                               "infrastructure", "outages", "summary"]
+                        else 0, d, 200))
+    for cat in ("market", "regulatory", "companies", "infrastructure", "outages", "summary"):
         s, d = call("GET", f"/intel/cards?category={cat}&limit=5", tok["chloe"])
         c0 = (d.get("cards") or [{}])[0] if isinstance(d, dict) else {}
         ok = isinstance(d, dict) and all(c.get("status") in ("verified", "estimate", "unconfirmed") and c.get("ask_prompt")
@@ -219,6 +220,14 @@ def main() -> int:
     results.append(step(f"ana's cards (mine): {d.get('count')} with filter {d.get('filter')}", s, d, 200))
     s, d = call("GET", "/intel/cards?category=nope", tok["ana"])
     results.append(step("unknown category -> 422", s, d, 422))
+
+    # Outages agent
+    s, d = call("GET", "/outages?zone=BE&active=true&unplanned=true", tok["chloe"])
+    fs = {f["key"]: f["status"] for f in d.get("feeds", [])} if isinstance(d, dict) else {}
+    results.append(step(f"outages BE active forced: {d.get('count') if isinstance(d, dict) else d}; feeds {fs}",
+                        s if fs.get("entsoe_unavailability") == "waiting_for_token" else 0, d, 200))
+    s, d = call("GET", "/outages?at=not-a-time&active=true", tok["chloe"])
+    results.append(step("bad time -> 422", s, d, 422))
 
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})

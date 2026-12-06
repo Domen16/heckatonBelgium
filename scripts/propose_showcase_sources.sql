@@ -64,3 +64,27 @@ WHERE m.provider = 'worldbank' AND m.registry_id IS NULL AND r.config->>'adapter
 
 \pset footer off
 SELECT id, name, type, status, schedule FROM source_registry WHERE publisher IN ('World Bank', 'TED') ORDER BY id;
+
+-- Outages agent (Domen, 2026-12-06): Elia outage datasets, PROPOSED. Other outage sources are in outage_feeds
+-- (ENTSO-E waits for its token; Nord Pool UMM and EEX were not proposed: their terms do not allow automated reuse).
+BEGIN;
+SET LOCAL app.actor  = 'claude-setup';
+SET LOCAL app.reason = 'outages agent: Elia unavailability of generation units (ods202) and grid components (ods203), proposed for review';
+INSERT INTO source_registry (name, publisher, type, start_url, allowed_domains, schedule,
+                             config, legal_notes, terms_checked_on, owner, max_items, min_interval_s)
+VALUES
+('Elia Open Data: outages of generation units (ods202) and grid components (ods203)', 'Elia', 'custom',
+ 'https://opendata.elia.be/api/explore/v2.1/catalog/datasets/ods202',
+ ARRAY['opendata.elia.be'], 'hourly',
+ '{"adapter": "elia_outages", "datasets": ["ods202", "ods203"], "fuel_from": "ods179", "days_back": 14,
+   "max_records": 2000,
+   "robots_exempt_reason": "official documented public API under the Elia Open Data Licence (same platform and reason as the approved ods134 source)"}',
+ 'Public Opendatasoft API, no key (same platform as the approved ods134). Licence: Elia Open Data Licence (per '
+ 'dataset metadata) - to be confirmed by the approver. Elia's robots.txt asks bots to stay off /api/; as for ods134, the approver decides on the documented-API reason in the config. ods202 = forced and planned unavailability of technical units '
+ 'above 100 MW; ods203 = unavailability of 380/220 kV grid components; ods179 only for the fuel type of a unit.',
+ '2026-12-06', 'Domen', 1000, 0.5)
+ON CONFLICT (name) DO NOTHING;
+COMMIT;
+UPDATE outage_feeds f SET registry_id = r.id FROM source_registry r
+WHERE f.key IN ('elia_generation', 'elia_grid') AND f.registry_id IS NULL AND r.config->>'adapter' = 'elia_outages';
+SELECT id, name, status FROM source_registry WHERE config->>'adapter' = 'elia_outages';

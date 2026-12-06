@@ -61,6 +61,8 @@ Rules:
   false, say "according to <publisher>").
 - If the user asks to see, plot, chart, compare or show a trend or distribution, call make_chart (one call), then
   describe the chart in 1-3 sentences citing the min_cite / max_cite / avg_cite it returns.
+- For which outages are or were active (units, MW unavailable, planned or forced), use outages_active (cite each
+  outage with its [source:ID]; give MW, start and end as in the row). Never say an outage caused a price move.
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
 
 

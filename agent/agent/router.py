@@ -22,6 +22,7 @@ INTENTS = {
     "facts":    (["graph_lookup", "topic_timeline"], "who fined / decided / approved what, and when"),
     "why":      (["search_documents", "graph_lookup"], "why something happened; causes; explanations"),
     "documents": (["search_documents"], "what a regulator or document says"),
+    "outage":   (["outages_active", "market_stats"], "outages, unavailable units or grid elements, forced / planned"),
 }
 FALLBACK = "search_documents"
 MAX_INTENTS = 3
@@ -41,6 +42,8 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
     ("facts", W(r"fined?", r"fines", r"fining", r"penalt\w*", r"sanction\w*", r"decid\w*", r"decision\w*",
                 r"approv\w*", r"who", r"regulator\w*", r"connected to")),
     ("why", W(r"why", r"cause\w*", r"reason\w*", r"explain\w*", r"because", r"due to", r"what changed")),
+    ("outage", W(r"outages?", r"unavailab\w*", r"forced", r"tripp?ed", r"UMMs?", r"urgent market messages?",
+                 r"maintenance", r"offline", r"down for")),
     ("documents", W(r"report\w*", r"publication\w*", r"document\w*", r"said", r"says?", r"note", r"according",
                     r"study", r"paper", r"news")),
 ]

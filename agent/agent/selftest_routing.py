@@ -35,6 +35,7 @@ cases = [
     ("Who was fined under REMIT, by whom, and how much?", "graph_lookup"),
     ("Why did the imbalance price spike on 3 December 2026?", "search_documents"),
     ("What was the imbalance price on 3 December 2026 at 14:15 UTC?", "value_at"),
+    ("Which forced outages were active in Belgium on 6 December 2026?", "outages_active"),
 ]
 for q, want in cases:
     t, i = tools_of(q)

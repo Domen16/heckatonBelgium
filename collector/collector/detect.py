@@ -561,6 +561,100 @@ def procurement_award(conn, p: dict) -> list[Change]:
     return out
 
 
+# ------------------------------------------------------------------ Outages agent
+def _outage_rows(conn, p: dict) -> list[dict]:
+    keys = ("id", "feed", "message_id", "version", "asset_name", "company_id", "fuel", "zone", "unavailable_mw",
+            "installed_mw", "starts_at", "ends_at", "planned", "status", "reason", "publisher", "url", "source_id",
+            "learned_at")
+    try:
+        return [dict(zip(keys, r)) for r in conn.execute("""
+            SELECT id, feed, message_id, version, asset_name, company_id, fuel, bidding_zone, unavailable_mw,
+                   installed_mw, starts_at, ends_at, planned, status, reason, publisher, url, source_id, learned_at
+            FROM approved_outage_events WHERE NOT planned AND bidding_zone = ANY(%s)
+            ORDER BY feed, message_id, version, id""", (p["zones"],))]
+    except Exception:                   # table not there yet (migration 34)
+        conn.rollback()
+        return []
+
+
+def _outage_change(rule: str, sev: str, r: dict, summary: str, key: str, old=None) -> Change:
+    return Change(rule, sev, r["asset_name"], "unavailable_mw", r["starts_at"], summary, key,
+                  happened_to=r["ends_at"], old_value=old, new_value=float(r["unavailable_mw"] or 0), unit="MW",
+                  title=f"Outage {r['asset_name']}", source_ids=[r["source_id"]], publisher=r["publisher"],
+                  regions=[r["zone"]],
+                  baseline={"outage_id": r["id"], "message_id": r["message_id"], "version": r["version"],
+                            "fuel": r["fuel"], "url": r["url"], "topics": ["outages"],
+                            "company_ids": [r["company_id"]] if r["company_id"] else []})
+
+
+def _when(t) -> str:
+    return f"{t:%d %b %Y %H:%M} UTC" if t else "open end"
+
+
+def outage_events(rows: list[dict], p: dict, now: dt.datetime) -> list[tuple[str, dict, dict | None]]:
+    """(rule, version, previous version) for new big forced outages and big updates to them. Pure: easy to test.
+    New: the first version of a message, min_mw or more, not cancelled, not ended, learned in the last max_age_days.
+    Update: a later version of such a message that moves the end later or changes the MW by mw_change or more."""
+    out, prev = [], {}
+    for r in rows:
+        k = (r["feed"], r["message_id"])
+        before = prev.get(k)
+        prev[k] = r
+        mw = float(r["unavailable_mw"] or 0)
+        recent = r["learned_at"] >= now - dt.timedelta(days=p["max_age_days"])
+        ended = r["ends_at"] is not None and r["ends_at"] < now
+        if not recent or ended or r["status"] == "cancelled":
+            continue
+        if before is None:
+            if mw >= p["min_mw"]:
+                out.append(("outage_new", r, None))
+            continue
+        bmw = float(before["unavailable_mw"] or 0)
+        if max(mw, bmw) < p["min_mw"]:
+            continue
+        later = r["ends_at"] and before["ends_at"] and r["ends_at"] > before["ends_at"]
+        if later or abs(mw - bmw) >= p.get("mw_change", 50):
+            out.append(("outage_update", r, before))
+    return out
+
+
+def outage_new(conn, p: dict) -> list[Change]:
+    """A new forced outage of 100 MW or more in BE or a neighbour (once per message)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for rule, r, _ in outage_events(_outage_rows(conn, p), p, now):
+        if rule != "outage_new":
+            continue
+        mw = float(r["unavailable_mw"])
+        out.append(_outage_change(
+            "outage_new", "major" if mw >= 500 else "notable", r,
+            f"Forced outage in {r['zone']}: {r['asset_name']}" + (f" ({r['fuel']})" if r["fuel"] else "")
+            + f", {mw:,.0f} MW unavailable from {_when(r['starts_at'])} to {_when(r['ends_at'])}"
+            + (f". Reason: {r['reason'][:120]}" if r["reason"] else "") + f" ({r['publisher']}, message version {r['version']})",
+            f"outage_new:{r['feed']}:{r['message_id']}"))
+    return out
+
+
+def outage_update(conn, p: dict) -> list[Change]:
+    """A later version of a big forced outage: later end, or a MW change of 50 or more (once per version)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for rule, r, b in outage_events(_outage_rows(conn, p), p, now):
+        if rule != "outage_update":
+            continue
+        what = []
+        if r["ends_at"] and b["ends_at"] and r["ends_at"] > b["ends_at"]:
+            what.append(f"end moved from {_when(b['ends_at'])} to {_when(r['ends_at'])}")
+        if abs(float(r["unavailable_mw"] or 0) - float(b["unavailable_mw"] or 0)) >= p.get("mw_change", 50):
+            what.append(f"unavailable MW {float(b['unavailable_mw'] or 0):,.0f} -> {float(r['unavailable_mw'] or 0):,.0f}")
+        out.append(_outage_change(
+            "outage_update", "notable", r,
+            f"Outage update in {r['zone']}: {r['asset_name']}: {'; '.join(what)} ({r['publisher']}, version "
+            f"{b['version']} -> {r['version']})", f"outage_update:{r['feed']}:{r['message_id']}:v{r['version']}",
+            old=float(b["unavailable_mw"] or 0)))
+    return out
+
+
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
          "new_document": new_document, "document_version": document_version,
@@ -568,7 +662,8 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "topic_deadline": topic_deadline, "topic_decision": topic_decision,
          "position_change": position_change, "company_statement": company_statement,
          "market_anomaly": market_anomaly, "market_regime": market_regime,
-         "procurement_deadline": procurement_deadline, "procurement_award": procurement_award}
+         "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
+         "outage_new": outage_new, "outage_update": outage_update}
 
 
 # ------------------------------------------------------------------ run
