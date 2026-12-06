@@ -20,6 +20,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
+| Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies and Markets next |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
@@ -619,6 +620,36 @@ docker compose run --rm --entrypoint python collector -m collector.selftest_heal
 ```
 
 API: `GET /sources/health`, `GET /sources/{id}/health`, `GET /costs/daily`. Screens: `docs/dashboard-brief-5.md`.
+
+## Topics agent: topics, dated events and deadlines (Domen, 2026-12-06; 2 of 4 agents)
+
+Migration `27_topics.sql`, `agent/agent/topics.py`. Step 1c of `scripts\run_daily.ps1`.
+
+- **Fixed topic list** (`topics`): balancing (with aFRR, mFRR and FCR under it), REMIT, tariffs, network codes, CRM, congestion, flexibility, and other.
+- **Topics per document** (`document_topics`, append-only):
+  - Rules come first. A title that names a topic, or text that names it at least 3 times, is enough. Acronyms (aFRR, REMIT, CRM) must match in capitals.
+  - Only documents the rules can't place go to gpt-5-nano. It may pick only from the fixed list, and code refuses a pick whose words aren't in the text.
+  - First run: 16 documents placed by rules and 36 by the model, for $0.0014.
+- **Dated events** (`topic_events`, append-only with corrections):
+  - gpt-5-nano reads each CREG / ACER / EC document once and proposes decisions, consultations, deadlines and dates of effect, each with an exact quote.
+  - Code checks that the quote is in the document and the date is written in the quote (EN/FR/NL/DE month names or numbers). gpt-5-mini then checks the meaning.
+  - A document is never read twice. A document's own publication date is not an event.
+  - First run: 52 documents, 61 events proposed, 20 refused because the date was not in the quote, and 7 visible after all checks. Cost $0.023, about $0.00045 per document: $0.00007 to read and $0.00038 to check. That is above the $0.0002 target because of the verifier.
+- **Alerts:**
+  - `topic_deadline`: a verified deadline in the next 14 days.
+  - `topic_decision`: a verified new decision.
+  - Watches can follow topics by key (`topic_keys`).
+- **Q&A:** the `topic_timeline` tool answers "what is coming up on X" with cited quotes.
+
+```powershell
+docker compose run --rm agent topics run                  # classify + events; --no-llm = rules only
+docker compose run --rm agent topics upcoming --days 30
+docker compose run --rm agent topics timeline flexibility
+docker compose run --rm --entrypoint python agent -m agent.selftest_topics   # 19 checks, $0
+docker compose run --rm agent eval --only topic                              # 3 questions
+```
+
+API: `GET /topics`, `GET /topics/upcoming`, `GET /topics/{key}/timeline`, `GET /topics/{key}/documents`. Screens: `docs/dashboard-brief-6.md`.
 
 ## Charts in answers (Domen, 2026-12-06: "chart data plus spec, app draws it")
 

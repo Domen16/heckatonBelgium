@@ -78,7 +78,7 @@ CREATE OR REPLACE VIEW approved_relations AS
 
 -- The verifier also judges graph lines.
 ALTER TABLE verifier_log DROP CONSTRAINT IF EXISTS verifier_log_kind_check;
-ALTER TABLE verifier_log ADD CONSTRAINT verifier_log_kind_check CHECK (kind IN ('ask', 'digest', 'trap', 'graph', 'position', 'meeting'));  -- 24 adds the last two
+ALTER TABLE verifier_log ADD CONSTRAINT verifier_log_kind_check CHECK (kind IN ('ask', 'digest', 'trap', 'graph', 'position', 'meeting', 'topic'));  -- 24 and 27 add the last three
 
 GRANT SELECT, INSERT ON entities, entity_aliases, relations TO market_agent;
 GRANT SELECT ON approved_relations TO market_agent;

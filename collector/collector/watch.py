@@ -25,7 +25,7 @@ from . import store
 
 SEVERITY = {"info": 0, "notable": 1, "major": 2}
 DOC_RULES = ("new_document", "document_version")
-TOPIC_RULES = (*DOC_RULES, "graph_fact")          # rules whose text is checked against a watch's topics
+TOPIC_RULES = (*DOC_RULES, "graph_fact", "topic_deadline", "topic_decision")          # rules whose text is checked against a watch's topics
 FIELDS = ("topics", "publishers", "products", "regions", "rules")
 
 
@@ -58,6 +58,8 @@ def matches(w: dict, c: dict, doc_text: str) -> str | None:
         return "product"
     if w.get("companies") and not set(w["companies"]) & c.get("_entities", set()):
         return "not about a watched company"
+    if w.get("topic_keys") and not set(w["topic_keys"]) & c.get("_topics", set()):
+        return "not about a watched topic"
     if w["topics"] and c["rule"] in TOPIC_RULES:
         text = f"{c['title'] or ''} {doc_text}"
         low, words = text.lower(), f" {norm(text)} "
@@ -78,17 +80,19 @@ def matches(w: dict, c: dict, doc_text: str) -> str | None:
 
 def deliver(conn) -> int:
     """Match every active watch against every change; new matches become notifications."""
-    cols = ["id", "owner", "name", "min_severity", "channel", "timing", "overrides", "companies", *FIELDS]
+    cols = ["id", "owner", "name", "min_severity", "channel", "timing", "overrides", "companies", "topic_keys", *FIELDS]
     watches = [dict(zip(cols, r)) for r in conn.execute(f"SELECT {', '.join(cols)} FROM watches WHERE active")]
     for w in watches:      # "CREG" also means "Commissie voor de Regulering van de Elektriciteit en het Gas", etc.
         w["_publishers"] = {norm(p) for p in other_names(conn, w["publishers"])}
         w["_aliases"] = {a for a in (norm(x) for x in other_names(conn, w["topics"]) - set(w["topics"])) if len(a) >= 3}
     ccols = ["id", "rule", "severity", "publisher", "regions", "products", "title", "new_value", "summary", "source_ids",
-             "supersedes"]
+             "supersedes", "baseline"]
     # approved_changes = the latest version of each change, from sources approved right now
     changes = [dict(zip(ccols, r)) for r in conn.execute(f"SELECT {', '.join(ccols)} FROM approved_changes ORDER BY id")]
     if any(w["companies"] for w in watches):
         _change_entities(conn, changes)
+    if any(w["topic_keys"] for w in watches):
+        _change_topics(conn, changes)
     earlier = {(w, c): read for w, c, read in conn.execute(
         "SELECT watch_id, change_id, read_at FROM notifications WHERE change_id = ANY(%s)",
         ([c["supersedes"] for c in changes if c["supersedes"]],))}
@@ -100,7 +104,7 @@ def deliver(conn) -> int:
         for w in watches:
             for c in changes:
                 # a graph fact is judged on the fact itself (its summary and quote), not the whole document
-                if c["rule"] == "graph_fact":
+                if c["rule"] in ("graph_fact", "topic_deadline", "topic_decision"):
                     text = c["summary"] or ""
                 else:
                     text = " ".join(texts.get(s, "") for s in c["source_ids"][-1:])
@@ -154,6 +158,25 @@ def _change_entities(conn, changes: list[dict]) -> None:
             ents |= set().union(*(by_src.get(s, set()) for s in c["source_ids"]))
         ents |= by_chg.get(c["id"], set())
         c["_entities"] = ents
+
+
+def _change_topics(conn, changes: list[dict]) -> None:
+    """Which topics (Topics agent keys) each change is about: topic alerts carry theirs; a document has the
+    topics the Topics agent gave it; a data alert follows its products (aFRR -> afrr, imbalance -> balancing)."""
+    by_doc: dict = {}
+    for sid, key in conn.execute("SELECT source_id, topic_key FROM approved_document_topics WHERE source_id = ANY(%s)",
+                                 ([s for c in changes for s in c["source_ids"]],)):
+        by_doc.setdefault(sid, set()).add(key)
+    by_product: dict = {}
+    for key, products, parent in conn.execute("SELECT key, products, parent FROM topics"):
+        for p in products or []:
+            by_product.setdefault(p, set()).update({key} | ({parent} if parent else set()))
+    for c in changes:
+        t = set((c.get("baseline") or {}).get("topics") or [])
+        if c["rule"] in DOC_RULES:
+            t |= set().union(*(by_doc.get(s, set()) for s in c["source_ids"]))
+        t |= set().union(*(by_product.get(p, set()) for p in c["products"] or []))
+        c["_topics"] = t
 
 
 def company_ids(conn, names: list[str]) -> tuple[list[int], list[str]]:

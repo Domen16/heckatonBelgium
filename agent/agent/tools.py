@@ -203,9 +203,26 @@ def graph_lookup(cur, a: dict):
     return cur
 
 
+def topic_timeline(cur, a: dict):
+    """Verified dated events (decisions, consultations, deadlines, dates of effect) for one topic, oldest first."""
+    cur.execute("""
+      WITH k AS (SELECT key FROM topics WHERE lower(key) = lower(%(t)s) OR lower(name) = lower(%(t)s)
+                 OR %(t)s ILIKE ANY (keywords) LIMIT 1)
+      SELECT e.event_date, e.event_type, e.topic, e.title, e.quote, e.chunk_id, e.source_id, e.publisher,
+             e.document AS title_of_document, e.url, e.published_at
+      FROM approved_topic_events e
+      WHERE (e.topic_key IN (SELECT key FROM k) OR e.topic_key IN (SELECT t.key FROM topics t, k WHERE t.parent = k.key)
+             OR %(t)s = 'all')
+        AND (%(f)s::date IS NULL OR e.event_date >= %(f)s::date) AND (%(to)s::date IS NULL OR e.event_date <= %(to)s::date)
+      ORDER BY e.event_date LIMIT 15""",
+                {"t": a.get("topic") or "all", "f": a.get("from_date"), "to": a.get("to_date")})
+    return cur
+
+
 RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
-           "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup}
+           "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
+           "topic_timeline": topic_timeline}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES},
@@ -266,6 +283,19 @@ SCHEMAS = [
             "depth": {"type": "integer", "description": "1 (default) = its own facts; 2 = also facts of things "
                                                         "directly connected to it"}},
             "required": ["entity"]}}},
+    {"type": "function", "function": {
+        "name": "topic_timeline",
+        "description": ("Dated events for a topic from regulator and EU documents, each checked against its source: "
+                        "decisions, consultations (closing dates), deadlines, dates from which rules apply. Use for "
+                        "'what is coming up on X', 'deadlines', 'when does Y close/apply'. Each row has a ready "
+                        "[doc:ID] citation and the exact quote holding the date. For 'coming up', set from_date to "
+                        "today."),
+        "parameters": {"type": "object", "properties": {
+            "topic": {"type": "string", "description": "aFRR, mFRR, FCR, balancing, REMIT, tariffs, network codes, "
+                                                       "CRM, congestion, flexibility, or 'all'"},
+            "from_date": {"type": "string", "description": "YYYY-MM-DD, events on/after"},
+            "to_date": {"type": "string", "description": "YYYY-MM-DD, events on/before"}},
+            "required": ["topic"]}}},
     {"type": "function", "function": {
         "name": "get_sources",
         "description": ("URL, publisher and fetch time of data sources, by source_id. Rarely needed: code adds the "
@@ -342,6 +372,9 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "graph_lookup":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title']}', published {r['published']}; graph fact: "
                                          f"{r['subject']} {r['predicate']} {r['object']}")]
+    if name == "topic_timeline":
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
+                                         f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
     return []

@@ -67,5 +67,11 @@
   {"id": "chart-3", "kind": "chart", "question": "Chart the imbalance price together with the system imbalance on 3 December.",
    "chart": {"series": ["imbalance_price", "system_imbalance"], "start": "2026-12-03"}, "cite": ["claim", "source"]},
   {"id": "chart-4", "kind": "chart", "question": "How were the system imbalance values distributed between 30 November and 4 December? Show a distribution chart.",
-   "chart": {"chart_type": "distribution", "series": ["system_imbalance"]}, "cite": ["claim", "source"]}
+   "chart": {"chart_type": "distribution", "series": ["system_imbalance"]}, "cite": ["claim", "source"]},
+  {"id": "topic-1", "kind": "topic", "question": "What deadlines are coming up on flexibility?",
+   "expect": ["17 December"], "cite": ["doc"]},
+  {"id": "topic-2", "kind": "topic", "question": "What did CREG decide on the capacity mechanism (CRM) in 2023, and when?",
+   "expect": ["30 March 2023"], "cite": ["doc"]},
+  {"id": "topic-3", "kind": "topic", "question": "Which consultation deadlines does the tariffs topic have in 2026?",
+   "expect": ["17 July"], "cite": ["doc"]}
 ]

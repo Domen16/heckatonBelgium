@@ -146,6 +146,24 @@ def main() -> int:
         results.append(step(f"change {c.get('id')} detail: {len(c.get('sources', []))} sources, "
                             f"bubbles {[e['name'] for e in c.get('entities', [])][:3]}", s, c, 200))
 
+    # Topics agent
+    s, d = call("GET", "/topics", tok["chloe"])
+    results.append(step(f"topics: {[(t['key'], t['documents']) for t in d][:6] if isinstance(d, list) else d}",
+                        s, d, 200))
+    s, d = call("GET", "/topics/upcoming?days=30", tok["chloe"])
+    results.append(step(f"upcoming (30 days): {[(e['topic_key'], e['event_date']) for e in d] if isinstance(d, list) else d}",
+                        s, d, 200))
+    s, d = call("GET", "/topics/flexibility/timeline", tok["chloe"])
+    ok = isinstance(d, list) and all(e.get("quote") and e.get("url") and e.get("event_date") for e in d)
+    results.append(step(f"flexibility timeline: {len(d) if isinstance(d, list) else d} events, each with quote+url+date",
+                        s if ok else 0, d, 200))
+    s, d = call("GET", "/topics/congestion/documents", tok["chloe"])
+    results.append(step(f"congestion documents: {len(d) if isinstance(d, list) else d}", s, d, 200))
+    s, d = call("GET", "/topics/nope/timeline", tok["chloe"])
+    results.append(step("unknown topic -> 404", s, d, 404))
+    s, d = call("POST", "/watches", tok["ana"], {"name": "bad topic", "topic_keys": ["nope"]})
+    results.append(step("watch with an unknown topic key -> refused", s, d, 422))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",

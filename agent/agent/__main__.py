@@ -7,6 +7,7 @@
   python -m agent due [--force]      pipeline step: a digest for every watch that is due
   python -m agent companies classify|list|show NAME   company profiles (companies only, never people)
   python -m agent positions extract|show|brief NAME   company positions + pre-meeting briefing
+  python -m agent topics classify|events|run|timeline|upcoming|list   the Topics agent
   python -m agent chat --channel whatsapp --from +32470000001 "question"   as if asked in a chat app
 
 Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
@@ -15,6 +16,7 @@ LLM_MAX_TOKENS output per call, 20 rows per tool, and a daily $ budget.
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 import sys
@@ -49,6 +51,8 @@ Rules:
 - Never answer with a promise ("let me fetch"): call the tool first, then answer.
 - You never need to look up sources or URLs: code adds the source list. After search_documents, answer.
 - One fact per sentence.
+- For "what is coming up", deadlines, consultations or dates of effect on a topic, use topic_timeline (cite each
+  event as its [doc:ID] and give its date as written in the quote).
 - If the user asks to see, plot, chart, compare or show a trend or distribution, call make_chart (one call), then
   describe the chart in 1-3 sentences citing the min_cite / max_cite / avg_cite it returns.
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
@@ -87,7 +91,8 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         raise Refused(f"Daily budget reached: ${today:.4f} of ${llm.DAILY_BUDGET}. Raise LLM_DAILY_BUDGET_USD in .env.", 3)
 
     run_id = uuid.uuid4()
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
+    messages = [{"role": "system", "content": SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC)."},
+                {"role": "user", "content": question}]
     seen = tools.Seen()
     total = llm.Usage(0, 0)
     reply, steps = "", []
@@ -204,7 +209,7 @@ def usage(conn) -> int:
 
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
-                                                   "resolve", "chat", "companies", "positions"):
+                                                   "resolve", "chat", "companies", "positions", "topics"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -213,6 +218,9 @@ def main() -> int:
     if sys.argv[1] == "graph":
         from . import graph
         return graph.main(sys.argv[2:])
+    if sys.argv[1] == "topics":                   # the Topics agent: topics per document, dated events
+        from . import topics
+        return topics.main(sys.argv[2:])
     if sys.argv[1] == "positions":                # company positions + pre-meeting briefings
         from . import positions
         return positions.main(sys.argv[2:])

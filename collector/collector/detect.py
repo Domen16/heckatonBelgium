@@ -353,10 +353,51 @@ def validation(conn, p: dict) -> list[Change]:
     return out
 
 
+TYPE_WORDS = {"deadline": "deadline", "consultation": "consultation closes", "effective_date": "applies from",
+              "publication": "planned publication", "decision": "decision"}
+
+
+def _topic_events(conn, where: str, args: tuple) -> list[tuple]:
+    return conn.execute(f"""
+        SELECT e.id, e.topic_key, e.topic, e.event_type, e.event_date, e.title, e.quote, e.source_id, e.publisher,
+               e.published_at, coalesce(t.products, '{{}}'), t.parent
+        FROM approved_topic_events e JOIN topics t ON t.key = e.topic_key WHERE {where}
+        ORDER BY e.event_date""", args).fetchall()
+
+
+def _topic_change(rule: str, sev: str, r: tuple, when: dt.datetime, verb: str) -> Change:
+    eid, key, topic, etype, day, title, quote, sid, pub, published, products, parent = r
+    q = " ".join(quote.split()[:30])
+    return Change(rule, sev, pub, etype, when,
+                  f"{topic}: {verb} on {day:%d %b %Y}: {title} (\"{q}\", {pub}"
+                  + (f", {published:%Y-%m-%d})" if published else ")"),
+                  f"{rule}:{eid}", title=title, source_ids=[sid], publisher=pub, products=list(products),
+                  baseline={"event_id": eid, "event_date": day.isoformat(), "event_type": etype,
+                            "topics": [key] + ([parent] if parent else [])})
+
+
+def topic_deadline(conn, p: dict) -> list[Change]:
+    """A verified deadline / consultation closing / date of effect in the next N days (once per event)."""
+    today = dt.date.today()
+    rows = _topic_events(conn, "e.event_type IN ('deadline', 'consultation', 'effective_date', 'publication') "
+                               "AND e.event_date BETWEEN %s AND %s", (today, today + dt.timedelta(days=p["days_ahead"])))
+    return [_topic_change("topic_deadline", "notable", r,
+                          dt.datetime.combine(r[4], dt.time(), dt.timezone.utc), TYPE_WORDS[r[3]]) for r in rows]
+
+
+def topic_decision(conn, p: dict) -> list[Change]:
+    """A verified decision in a document published in the last N days."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p["max_age_days"])
+    rows = _topic_events(conn, "e.event_type = 'decision' AND e.published_at >= %s", (since,))
+    return [_topic_change("topic_decision", "notable", r, r[9] or dt.datetime.combine(r[4], dt.time(), dt.timezone.utc),
+                          "decision") for r in rows]
+
+
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
          "new_document": new_document, "document_version": document_version,
-         "revision": revision, "validation": validation, "graph_fact": graph_fact}
+         "revision": revision, "validation": validation, "graph_fact": graph_fact,
+         "topic_deadline": topic_deadline, "topic_decision": topic_decision}
 
 
 # ------------------------------------------------------------------ run

@@ -135,7 +135,7 @@ END $$;
 
 ALTER TABLE verifier_log DROP CONSTRAINT IF EXISTS verifier_log_kind_check;
 ALTER TABLE verifier_log ADD CONSTRAINT verifier_log_kind_check
-    CHECK (kind IN ('ask', 'digest', 'trap', 'graph', 'position', 'meeting'));
+    CHECK (kind IN ('ask', 'digest', 'trap', 'graph', 'position', 'meeting', 'topic'));   -- 27 adds 'topic'
 
 GRANT SELECT ON company_sources, current_company_sources, company_source_links, positions, approved_positions, meeting_briefs
     TO market_agent, market_api;

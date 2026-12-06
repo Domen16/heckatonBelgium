@@ -36,7 +36,7 @@ DB = os.environ["DATABASE_URL"]
 SECRET = os.environ["API_TOKEN_SECRET"].encode()
 TOKEN_HOURS = 12
 SEVERITIES = ("info", "notable", "major")
-WATCH_FIELDS = ("topics", "publishers", "products", "regions", "rules")
+WATCH_FIELDS = ("topics", "publishers", "products", "regions", "rules", "topic_keys")
 
 app = FastAPI(
     title="market-radar API",
@@ -344,6 +344,7 @@ class WatchIn(BaseModel):
     products: list[str] | None = None
     regions: list[str] | None = None
     rules: list[str] | None = None
+    topic_keys: list[str] | None = Field(default=None, description="Topics agent keys (GET /topics), e.g. ['afrr']")
     overrides: dict | None = Field(default=None, examples=[{"price_above": 400}])
     min_severity: Literal["info", "notable", "major"] | None = None
     channel: Literal["feed", "log", "email", "teams", "whatsapp"] = "feed"
@@ -357,11 +358,19 @@ class WatchPatch(BaseModel):
     products: list[str] | None = None
     regions: list[str] | None = None
     rules: list[str] | None = None
+    topic_keys: list[str] | None = None
     overrides: dict | None = None
     min_severity: Literal["info", "notable", "major"] | None = None
     channel: Literal["feed", "log", "email", "teams", "whatsapp"] | None = None
     timing: Literal["instant", "daily", "weekly"] | None = None
     active: bool | None = None
+
+
+def _validate_topic_keys(conn, keys: list[str] | None):
+    known = {r["key"] for r in conn.execute("SELECT key FROM topics")}
+    bad = [k for k in keys or [] if k not in known]
+    if bad:
+        raise HTTPException(422, f"Unknown topic key(s) {', '.join(bad)} (see GET /topics)")
 
 
 def _validate_watch(conn, publishers: list[str], rules: list[str]):
@@ -418,6 +427,7 @@ def create_watch(body: WatchIn, user=Depends(require("read")), conn=Depends(db))
     w = {f: getattr(body, f) if getattr(body, f) is not None else t.get(f, []) for f in WATCH_FIELDS}
     overrides = {**t.get("overrides", {}), **(body.overrides or {})}
     _validate_watch(conn, w["publishers"], w["rules"])
+    _validate_topic_keys(conn, w["topic_keys"])
     wid = conn.execute(f"""INSERT INTO watches (owner, name, template, {', '.join(WATCH_FIELDS)}, overrides,
                                                 min_severity, channel, timing)
                            VALUES (%s,%s,%s,{', '.join(['%s'] * len(WATCH_FIELDS))},%s,%s,%s,%s) RETURNING id""",
@@ -432,6 +442,7 @@ def update_watch(wid: int, body: WatchPatch, user=Depends(require("read")), conn
     row = _own_watch(conn, wid, user)
     changes = body.model_dump(exclude_none=True)
     _validate_watch(conn, changes.get("publishers", row["publishers"]), changes.get("rules", row["rules"]))
+    _validate_topic_keys(conn, changes.get("topic_keys"))
     if changes:
         sets = ", ".join(f"{k} = %s" for k in changes)
         vals = [Jsonb(v) if k == "overrides" else v for k, v in changes.items()]
@@ -541,6 +552,64 @@ def chart(chid: int, user=Depends(require("read")), conn=Depends(db)):
     if not c:
         raise HTTPException(404, "No such chart")
     return {"type": "chart", **c}
+
+
+# ------------------------------------------------------------------ Topics agent (migration 27)
+TOPIC_EVENT_COLS = """id, topic_key, topic, event_type, event_date, title, quote, source_id, chunk_id, publisher,
+                      document, url, published_at, learned_at"""
+
+
+def _topic_key(conn, key: str) -> str:
+    r = conn.execute("""SELECT key FROM topics WHERE lower(key) = lower(%s) OR lower(name) = lower(%s)
+                        OR %s ILIKE ANY (keywords) LIMIT 1""", (key, key, key)).fetchone()
+    if not r:
+        raise HTTPException(404, "Unknown topic (see GET /topics)")
+    return r["key"]
+
+
+@app.get("/topics", tags=["topics"], summary="The topic list, with how many documents and verified events each has")
+def topics_list(user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute("""
+        SELECT t.key, t.name, t.description, t.parent, t.products, t.keywords,
+               (SELECT count(*) FROM approved_document_topics d WHERE d.topic_key = t.key) AS documents,
+               (SELECT count(*) FROM approved_topic_events e WHERE e.topic_key = t.key) AS events,
+               (SELECT min(e.event_date) FROM approved_topic_events e WHERE e.topic_key = t.key
+                  AND e.event_date >= current_date) AS next_event
+        FROM topics t ORDER BY (t.key = 'other'), t.parent NULLS FIRST, t.key""").fetchall()
+
+
+@app.get("/topics/upcoming", tags=["topics"],
+         summary="Deadlines, consultations closing and dates of effect in the next N days (all topics)")
+def topics_upcoming(days: int = 30, user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute(f"""SELECT {TOPIC_EVENT_COLS}, event_date - current_date AS days_left
+                            FROM approved_topic_events
+                            WHERE event_type IN ('deadline', 'consultation', 'effective_date', 'publication')
+                              AND event_date BETWEEN current_date AND current_date + %s
+                            ORDER BY event_date, id""", (max(1, min(days, 365)),)).fetchall()
+
+
+@app.get("/topics/{key}/timeline", tags=["topics"],
+         summary="Verified dated events for a topic and its sub-topics (oldest first), each with quote and source")
+def topic_timeline(key: str, date_from: str | None = None, date_to: str | None = None,
+                   user=Depends(require("read")), conn=Depends(db)):
+    k = _topic_key(conn, key)
+    return conn.execute(f"""SELECT {TOPIC_EVENT_COLS} FROM approved_topic_events
+                            WHERE (topic_key = %(k)s OR topic_key IN (SELECT key FROM topics WHERE parent = %(k)s))
+                              AND (%(f)s::date IS NULL OR event_date >= %(f)s::date)
+                              AND (%(t)s::date IS NULL OR event_date <= %(t)s::date)
+                            ORDER BY event_date, id""", {"k": k, "f": date_from, "t": date_to}).fetchall()
+
+
+@app.get("/topics/{key}/documents", tags=["topics"],
+         summary="Documents about a topic: how they were placed (rule words or the model's reason) and confidence")
+def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
+    k = _topic_key(conn, key)
+    return conn.execute("""SELECT source_id, topic_key, confidence, method, evidence, publisher, title, url,
+                                  published_at, learned_at
+                           FROM approved_document_topics
+                           WHERE topic_key = %(k)s OR topic_key IN (SELECT key FROM topics WHERE parent = %(k)s)
+                           ORDER BY published_at DESC NULLS LAST LIMIT %(n)s""",
+                        {"k": k, "n": max(1, min(limit, 500))}).fetchall()
 
 
 @app.get("/usage", tags=["agent"], summary="LLM spend per day and today's budget")

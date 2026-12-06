@@ -8,6 +8,8 @@
 #   1 collect   fetch approved sources (Elia data, CREG/ACER pages)                     free
 #   1b sources  Sources agent self-check: fresh for its schedule? failing? feed/listing empty (drift)?
 #               robots.txt (and on Mondays the terms links) still allow it? alerts the approvers   free
+#   1c topics   Topics agent: topics for new documents (rules first), dated events (deadlines, decisions)
+#               read once per document, quote + date + verifier checked                 LLM (rules only at the cap)
 #   2 graph     read NEW document parts into the knowledge graph (verified lines)       LLM
 #   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
 #   3b companies type new organisation bubbles (company / public body / group ...); roles are flagged,
@@ -68,6 +70,7 @@ if ($SkipCollect) {
     Invoke-Step "1 collect" "collector" "collect all" $false
 }
 Invoke-Step "1b sources check" "collector" ("health --probe" + $(if ((Get-Date).DayOfWeek -eq 'Monday') { " --weekly" } else { "" })) $false
+Invoke-Step "1c topics" "agent"     ("topics run" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "2 graph"   "agent"     "graph build" $true
 if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }

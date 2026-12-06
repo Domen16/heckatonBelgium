@@ -11,7 +11,7 @@ from . import citations, tools
 conn = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
 seen = tools.Seen()
 
-out, s = tools.run(conn, "top_values", '{"predicate":"imbalance_price","start_date":"2026-12-03","limit":2}')
+out, s = tools.run(conn, "top_values", '{"predicate":"imbalance_price","start_date":"2026-12-03","order":"highest","limit":2}')
 seen |= s
 rows = json.loads(out)["rows"]
 top, second = rows[0]["claim_id"], rows[1]["claim_id"]           # 780.8 and 700.0
