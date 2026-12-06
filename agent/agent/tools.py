@@ -219,10 +219,27 @@ def topic_timeline(cur, a: dict):
     return cur
 
 
+def company_positions(cur, a: dict):
+    """Verified positions, statements, proposals and consultation answers of one company (newest first)."""
+    cur.execute("""
+      WITH c AS (SELECT c.id FROM companies c WHERE lower(c.name) = lower(%(c)s)
+                 UNION SELECT canonical_entity(x.entity_id) FROM entity_aliases x WHERE lower(x.alias) = lower(%(c)s)
+                 UNION SELECT c.id FROM companies c WHERE c.name ILIKE %(like)s LIMIT 1)
+      SELECT p.company, p.kind, p.topic_name AS topic, p.stance, p.statement, p.quote, p.chunk_id, p.source_id,
+             p.publisher, p.title, p.url, p.published_at, p.own_source
+      FROM approved_company_positions p
+      WHERE p.company_id IN (SELECT id FROM c)
+        AND (%(t)s::text IS NULL OR p.topic_key = lower(%(t)s) OR p.topic_name ILIKE %(tl)s OR p.topic ILIKE %(tl)s)
+      ORDER BY p.published_at DESC NULLS LAST LIMIT 15""",
+                {"c": a.get("company", ""), "like": f"%{a.get('company', '')}%", "t": a.get("topic"),
+                 "tl": f"%{a.get('topic') or ''}%"})
+    return cur
+
+
 RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
-           "topic_timeline": topic_timeline}
+           "topic_timeline": topic_timeline, "company_positions": company_positions}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES},
@@ -296,6 +313,16 @@ SCHEMAS = [
             "from_date": {"type": "string", "description": "YYYY-MM-DD, events on/after"},
             "to_date": {"type": "string", "description": "YYYY-MM-DD, events on/before"}},
             "required": ["topic"]}}},
+    {"type": "function", "function": {
+        "name": "company_positions",
+        "description": ("What a company itself wants, proposes, supports, opposes or answered in a consultation, "
+                        "each checked against its source: from its own pages, or from regulator / EU documents "
+                        "that report it (own_source false: say 'according to <publisher>'). Companies only. Each "
+                        "row has a ready [doc:ID] citation and the exact quote."),
+        "parameters": {"type": "object", "properties": {
+            "company": {"type": "string", "description": "company name, e.g. Eustream, Elia, Fluxys Belgium"},
+            "topic": {"type": "string", "description": "optional: tariffs, aFRR, balancing, REMIT, flexibility ..."}},
+            "required": ["company"]}}},
     {"type": "function", "function": {
         "name": "get_sources",
         "description": ("URL, publisher and fetch time of data sources, by source_id. Rarely needed: code adds the "
@@ -375,6 +402,11 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "topic_timeline":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
                                          f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "company_positions":
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title']}', published {r['published_at']}; "
+                                         f"{r['company']} {r['kind']} on {r['topic']} ({r['stance']}"
+                                         f"{'' if r['own_source'] else ', as reported by ' + r['publisher']}): "
+                                         f"{r['statement']}. Quote: {r['quote']}")]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
     return []

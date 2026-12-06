@@ -73,5 +73,11 @@
   {"id": "topic-2", "kind": "topic", "question": "What did CREG decide on the capacity mechanism (CRM) in 2023, and when?",
    "expect": ["30 March 2023"], "cite": ["doc"]},
   {"id": "topic-3", "kind": "topic", "question": "Which consultation deadlines does the tariffs topic have in 2026?",
-   "expect": ["17 July"], "cite": ["doc"]}
+   "expect": ["17 July"], "cite": ["doc"]},
+  {"id": "company-1", "kind": "company", "question": "What does Eustream propose for its gas transmission tariffs?",
+   "expect": ["Northwestern Europe"], "cite": ["doc"]},
+  {"id": "company-2", "kind": "company", "question": "Did the Slovak regulator approve the tariffs Eustream proposed?",
+   "expect": ["lower"], "cite": ["doc"]},
+  {"id": "company-3", "kind": "company", "question": "What has Fluxys hydrogen SA said about aFRR?",
+   "refuse": true, "forbid": ["proposes", "supports"]}
 ]

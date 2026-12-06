@@ -25,7 +25,7 @@ from . import store
 
 SEVERITY = {"info": 0, "notable": 1, "major": 2}
 DOC_RULES = ("new_document", "document_version")
-TOPIC_RULES = (*DOC_RULES, "graph_fact", "topic_deadline", "topic_decision")          # rules whose text is checked against a watch's topics
+TOPIC_RULES = (*DOC_RULES, "graph_fact", "topic_deadline", "topic_decision", "position_change", "company_statement")          # rules whose text is checked against a watch's topics
 FIELDS = ("topics", "publishers", "products", "regions", "rules")
 
 
@@ -104,7 +104,7 @@ def deliver(conn) -> int:
         for w in watches:
             for c in changes:
                 # a graph fact is judged on the fact itself (its summary and quote), not the whole document
-                if c["rule"] in ("graph_fact", "topic_deadline", "topic_decision"):
+                if c["rule"] in ("graph_fact", "topic_deadline", "topic_decision", "position_change", "company_statement"):
                     text = c["summary"] or ""
                 else:
                     text = " ".join(texts.get(s, "") for s in c["source_ids"][-1:])
@@ -157,6 +157,7 @@ def _change_entities(conn, changes: list[dict]) -> None:
         if c["rule"] in DOC_RULES:
             ents |= set().union(*(by_src.get(s, set()) for s in c["source_ids"]))
         ents |= by_chg.get(c["id"], set())
+        ents |= {int(x) for x in (c.get("baseline") or {}).get("company_ids") or []}   # Companies agent alerts
         c["_entities"] = ents
 
 

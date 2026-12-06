@@ -53,6 +53,8 @@ Rules:
 - One fact per sentence.
 - For "what is coming up", deadlines, consultations or dates of effect on a topic, use topic_timeline (cite each
   event as its [doc:ID] and give its date as written in the quote).
+- For what a company wants, proposes, supports or opposes, use company_positions (cite [doc:ID]; if own_source is
+  false, say "according to <publisher>").
 - If the user asks to see, plot, chart, compare or show a trend or distribution, call make_chart (one call), then
   describe the chart in 1-3 sentences citing the min_cite / max_cite / avg_cite it returns.
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""

@@ -164,6 +164,26 @@ def main() -> int:
     s, d = call("POST", "/watches", tok["ana"], {"name": "bad topic", "topic_keys": ["nope"]})
     results.append(step("watch with an unknown topic key -> refused", s, d, 422))
 
+    # Companies agent
+    s, d = call("GET", "/companies", tok["chloe"])
+    eu = next((c for c in d if c["name"] == "Eustream"), None) if isinstance(d, list) else None
+    if eu:
+        s, d = call("GET", f"/companies/{eu['id']}/positions?group=topic", tok["chloe"])
+        results.append(step(f"Eustream positions by topic: {[(g['topic_key'], g['count'], g['latest_stance']) for g in d] if isinstance(d, list) else d}",
+                            s, d, 200))
+        s, d = call("GET", f"/companies/{eu['id']}/positions", tok["chloe"])
+        ok = isinstance(d, list) and all(p.get("quote") and p.get("url") and p.get("topic_key") for p in d)
+        results.append(step(f"Eustream flat positions (unchanged shape + topic_key): {len(d) if isinstance(d, list) else d}",
+                            s if ok else 0, d, 200))
+        s, d = call("GET", f"/companies/{eu['id']}/timeline", tok["chloe"])
+        results.append(step(f"Eustream timeline: {[(i['date'], i['type']) for i in d] if isinstance(d, list) else d}",
+                            s, d, 200))
+    s, d = call("GET", "/companies/999999/timeline", tok["chloe"])
+    results.append(step("timeline of an unknown company -> 404", s, d, 404))
+    s, d = call("POST", "/companies", tok["ana"], {"name": "Fluxys Belgium SA"})
+    results.append(step(f"add 'Fluxys Belgium SA' -> linked by the resolver to {(d.get('linked_to') or {}).get('name')}",
+                        s if (d.get("linked_to") or {}).get("name") == "Fluxys Belgium" else 0, d, 201))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",

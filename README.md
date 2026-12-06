@@ -20,7 +20,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
-| Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies and Markets next |
+| Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets next |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
@@ -650,6 +650,44 @@ docker compose run --rm agent eval --only topic                              # 3
 ```
 
 API: `GET /topics`, `GET /topics/upcoming`, `GET /topics/{key}/timeline`, `GET /topics/{key}/documents`. Screens: `docs/dashboard-brief-6.md`.
+
+## Companies agent: what each company itself wants, with its topic and source (Domen, 2026-12-06; 3 of 4 agents)
+
+Migration `28_companies_agent.sql`, `agent/agent/positions.py`. Step 3c of `scripts\run_daily.ps1` (`positions extract all --mentions`). Companies only, never people.
+
+- **Two kinds of source:**
+  - the company's own approved pages (the model reads them and copies the quote; code checks it);
+  - approved CREG / ACER / EC documents that name the company. Here **code** picks the sentences where the company is the one acting ("Eustream proposes ...", "than Eustream had proposed"), so the quote is real by construction. The model only labels them. A document part with no such sentence costs $0.
+- **Every item has:**
+  - a topic from the Topics table;
+  - a kind: position, statement, proposal or consultation response;
+  - a stance, the exact quote, the source and its dates;
+  - own source or "reported by" the publisher.
+- **Checks:** gpt-5-mini checks the meaning. Corrections are new rows (`supersedes`). Statements about people are dropped.
+- **Resolver link:**
+  - The company's names come from the graph (merged bubbles and aliases).
+  - Adding a company first asks the resolver whether it already exists under another name ("Fluxys Belgium SA" = "Fluxys Belgium").
+- **Alerts:**
+  - `position_change` (notable): a company's stance on a topic changed over time. Neutral is not a stance, and one day counts as one moment.
+  - `company_statement` (info): a new verified item.
+  - Both reach watches on the company and on the topic.
+- **Ask:** the `company_positions` tool.
+- **First run, 6 Dec:**
+  - 9 companies read; 38 items proposed.
+  - 19 quotes made up by the model and refused by code (this was before the code-picked sentences), 10 only partly supported, 9 rejected, and 2 verified.
+  - The 2 verified ones are both Eustream on network tariffs (ACER, 3 Nov 2026), e.g. "Eustream proposes to use a wide set of European TSO tariffs, including those from Northwestern Europe, as a reference."
+  - Cost $0.011.
+  - The regulator documents hold few company views. Approving companies' own pages (smartEn, source 32) is what will fill this.
+
+```powershell
+docker compose run --rm agent positions extract all --mentions
+docker compose run --rm agent positions topics "Eustream"          # grouped by topic, stance changes
+docker compose run --rm agent positions timeline "Eustream"
+docker compose run --rm --entrypoint python agent -m agent.selftest_companies          # 13 checks, $0
+docker compose run --rm --entrypoint python collector -m collector.selftest_companies  # 10 checks, $0
+```
+
+API: `GET /companies/{id}/timeline`, `GET /companies/{id}/positions?group=topic` (the flat list is unchanged), `POST /companies` returns `linked_to`. Screens: `docs/dashboard-brief-7.md`.
 
 ## Charts in answers (Domen, 2026-12-06: "chart data plus spec, app draws it")
 

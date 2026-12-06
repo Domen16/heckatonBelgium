@@ -393,11 +393,78 @@ def topic_decision(conn, p: dict) -> list[Change]:
                           "decision") for r in rows]
 
 
+# ------------------------------------------------------------------ Companies agent
+def _positions(conn) -> list[dict]:
+    keys = ("id", "company_id", "company", "topic_key", "topic_name", "stance", "kind", "statement", "quote",
+            "source_id", "publisher", "published_at", "parent", "products")
+    return [dict(zip(keys, r)) for r in conn.execute("""
+        SELECT p.id, p.company_id, p.company, p.topic_key, p.topic_name, p.stance, p.kind, p.statement, p.quote,
+               p.source_id, p.publisher, p.published_at, t.parent, coalesce(t.products, '{}')
+        FROM approved_company_positions p JOIN topics t ON t.key = p.topic_key
+        WHERE p.published_at IS NOT NULL ORDER BY p.company_id, p.topic_key, p.published_at, p.id""")]
+
+
+def stance_changes(rows: list[dict]) -> list[tuple[dict, dict]]:
+    """(before, after) pairs where a company's stance on a topic changed over time. Rows: one company and
+    topic, oldest first. 'neutral' is no stance, so it neither starts nor ends a change; the same stance
+    again is no change; on the same day nothing is a change (two sentences of one document)."""
+    out, last = [], None
+    for r in rows:
+        if r["stance"] == "neutral":
+            continue
+        if last and r["stance"] != last["stance"] and r["published_at"].date() != last["published_at"].date():
+            out.append((last, r))
+        last = r
+    return out
+
+
+def _company_change(rule: str, sev: str, r: dict, summary: str, key: str, baseline: dict) -> Change:
+    return Change(rule, sev, r["company"], r["topic_key"], r["published_at"], summary, key, title=r["statement"][:200],
+                  source_ids=[r["source_id"]], publisher=r["publisher"], products=list(r["products"]),
+                  baseline={"company_id": r["company_id"], "company_ids": [r["company_id"]], "position_id": r["id"],
+                            "topics": [r["topic_key"]] + ([r["parent"]] if r["parent"] else []), **baseline})
+
+
+def position_change(conn, p: dict) -> list[Change]:
+    """A company's verified stance on a topic differs from its earlier verified stance (once per pair)."""
+    groups: dict = {}
+    for r in _positions(conn):
+        groups.setdefault((r["company_id"], r["topic_key"]), []).append(r)
+    out = []
+    for rows in groups.values():
+        for a, b in stance_changes(rows):
+            q = " ".join(b["quote"].split()[:30])
+            out.append(_company_change(
+                "position_change", "notable", b,
+                f"{b['company']} changed its stance on {b['topic_name']}: {a['stance'].replace('_', ' ')} "
+                f"({a['published_at']:%d %b %Y}, {a['publisher']}) -> {b['stance'].replace('_', ' ')} "
+                f"({b['published_at']:%d %b %Y}): \"{q}\" ({b['publisher']})",
+                f"position_change:{a['id']}:{b['id']}",
+                {"before_id": a["id"], "before_stance": a["stance"], "after_stance": b["stance"]}))
+    return out
+
+
+def company_statement(conn, p: dict) -> list[Change]:
+    """A new verified position / statement of a tracked company, from a recent document (once each)."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p["max_age_days"])
+    out = []
+    for r in _positions(conn):
+        if r["published_at"] >= since:
+            q = " ".join(r["quote"].split()[:30])
+            out.append(_company_change(
+                "company_statement", "info", r,
+                f"{r['company']} ({r['kind'].replace('_', ' ')} on {r['topic_name']}): \"{q}\" "
+                f"({r['publisher']}, {r['published_at']:%Y-%m-%d})",
+                f"company_statement:{r['id']}", {"stance": r["stance"], "kind": r["kind"]}))
+    return out
+
+
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
          "new_document": new_document, "document_version": document_version,
          "revision": revision, "validation": validation, "graph_fact": graph_fact,
-         "topic_deadline": topic_deadline, "topic_decision": topic_decision}
+         "topic_deadline": topic_deadline, "topic_decision": topic_decision,
+         "position_change": position_change, "company_statement": company_statement}
 
 
 # ------------------------------------------------------------------ run

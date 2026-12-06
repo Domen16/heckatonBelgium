@@ -3,6 +3,9 @@
   python -m agent positions extract "smartEn" [--limit 8] [--mentions]
   python -m agent positions show "smartEn" [--topic flexibility]
   python -m agent positions brief "smartEn" --topic "aFRR" --as ana
+  python -m agent positions extract all --mentions       (daily: own pages + CREG/ACER/EC documents naming them)
+  python -m agent positions topics "Elia"                 positions grouped by topic, with stance changes
+  python -m agent positions timeline "Elia"               everything dated about the company, oldest first
 
 extract: reads the documents of the company's approved sources (and with --mentions, approved CREG/ACER
 documents that name it), and asks the small model for the company's positions: topic, stance, one plain
@@ -33,16 +36,65 @@ SAFETY_USD = Decimal("0.02")
 PERSON = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|CEO|CFO|chair(?:man|woman)?|director|head of|secretary[- ]general|"
                     r"president)\b", re.I)
 
+KINDS = ("position", "statement", "consultation_response", "proposal")
+
 PROMPT = """You read ONE text published by or about the organisation "{company}" (energy market).
-List what "{company}" ITSELF wants, supports, opposes or worries about: its positions. Return JSON only:
-{{"positions":[{{"topic":"2-4 words, e.g. aFRR, demand-side flexibility, network tariffs, cybersecurity",
+List what "{company}" ITSELF wants, supports, opposes, proposes or worries about. Return JSON only:
+{{"positions":[{{"topic_key":"one key from the TOPICS list below",
+"topic":"2-4 words, e.g. aFRR, demand-side flexibility, network tariffs, cybersecurity",
+"kind":"position|statement|consultation_response|proposal",
 "stance":"supports|opposes|asks_for|concerned|neutral",
 "statement":"one plain sentence starting with {company}, e.g. {company} asks for ...",
-"quote":"8-30 words copied EXACTLY from the text that shows this position"}}]}}
-Rules: at most 4 positions. Only positions of {company} (not of regulators or others it quotes). If {company}
-is not the publisher, the text must name {company} as holding the view; if it does not, return no positions.
+"quote":"8-30 words copied EXACTLY from the text that shows this is the view of {company}"}}]}}
+TOPICS (key: meaning):
+{topics}
+kind: consultation_response = its answer to a consultation; proposal = something it formally proposed or
+submitted (e.g. a TSO proposal to the regulator); statement = a public statement; position = any other view.
+Rules: at most 4 items. Only views of {company} itself, not of regulators or others. If {company} is not the
+publisher, look for sentences where {company} is the one acting: "{company} proposes / had proposed / submitted /
+requests / argues / considers / objects ...". The quote must contain the name {company} and that verb.
+A regulator's own finding, study or decision ABOUT {company} is NOT {company}'s view: leave it out.
+Never write a quote that says what {company} did NOT say; if there is nothing, return an empty list.
 Always name the organisation, never a person: if a person speaks for it, write "{company}".
-Job ads, event notices and housekeeping are not positions. No position in the text: {{"positions":[]}}."""
+Job ads, event notices and housekeeping are not positions. Nothing found: {{"positions":[]}}."""
+MENTION_PUBLISHERS = ("CREG", "ACER", "European Commission")
+
+# In someone else's document, a company's own view shows as the company DOING something with words.
+ACTS = (r"(?:had |has |have |also |further |then |now )?"            # verbs only: "the Eustream proposal" is not
+        r"(?:propos(?:es|ed|e|ing)|submit(?:s|ted|ting)?|request(?:s|ed)|argu(?:es|ed|e)|consider(?:s|ed)|"
+        r"object(?:s|ed)|ask(?:s|ed)|suggest(?:s|ed)|recommend(?:s|ed)|call(?:s|ed)|support(?:s|ed)|"
+        r"oppos(?:es|ed|e)|insist(?:s|ed)|claim(?:s|ed)|contest(?:s|ed)|disput(?:es|ed)|stress(?:es|ed)|"
+        r"plan(?:s|ned)|intend(?:s|ed)|want(?:s|ed)|appeal(?:s|ed)|appli(?:es|ed)|express(?:es|ed)|"
+        r"respond(?:s|ed)|comment(?:s|ed)|declar(?:es|ed)|announc(?:es|ed)|warn(?:s|ed))")
+
+
+def acting_sentences(text: str, pat: re.Pattern | None, max_words: int = 60) -> list[str]:
+    """Sentences where the company is the subject of a 'saying / wanting' verb ("Eustream proposes to use ...").
+    Exact text from the document, so the quote is real by construction."""
+    if not pat:
+        return []
+    out = []
+    for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(\"'])", text or ""):
+        s = " ".join(s.split())
+        for m in pat.finditer(s):
+            if re.match(r"\s*(?:\([^)]*\)\s*)?(?:,[^,]{0,60},\s*)?" + ACTS + r"\b", s[m.end():]):
+                out.append(" ".join(s.split()[:max_words]))
+                break
+    return list(dict.fromkeys(out))[:6]
+
+
+LABEL = """Each numbered sentence below is from a document that names "{company}" (energy market).
+For each sentence that shows a view or act of {company} ITSELF (it proposes, requests, argues, objects,
+supports ...), return one item; skip the others. JSON only:
+{{"positions":[{{"i":1,"topic_key":"one key from TOPICS","topic":"2-4 words",
+"kind":"position|statement|consultation_response|proposal",
+"stance":"supports|opposes|asks_for|concerned|neutral",
+"statement":"one plain sentence starting with {company}, saying only what the sentence says"}}]}}
+TOPICS (key: meaning):
+{topics}
+kind: proposal = something it formally proposed or submitted; consultation_response = its answer to a
+consultation; statement = a public statement; position = any other view. Never name a person.
+None fits: {{"positions":[]}}."""
 
 MEETING = """You help someone prepare a meeting with {company} about "{topic}".
 Below are VERIFIED items about {company}. Write two sections, plain words, short sentences:
@@ -66,6 +118,23 @@ def _company(conn, name: str):
                            WHERE lower(a.alias) = lower(%s) LIMIT 1""", (name, name)).fetchone()
 
 
+def names_of(conn, cid: int) -> list[str]:
+    """Every name the graph knows for this company (its bubble, merged bubbles, aliases), linked by the resolver."""
+    names = {n for (n,) in conn.execute("""
+        SELECT name FROM entities WHERE canonical_entity(id) = %s
+        UNION SELECT alias FROM entity_aliases WHERE canonical_entity(entity_id) = %s""", (cid, cid))}
+    return sorted({n for n in names if n and len(n) >= 3}, key=len, reverse=True)
+
+
+def name_pattern(names: list[str]) -> re.Pattern | None:
+    """One pattern for all names. ALL-CAPS short names (APG, AEGIS) must match in capitals; others any case."""
+    parts = []
+    for n in names:
+        p = re.escape(n)
+        parts.append(p if n.isupper() and " " not in n else f"(?i:{p})")
+    return re.compile(r"(?<![\w-])(?:" + "|".join(parts) + r")(?![\w-])") if parts else None
+
+
 def _chunks(conn, cid: int, name: str, mentions: bool):
     rows = conn.execute("""
         SELECT ch.id, s.id, s.publisher, s.title, s.published_at, ch.text
@@ -73,12 +142,19 @@ def _chunks(conn, cid: int, name: str, mentions: bool):
         JOIN approved_chunks ch ON ch.source_id = s.id
         WHERE l.company_id = %s ORDER BY s.published_at DESC NULLS LAST, ch.chunk_index""", (cid,)).fetchall()
     if mentions:
-        rows += conn.execute("""
+        pat = name_pattern(names_of(conn, cid))
+        own = {r[0] for r in rows}
+        rows += [r for r in conn.execute("""
             SELECT ch.id, s.id, s.publisher, s.title, s.published_at, ch.text
             FROM approved_chunks ch JOIN approved_sources s ON s.id = ch.source_id
-            WHERE s.publisher IN ('CREG', 'ACER') AND ch.text ILIKE %s
-            ORDER BY s.published_at DESC NULLS LAST""", (f"%{name}%",)).fetchall()
+            WHERE s.publisher = ANY(%s) AND lower(s.publisher) <> lower(%s)
+            ORDER BY s.published_at DESC NULLS LAST, ch.chunk_index""", (list(MENTION_PUBLISHERS), name)).fetchall()
+                 if r[0] not in own and pat and pat.search(r[5] or "")]
     return rows
+
+
+def _topics(conn) -> dict[str, str]:
+    return dict(conn.execute("SELECT key, name || ': ' || description FROM topics ORDER BY key").fetchall())
 
 
 def _done(conn) -> set[str]:
@@ -94,10 +170,16 @@ def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
         return 1
     cid, cname = c[0], c[1]
     done = _done(conn)
-    todo = [ch for ch in _chunks(conn, cid, cname, mentions) if f"positions {cid} chunk {ch[0]}" not in done][:limit]
+    todo = [ch for ch in _chunks(conn, cid, cname, mentions)
+            if f"positions v4 {cid} chunk {ch[0]}" not in done][:limit]
     print(f"{cname}: {len(todo)} new document parts to read")
     run_id = uuid.uuid4()
-    tot = {"proposed": 0, "quote_not_found": 0, "person": 0, "supported": 0, "rejected": 0, "cost": 0.0}
+    topics = _topics(conn)
+    tlist = "\n".join(f"{k}: {v}" for k, v in topics.items())
+    pat = name_pattern(names_of(conn, cid))
+    own_chunks = {r[0] for r in _chunks(conn, cid, cname, False)}       # parts of the company's own pages
+    tot = {"no_sentence": 0, "proposed": 0, "quote_not_found": 0, "person": 0, "bad_topic": 0, "not_named": 0, "supported": 0,
+           "rejected": 0, "cost": 0.0}
     for ch in todo:
         if spent_today(conn) >= llm.DAILY_BUDGET - SAFETY_USD:
             print(f"STOPPED: daily budget nearly used (${spent_today(conn):.4f} of ${llm.DAILY_BUDGET}). "
@@ -105,17 +187,29 @@ def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
             return 3
         chid, sid, publisher, title, published, text = ch
         header = f"PUBLISHER: {publisher}\nTITLE: {title}" + (f"\nPUBLISHED: {published:%Y-%m-%d}" if published else "")
+        own = publisher.lower() == cname.lower() or chid in own_chunks
+        if own:     # the company's own page: the model reads it and copies the quote (checked below)
+            system, user = PROMPT.format(company=cname, topics=tlist), f"{header}\nTEXT:\n{text[:3000]}"
+        else:       # someone else's document: code picks the sentences where the company is the one acting
+            picked = acting_sentences(text, pat)
+            if not picked:
+                tot["no_sentence"] += 1
+                continue                        # no model call, $0
+            system = LABEL.format(company=cname, topics=tlist)
+            user = f"{header}\nSENTENCES:\n" + "\n".join(f"{i}. {s_}" for i, s_ in enumerate(picked, 1))
         resp = litellm.completion(model=llm.MODEL, timeout=90, max_tokens=1500, reasoning_effort="minimal",
                                   response_format={"type": "json_object"},
-                                  messages=[{"role": "system", "content": PROMPT.format(company=cname)},
-                                            {"role": "user", "content": f"{header}\nTEXT:\n{text[:3000]}"}])
+                                  messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
         u = llm.Usage(int(resp.usage.prompt_tokens or 0), int(resp.usage.completion_tokens or 0))
-        log(conn, run_id, 1, f"positions {cid} chunk {chid}", u)
+        log(conn, run_id, 1, f"positions v4 {cid} chunk {chid}", u)
         tot["cost"] += float(u.cost)
         try:
             found = json.loads(resp.choices[0].message.content or "{}").get("positions") or []
         except (json.JSONDecodeError, AttributeError):
             found = []
+        if not own:                             # the quote is the code-picked sentence, never the model's copy
+            found = [dict(p, quote=picked[int(p["i"]) - 1]) for p in found if isinstance(p, dict)
+                     and str(p.get("i", "")).isdigit() and 1 <= int(p["i"]) <= len(picked)]
         hay = citations._norm(f"{title} {text}")
         cands, sents = [], []
         for p in found[:4]:
@@ -123,19 +217,33 @@ def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
                 continue
             tot["proposed"] += 1
             topic = str(p.get("topic", "")).strip()[:60]
+            tkey = str(p.get("topic_key", "")).strip().lower()
+            kind = p.get("kind") if p.get("kind") in KINDS else "position"
             stmt, quote = str(p.get("statement", "")).strip()[:300], str(p.get("quote", "")).strip()[:500]
-            key = f"p:{cid}:{chid}:{citations._norm(topic)}:{p['stance']}"
-            row = dict(company_id=cid, topic=topic, stance=p["stance"], statement=stmt, quote=quote, source_id=sid,
-                       chunk_id=chid, published_at=published, extractor_model=llm.MODEL, run_id=run_id, dedup_key=key)
+            key = f"p4:{cid}:{chid}:{tkey}:{citations._norm(topic)}:{p['stance']}"
+            row = dict(company_id=cid, topic=topic or topics.get(tkey, tkey), stance=p["stance"], statement=stmt,
+                       quote=quote, source_id=sid, chunk_id=chid, published_at=published, extractor_model=llm.MODEL,
+                       run_id=run_id, dedup_key=key, topic_key=tkey if tkey in topics else None, kind=kind)
             if PERSON.search(stmt):         # companies only: a statement about a person is not kept
                 tot["person"] += 1
                 continue
-            if not topic or len(quote.split()) < 5 or citations._norm(quote) not in hay:
+            if tkey not in topics:          # the topic must come from the Topics table
+                tot["bad_topic"] += 1
+                continue
+            if len(quote.split()) < 5 or citations._norm(quote) not in hay:
                 tot["quote_not_found"] += 1
                 _store(conn, row, "quote_not_found", "the quote is not in the document text", None)
                 continue
+            if not own and not (pat and pat.search(quote)):
+                # reported by someone else: the quote itself must name the company, or it may be anyone's view
+                tot["not_named"] += 1
+                _store(conn, row, "unsupported", f"the quote does not name {cname} (reported by {publisher})", None)
+                continue
             cands.append(row)
-            sents.append(f'{cname} {p["stance"].replace("_", " ")} on {topic}: {stmt} Quote: "{quote}"')
+            who = cname if own else f"{cname} (as reported by {publisher})"
+            stance = "" if p["stance"] == "neutral" else f' {p["stance"].replace("_", " ")}'
+            sents.append(f'{who}{stance} ({kind.replace("_", " ")} on {topics[tkey].split(":")[0]}): {stmt} '
+                         f'Quote: "{quote}"')
         if cands:
             v = verify.judge(conn, sents, None, kind="position", ref=f"positions {cid} chunk {chid}",
                              shared_evidence=f"{header}\nTEXT:\n{text[:3000]}")
@@ -153,26 +261,95 @@ def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
 def _store(conn, row: dict, verdict: str, reason: str, vmodel) -> bool:
     with conn.transaction():
         r = conn.execute("""INSERT INTO positions (company_id, topic, stance, statement, quote, source_id, chunk_id,
-                                published_at, verdict, verdict_reason, extractor_model, verifier_model, run_id, dedup_key)
+                                published_at, verdict, verdict_reason, extractor_model, verifier_model, run_id, dedup_key,
+                                topic_key, kind)
                             VALUES (%(company_id)s, %(topic)s, %(stance)s, %(statement)s, %(quote)s, %(source_id)s,
                                     %(chunk_id)s, %(published_at)s, %(verdict)s, %(reason)s, %(extractor_model)s,
-                                    %(vmodel)s, %(run_id)s, %(dedup_key)s)
+                                    %(vmodel)s, %(run_id)s, %(dedup_key)s, %(topic_key)s, %(kind)s)
                             ON CONFLICT (dedup_key) DO NOTHING RETURNING id""",
                          {**row, "verdict": verdict, "reason": (reason or "")[:300], "vmodel": vmodel}).fetchone()
     return bool(r)
 
 
+POS_KEYS = ("id", "topic", "stance", "statement", "quote", "publisher", "title", "url", "published_at",
+            "learned_at", "chunk_id", "verdict_reason", "topic_key", "topic_name", "kind", "own_source", "source_id")
+
+
 def positions(conn, cid: int, topic: str | None = None) -> list[dict]:
-    keys = ("id", "topic", "stance", "statement", "quote", "publisher", "title", "url", "published_at",
-            "learned_at", "chunk_id", "verdict_reason")
-    rows = [dict(zip(keys, r)) for r in conn.execute(f"""
-        SELECT {', '.join(keys)} FROM approved_positions WHERE company_id = %s
+    rows = [dict(zip(POS_KEYS, r)) for r in conn.execute(f"""
+        SELECT {', '.join(POS_KEYS)} FROM approved_company_positions WHERE company_id = %s
         ORDER BY published_at DESC NULLS LAST, id DESC""", (cid,))]
+    if topic and any(r["topic_key"] == topic for r in rows):           # a Topics key: exact
+        return [r for r in rows if r["topic_key"] == topic]
     if topic:
         words = [w for w in re.findall(r"\w{3,}", topic.lower())]
         rows = [r for r in rows if any(w in f"{r['topic']} {r['statement']} {r['quote']}".lower() for w in words)] \
             or rows        # nothing on that topic: show everything, the page says so
     return rows
+
+
+def by_topic(conn, cid: int) -> list[dict]:
+    """Verified positions grouped by Topics key, each group newest first, with the latest stance and whether
+    the stance changed over time (oldest -> newest)."""
+    groups: dict = {}
+    for p in positions(conn, cid):
+        groups.setdefault(p["topic_key"] or "unsorted", []).append(p)
+    out = []
+    for key, rows in groups.items():
+        dated = sorted((r for r in rows if r["published_at"]), key=lambda r: (r["published_at"], r["id"]))
+        # the same rule as the detector's position_change: 'neutral' is no stance; one day is one moment
+        path, changes, last = [], 0, None
+        for r in dated:
+            if r["stance"] == "neutral":
+                continue
+            if last and r["stance"] != last["stance"] and r["published_at"].date() != last["published_at"].date():
+                changes += 1
+            if not path or path[-1]["stance"] != r["stance"]:
+                path.append({"stance": r["stance"], "from": r["published_at"].date(), "position_id": r["id"]})
+            last = r
+        out.append({"topic_key": key, "topic": rows[0]["topic_name"] or key, "count": len(rows),
+                    "latest_stance": next((r["stance"] for r in rows if r["stance"] != "neutral"), rows[0]["stance"]),
+                    "latest_at": rows[0]["published_at"], "stance_path": path, "changed": changes > 0,
+                    "positions": rows})
+    return sorted(out, key=lambda g: (g["latest_at"] is None, -(g["latest_at"].timestamp() if g["latest_at"] else 0)))
+
+
+def timeline(conn, cid: int, start: str | None = None, end: str | None = None) -> list[dict]:
+    """Everything dated about one company, oldest first: its verified positions and statements, verified graph
+    facts (fines, decisions, consultations ... with it as a party), and alerts about it. Each item has its source."""
+    items = [{"date": p["published_at"].date() if p["published_at"] else None, "type": p["kind"],
+              "topic_key": p["topic_key"], "stance": p["stance"], "text": p["statement"], "quote": p["quote"],
+              "publisher": p["publisher"], "title": p["title"], "url": p["url"], "chunk_id": p["chunk_id"],
+              "own_source": p["own_source"], "learned_at": p["learned_at"], "ref": f"position:{p['id']}"}
+             for p in positions(conn, cid)]
+    for r in conn.execute("""
+        SELECT g.id, coalesce(g.published_at, s.published_at)::date, sub.name, g.predicate, obj.name, g.quote,
+               s.publisher, s.title, s.url, g.chunk_id, g.learned_at
+        FROM graph_lines g JOIN entities sub ON sub.id = g.subject_cid JOIN entities obj ON obj.id = g.object_cid
+        JOIN approved_sources s ON s.id = g.source_id
+        WHERE %s IN (g.subject_cid, g.object_cid) AND g.verdict = 'supported'
+          AND g.predicate NOT IN ('mentions', 'about_product') AND sub.kind <> 'document' AND obj.kind <> 'document'
+        """, (cid,)):
+        items.append({"date": r[1], "type": "fact", "topic_key": None, "stance": None,
+                      "text": f"{r[2]} {r[3].replace('_', ' ')} {r[4]}", "quote": r[5], "publisher": r[6],
+                      "title": r[7], "url": r[8], "chunk_id": r[9], "own_source": False, "learned_at": r[10],
+                      "ref": f"line:{r[0]}"})
+    for r in conn.execute("""
+        SELECT id, happened_from::date, rule, severity, summary FROM approved_changes
+        WHERE rule IN ('position_change', 'company_statement') AND (baseline->>'company_id')::bigint = %s""", (cid,)):
+        items.append({"date": r[1], "type": "alert", "topic_key": None, "stance": None, "text": r[4], "quote": None,
+                      "publisher": None, "title": f"{r[2]} ({r[3]})", "url": None, "chunk_id": None,
+                      "own_source": False, "learned_at": None, "ref": f"change:{r[0]}"})
+    lo = dt.date.fromisoformat(start) if start else dt.date.min
+    hi = dt.date.fromisoformat(end) if end else dt.date.max
+    items = [i for i in items if i["date"] is None or lo <= i["date"] <= hi]
+    seen, out = set(), []
+    for i in sorted(items, key=lambda i: (i["date"] or dt.date.max, i["ref"])):
+        k = (i["date"], i["text"], i["url"])
+        if k not in seen:                       # the same fact read in two parts of one document: once
+            seen.add(k)
+            out.append(i)
+    return out
 
 
 # ---------------------------------------------------------------- pre-meeting briefing
@@ -342,7 +519,7 @@ def main(argv: list[str]) -> int:
 
     import psycopg
     ap = argparse.ArgumentParser(prog="agent positions")
-    ap.add_argument("cmd", choices=["extract", "show", "brief"])
+    ap.add_argument("cmd", choices=["extract", "show", "brief", "timeline", "topics"])
     ap.add_argument("company")
     ap.add_argument("--limit", type=int, default=8)
     ap.add_argument("--mentions", action="store_true")
@@ -353,6 +530,9 @@ def main(argv: list[str]) -> int:
         if a.cmd == "extract" and a.company == "all":        # daily pipeline: every company with approved pages
             names = [n for (n,) in conn.execute("""SELECT DISTINCT c.name FROM company_source_links l
                                                    JOIN companies c ON c.id = l.company_id WHERE l.status = 'approved'""")]
+            if a.mentions:                                    # and every company that regulators' documents name
+                names += [n for (n,) in conn.execute("SELECT name FROM companies WHERE org_type = 'company' "
+                                                     "ORDER BY name") if n not in names]
             codes = [extract(conn, n, a.limit, a.mentions) for n in names]
             print(f"{len(names)} companies with approved pages")
             return 3 if 3 in codes else 0
@@ -360,6 +540,20 @@ def main(argv: list[str]) -> int:
             return extract(conn, a.company, a.limit, a.mentions)
         if a.cmd == "show":
             return show(conn, a.company, a.topic)
+        if a.cmd in ("timeline", "topics"):
+            sys.stdout.reconfigure(encoding="utf-8")
+            c = _company(conn, a.company)
+            if not c:
+                print(f"no tracked company '{a.company}'")
+                return 1
+            if a.cmd == "topics":
+                for g in by_topic(conn, c[0]):
+                    print(f"{g['topic']:36} {g['count']} positions, latest {g['latest_stance']}"
+                          + (f", changed: {' -> '.join(p['stance'] for p in g['stance_path'])}" if g["changed"] else ""))
+                return 0
+            for i in timeline(conn, c[0]):
+                print(f"{i['date'] or 'undated'}  {i['type']:22} {i['text'][:110]}  ({i['publisher'] or ''})")
+            return 0
         r = brief(conn, a.by, a.company, a.topic)
         sys.stdout.reconfigure(encoding="utf-8")
         print(r["markdown"])

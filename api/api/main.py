@@ -25,7 +25,7 @@ from argparse import Namespace
 from typing import Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
@@ -590,9 +590,11 @@ def topics_upcoming(days: int = 30, user=Depends(require("read")), conn=Depends(
 
 @app.get("/topics/{key}/timeline", tags=["topics"],
          summary="Verified dated events for a topic and its sub-topics (oldest first), each with quote and source")
-def topic_timeline(key: str, date_from: str | None = None, date_to: str | None = None,
-                   user=Depends(require("read")), conn=Depends(db)):
+def topic_timeline(key: str, start: str | None = Query(default=None, alias="from"),
+                   end: str | None = Query(default=None, alias="to"), date_from: str | None = None,
+                   date_to: str | None = None, user=Depends(require("read")), conn=Depends(db)):
     k = _topic_key(conn, key)
+    date_from, date_to = start or date_from, end or date_to
     return conn.execute(f"""SELECT {TOPIC_EVENT_COLS} FROM approved_topic_events
                             WHERE (topic_key = %(k)s OR topic_key IN (SELECT key FROM topics WHERE parent = %(k)s))
                               AND (%(f)s::date IS NULL OR event_date >= %(f)s::date)
@@ -961,9 +963,24 @@ class MeetingBriefIn(BaseModel):
 @app.post("/companies", tags=["companies"], status_code=201,
           summary="Add a company to follow (needs 'propose'). Returns its id; then add its pages")
 def company_add(body: CompanyIn, user=Depends(current_user), conn=Depends(db)):
+    # Companies agent: the resolver first looks for the same organisation under another name ("Fluxys Belgium SA"
+    # = "Fluxys Belgium", "ETB" = "Elia Transmission Belgium"). A certain match is used instead of a new bubble;
+    # a likely one is returned so the user can check (the resolver's review queue handles it later anyway).
+    from agent import resolver
+    name, linked, maybe = body.name, None, []
+    for r in conn.execute("""SELECT e.id, e.name FROM entities e WHERE e.kind IN ('organisation', 'tso', 'regulator')
+                             AND canonical_entity(e.id) = e.id""").fetchall():
+        m = resolver.compare(body.name, r["name"])
+        if m and m[1] in resolver.AUTO_METHODS:
+            linked = {"id": r["id"], "name": r["name"], "method": m[1], "evidence": m[2]}
+            name = r["name"]
+            break
+        if m:
+            maybe.append({"id": r["id"], "name": r["name"], "score": m[0], "method": m[1], "evidence": m[2]})
     cid = conn.execute("SELECT add_company(%s, %s, %s, %s) AS id",
-                       (user["username"], body.name, body.country, body.description)).fetchone()["id"]
-    return {"id": cid, "name": body.name}
+                       (user["username"], name, body.country, body.description)).fetchone()["id"]
+    return {"id": cid, "name": name, "linked_to": linked,
+            "possible_matches": sorted(maybe, key=lambda x: -x["score"])[:5] if not linked else []}
 
 
 @app.get("/companies/{cid}/sources", tags=["companies"],
@@ -995,11 +1012,29 @@ def company_source_add(cid: int, body: CompanySourceIn, user=Depends(require("on
 
 
 @app.get("/companies/{cid}/positions", tags=["companies"],
-         summary="Verified positions: topic, stance, statement, exact quote, source, dates (newest first)")
-def company_positions(cid: int, topic: str | None = None, user=Depends(require("read"))):
+         summary="Verified positions: topic, stance, statement, exact quote, source, dates (newest first). "
+                 "group=topic: grouped by Topics key, with the latest stance and whether it changed")
+def company_positions(cid: int, topic: str | None = None, group: Literal["topic"] | None = None,
+                      user=Depends(require("read"))):
     from agent import positions as po
     with _llm_conn() as conn:
-        return po.positions(conn, cid, topic)
+        return po.by_topic(conn, cid) if group == "topic" else po.positions(conn, cid, topic)
+
+
+@app.get("/companies/{cid}/timeline", tags=["companies"],
+         summary="Everything dated about one company, oldest first: verified positions and statements, verified "
+                 "facts (fines, decisions ...) and alerts about it; each with its source and dates")
+def company_timeline(cid: int, start: str | None = Query(default=None, alias="from"),
+                     end: str | None = Query(default=None, alias="to"), user=Depends(require("read")),
+                     conn=Depends(db)):
+    if not conn.execute("SELECT 1 FROM companies WHERE id = %s", (cid,)).fetchone():
+        raise HTTPException(404, "Not a tracked company (see GET /companies)")
+    from agent import positions as po
+    try:
+        with _llm_conn() as c:
+            return po.timeline(c, cid, start, end)
+    except ValueError:
+        raise HTTPException(422, "from / to must be dates like 2026-01-31")
 
 
 @app.post("/companies/{cid}/briefing", tags=["companies"], status_code=201,

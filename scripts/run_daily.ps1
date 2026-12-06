@@ -14,7 +14,9 @@
 #   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
 #   3b companies type new organisation bubbles (company / public body / group ...); roles are flagged,
 #               never people                                                            LLM only for unclear names
-#   3c positions read new pages of followed companies: their positions, quote + verifier checked  LLM
+#   3c positions Companies agent: positions / statements / proposals of followed companies, from their own
+#               pages and from CREG/ACER/EC documents that name them (code picks the sentences); each gets a
+#               topic from the Topics table; quote + verifier checked                    LLM (only where a sentence fits)
 #   4 detect    find changes ONCE for everyone (prices, documents, new graph facts)
 #               and deliver them to matching watches (feeds; email/Teams are stubs)     free
 #   5 digests   a verified one-page briefing for each watch that is due                 LLM
@@ -75,7 +77,7 @@ Invoke-Step "2 graph"   "agent"     "graph build" $true
 if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }
 Invoke-Step "3b companies" "agent"   ("companies classify" + $(if ($capped) { " --no-llm" } else { "" })) $false
-Invoke-Step "3c positions" "agent"   "positions extract all" $true
+Invoke-Step "3c positions" "agent"   "positions extract all --mentions" $true
 Invoke-Step "4 detect"  "collector" "detect --quiet" $false
 Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
 
