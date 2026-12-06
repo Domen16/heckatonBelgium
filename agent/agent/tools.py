@@ -261,10 +261,13 @@ def outages_active(cur, a: dict):
       FROM current_outages
       WHERE state <> 'cancelled' AND bidding_zone = upper(coalesce(%(z)s, 'BE'))
         AND (%(u)s::boolean IS NOT TRUE OR NOT planned)
-        AND starts_at < coalesce(%(at)s::timestamptz, %(d)s::date + 1, now())
+        AND (%(n)s::text IS NULL OR asset_name ILIKE '%%' || %(n)s || '%%')
+        AND (starts_at <= %(at)s::timestamptz                     -- an outage starting at that very moment counts
+             OR %(at)s::timestamptz IS NULL AND starts_at < coalesce(%(d)s::date + 1, now()))
         AND (ends_at IS NULL OR ends_at > coalesce(%(at)s::timestamptz, %(d)s::date::timestamptz, now()))
       ORDER BY planned, unavailable_mw DESC NULLS LAST LIMIT 20""",
-                {"z": a.get("zone"), "u": a.get("unplanned_only"), "at": a.get("at"), "d": day})
+                {"z": a.get("zone"), "u": a.get("unplanned_only"), "at": a.get("at"), "d": day,
+                 "n": (a.get("asset") or "").strip() or None})
     return cur
 
 
@@ -357,7 +360,9 @@ SCHEMAS = [
             "zone": {"type": "string", "description": "BE (default), FR, NL, DE"},
             "date": {"type": "string", "description": "YYYY-MM-DD (UTC day); omit for now"},
             "at": {"type": "string", "description": "one moment, ISO time; overrides date"},
-            "unplanned_only": {"type": "boolean", "description": "only forced (unplanned) outages"}}}}},
+            "unplanned_only": {"type": "boolean", "description": "only forced (unplanned) outages"},
+            "asset": {"type": "string", "description": "part of a unit or grid element name, when the question "
+                                                      "names one (e.g. 'Marcinelle', 'Doel')"}}}}},
     {"type": "function", "function": {
         "name": "market_stats",
         "description": ("Per UTC day for one market series: min, max, mean, spread (stddev), percentiles p05/p25/"
@@ -413,9 +418,13 @@ class Seen:
     context: dict = field(default_factory=dict)
     # Daily statistics shown (mean, median, percentiles, spread): value -> the citation of the row holding it.
     stat_cites: dict = field(default_factory=dict)
+    # Days the Markets agent flagged (market_stats rows with flags): their min / max and citations, for the
+    # code check that an answer about an unusual day does not leave out the flagged extreme.
+    flagged_days: list = field(default_factory=list)
 
     def __ior__(self, other: "Seen") -> "Seen":
         self.stat_cites.update(other.stat_cites)
+        self.flagged_days += [d for d in other.flagged_days if d not in self.flagged_days]
         self.claims |= other.claims
         self.sources |= other.sources
         self.values |= other.values
@@ -483,7 +492,10 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
             else (r.get("asset_detail") or "grid element")
         return [(f"source:{r['source_id']}", f"{r['publisher']} outage message (version {r['version']}, updated "
                                              f"{r['published_at']}): {'planned' if r['planned'] else 'forced'} outage of "
-                                             f"{r['asset_name']} in {r['bidding_zone']}, {mw}, from {r['starts_at']} to "
+                                             f"{r['asset_name']}" + (f" ({r['fuel']})" if r.get("fuel") else "")
+                                             + (f", {r['asset_type']}" if r.get("asset_type") else "")
+                                             + (f", border {r['border']}" if r.get("border") else "")
+                                             + f" in {r['bidding_zone']}, {mw}, from {r['starts_at']} to "
                                              f"{r['ends_at'] or 'open end'}" + (f"; reason: {r['reason']}" if r.get('reason') else ""))]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
@@ -547,5 +559,11 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
                     context[item].append(meaning)
         except (KeyError, TypeError):  # a meaning is a help for the verifier, never a reason to fail
             pass
+    flagged = [{"series": r["series"], "day": str(r["day_utc"]), "unit": r.get("unit"),
+                "flags": [f.get("flag") for f in r["flags"]], "min": r["min"], "min_at": r.get("min_at"),
+                "min_claim_id": r.get("min_claim_id"), "max": r["max"], "max_at": r.get("max_at"),
+                "max_claim_id": r.get("max_claim_id")}
+               for r in rows if name == "market_stats" and isinstance(r.get("flags"), list) and r["flags"]
+               and r.get("min_claim_id") and r.get("max_claim_id")]
     return (json.dumps({"rows": rows}, separators=(",", ":"), ensure_ascii=False),
-            Seen(claim_ids, source_ids, values, chunk_ids, context, stat_cites))
+            Seen(claim_ids, source_ids, values, chunk_ids, context, stat_cites, flagged))

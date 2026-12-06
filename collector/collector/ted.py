@@ -16,6 +16,8 @@ Each kept notice becomes:
 A notice already stored (same publication number) is skipped. TED publishes changes as new notices.
 
   python -m collector ted dry-run <registry id> [--file PATH.json]   show what WOULD be stored (no writes)
+  python -m collector ted scope                                       grid / not grid for each stored notice
+Scope (migration 35): only grid notices reach cards and alerts; the rest stay stored, marked out of scope.
 """
 from __future__ import annotations
 
@@ -197,7 +199,81 @@ def collect(conn, src: dict) -> tuple[int, int]:
             print(f"    +  {p['published']}  {p['notice_id']}  {p['buyer'][:30]}: {p['title'][:60]}")
         else:
             unchanged += 1
+    score(conn, verbose=True)
     return new, unchanged
+
+
+# ---------------------------------------------------------------- scope: is the notice about the grid?
+SCOPE_RULE = "grid-v2"
+# Grid operators (TSOs, DSOs, grid companies and municipal utilities that run a grid). Any notice of theirs is kept.
+GRID_BUYER = re.compile(
+    r"\b(Elia|50Hertz|Amprion|TenneT|TransnetBW|Energinet|Fluvius|ORES|Sibelga|RESA|AIEG|AIESH|Infrabel|"
+    r"DB Energie|Stromnetz|Westnetz|Bayernwerk|E\.DIS|Avacon|Mitnetz|Distributienet|e-netz|enercity|EnBW|EAM|WSW|"
+    r"Stadtwerke|Städtische werke|Versorgungsbetriebe|Energie und Wasser|infra fürth|"
+    r"[\w-]*Netze?( GmbH| AG|service)?)\b", re.I)
+NOT_GRID_OPERATOR = re.compile(r"\bDB (Netz|InfraGO)\b", re.I)       # rail track, not power
+# Main CPV (the first code of the notice) that is grid equipment or grid works.
+GRID_CPV = ("3117",       # transformers (incl. 31171 liquid dielectric, 31174 power supply transformers)
+            "3121",       # switchgear, switching and protecting apparatus (31210-31219, incl. 31218 busbars)
+            "3132",       # power distribution cables, HV / MV / LV cable (31320, 31321...)
+            "31682300",   # medium-voltage equipment
+            "45231400",   # construction work for electricity power lines
+            "45232200",   # ancillary works for electricity power lines
+            "45232210",   # overhead line construction
+            "4523222",    # substation construction (45232220) and transformer substation (45232221)
+            "44212222", "44212224",   # transmission pylons, poles for overhead lines
+            "45315400", "45315700", "45317200")   # HV installation, switching station, transformer installation
+# Buyers that are not grid operators: a grid CPV from them is in-house electrics (schools, hospitals, labs ...).
+NOT_GRID_BUYER = re.compile(
+    r"(Klinik|Krankenhaus|Hochschul|Universit|Schul|Fraunhofer|Helmholtz|Forschung|Stiftung|Bauamt|Liegenschaft|"
+    r"Entwässerung|Abwasser|Kläranlage|Gemeinde|Stadtverwaltung|Schloss|Wasserstraßen|Bundesamt|Endlagerung|"
+    r"Brainergy|Internationale Zusammenarbeit|Joint Research|SCK CEN|Feuerwehr|Vermögen und Bau|Wissenschaftsstadt|"
+    r"Universitätsstadt|Bau Gesellschaft|Gebäudemanagement)", re.I)
+
+
+def main_cpv(p: dict) -> str | None:
+    """TED lists the main CPV first; our sorted cpv_codes do not keep that order, the raw field does."""
+    raw = (p.get("raw") or {}).get("classification-cpv") or p.get("cpv_codes") or []
+    return str(raw[0]) if raw else None
+
+
+def scope(p: dict) -> tuple[bool, str]:
+    """(in scope, reason). Pure and deterministic. Keep: a grid operator's notice, or a grid-equipment main CPV
+    from a buyer that is not a school / hospital / lab / municipality etc."""
+    buyers = p.get("buyers") or [b.strip() for b in (p.get("buyer") or "").split(";")]
+    op = next((b for b in buyers if GRID_BUYER.search(b) and not NOT_GRID_OPERATOR.search(b)), None)
+    if op:
+        return True, f"grid operator buyer: {op[:60]}"
+    cpv = main_cpv(p) or ""
+    grid = cpv.startswith(GRID_CPV) and not cpv.startswith("31321700")      # signalling cable is rail, not grid
+    other = next((b for b in buyers if NOT_GRID_BUYER.search(b) or NOT_GRID_OPERATOR.search(b)), None)
+    if grid and not other:
+        return True, f"main CPV {cpv} is grid equipment / grid works"
+    if grid:
+        return False, f"main CPV {cpv} is grid-type, but the buyer ({other[:50]}) is not a grid operator: in-house electrics"
+    return False, f"not a grid operator, and main CPV {cpv or '(none)'} is not grid equipment"
+
+
+def score(conn, verbose: bool = False) -> dict:
+    """Write a scope decision (rule SCOPE_RULE) for every stored notice that has none yet. Append-only."""
+    rows = conn.execute("""SELECT p.notice_id, p.buyer, p.cpv_codes, p.raw FROM procurement_notices p
+                           WHERE NOT EXISTS (SELECT 1 FROM procurement_scope s
+                                             WHERE s.notice_id = p.notice_id AND s.rule = %s)""",
+                        (SCOPE_RULE,)).fetchall()
+    out = {"in": 0, "out": 0, "dropped": []}
+    with conn.transaction():
+        for nid, buyer, cpv, raw in rows:
+            ok, why = scope({"buyer": buyer, "cpv_codes": cpv, "raw": raw})
+            conn.execute("INSERT INTO procurement_scope (notice_id, rule, in_scope, reason) VALUES (%s,%s,%s,%s) "
+                         "ON CONFLICT DO NOTHING", (nid, SCOPE_RULE, ok, why))
+            out["in" if ok else "out"] += 1
+            if not ok:
+                out["dropped"].append((nid, buyer, why))
+    if verbose:
+        print(f"  scope {SCOPE_RULE}: {out['in']} in scope, {out['out']} out of scope (kept stored, not shown)")
+        for nid, buyer, why in out["dropped"][:12]:
+            print(f"    out  {nid:12} {buyer[:40]:40} {why}")
+    return out
 
 
 def dry_run(conn, sid: int, path: str | None = None, show: int = 12) -> list[dict]:
@@ -221,6 +297,8 @@ def dry_run(conn, sid: int, path: str | None = None, show: int = 12) -> list[dic
         for m in p["matched"]:
             by[m] = by.get(m, 0) + 1
     print(f"  by list: {by}")
+    sc = [(p, *scope(p)) for p in notices]
+    print(f"  scope {SCOPE_RULE}: {sum(1 for x in sc if x[1])} in scope, {sum(1 for x in sc if not x[1])} out of scope")
     open_ = sorted((p for p in notices if p["deadline"] and p["deadline"] >= today), key=lambda p: p["deadline"])
     print(f"  open tenders with a deadline: {len(open_)}")
     for p in open_[:5]:
@@ -234,9 +312,9 @@ def dry_run(conn, sid: int, path: str | None = None, show: int = 12) -> list[dic
 
 
 def add_parser(sub) -> None:
-    d = sub.add_parser("ted", help="TED procurement notices: dry-run a source without storing")
-    d.add_argument("tcmd", choices=["dry-run"])
-    d.add_argument("source", type=int)
+    d = sub.add_parser("ted", help="TED procurement notices: dry-run a source, or decide grid scope")
+    d.add_argument("tcmd", choices=["dry-run", "scope"], help="scope: decide grid / not grid for stored notices")
+    d.add_argument("source", type=int, nargs="?")
     d.add_argument("--file", help="a saved API answer (nothing is fetched)")
     d.add_argument("--show", type=int, default=12)
     d.set_defaults(func=main)
@@ -246,5 +324,8 @@ def main(a: argparse.Namespace) -> int:
     import psycopg
     sys.stdout.reconfigure(encoding="utf-8")
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        if a.tcmd == "scope":
+            score(conn, verbose=True)
+            return 0
         dry_run(conn, a.source, a.file, a.show)
     return 0

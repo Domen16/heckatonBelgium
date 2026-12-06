@@ -171,6 +171,11 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
                 text = verify.IDK
         if verbose:
             print(f"  verifier: {verified}, removed {len(v['removed'])}, ${vcost:.6f}, {vlat:.1f}s")
+    # Code check: an answer about an unusual day keeps the extreme the Markets agent flagged (after the verifier).
+    text, fx3, add_used = fixes.add_flagged_extremes(text, question, seen, idk=verify.IDK)
+    if fx3:
+        fx += fx3
+        used.setdefault("claim", set()).update(add_used["claim"])
     footer = citations.sources_footer(conn, used)
     text = text or "(no traceable answer: nothing the model said could be tied to a claim or source)"
     # One structure per sentence: text + clickable sources + both checks; removed sentences stay visible.

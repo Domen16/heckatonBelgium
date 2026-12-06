@@ -19,7 +19,7 @@ import re
 CATEGORIES = ("market", "regulatory", "companies", "infrastructure", "outages", "summary")
 LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
-NOTES = {"infrastructure": "Empty until the TED source is approved (it is proposed; Domen approves it).",
+NOTES = {"infrastructure": "Empty until the TED source is approved. Only grid tenders are shown (grid operators, or grid equipment as the main CPV); corrected notices are merged.",
          "outages": "Empty until the Elia outage source is approved (it is proposed; Domen approves it).",
          "summary": "The top cards of the 4 categories, plus estimates labelled status=estimate (not facts)."}
 SEV = {"major": 0, "notable": 1, "info": 2}
@@ -176,23 +176,23 @@ def infrastructure(conn, limit: int = 50) -> list[dict]:
     try:
         rows = conn.execute("""
             SELECT id, notice_id, notice_type, buyer, title, cpv_codes, value_eur, currency, deadline, award_date,
-                   winner, country, url, published_at, source_id
-            FROM approved_procurement_notices
+                   winner, country, url, published_at, source_id, versions, version_ids
+            FROM current_procurement_notices
             ORDER BY (deadline >= current_date) IS TRUE DESC,        -- open tenders first, nearest deadline first
                      CASE WHEN deadline >= current_date THEN deadline END, published_at DESC LIMIT %s""",
                             (limit,)).fetchall()
-    except Exception:                       # the procurement tables come with the TED source (migration 31)
+    except Exception:                       # the procurement tables come with the TED source (migrations 32, 35)
         conn.rollback()
         return []
     today, out = dt.date.today(), []
     for (nid, notice, ntype, buyer, title, cpv, value, cur, deadline, award, winner, country, url, published,
-         sid) in rows:
+         sid, versions, version_ids) in rows:
         open_ = deadline and deadline >= today
         head = (f"deadline in {(deadline - today).days} days" if open_
                 else _num(value, cur or "EUR") if value is not None else (ntype or "notice"))
         text = f"{buyer} ({country}): {title}." + (f" CPV {', '.join(cpv[:3])}." if cpv else "") \
             + (f" Value {_num(value, cur or 'EUR')} (as stated)." if value is not None else " No value stated.") \
-            + (f" Awarded to {winner}." if winner else "")
+            + (f" Awarded to {winner}." if winner else "")             + (f" Newest of {versions} TED notices for this tender." if versions > 1 else "")
         out.append({"id": f"infrastructure:notice:{nid}", "category": "infrastructure",
                     "kind": f"procurement_{ntype or 'notice'}", "title": title[:120], "headline": head,
                     "trend": None, "text": text,
@@ -201,7 +201,7 @@ def infrastructure(conn, limit: int = 50) -> list[dict]:
                     "severity": "notable" if open_ and (deadline - today).days <= 14 else "info",
                     "tags": {"topics": [], "companies": [], "products": []},
                     "ask_prompt": f"What is {buyer} buying, and until when can suppliers bid?",
-                    "ref": {"notice_id": notice}})
+                    "ref": {"notice_id": notice, "versions": versions, "version_ids": list(version_ids)}})
     return out
 
 

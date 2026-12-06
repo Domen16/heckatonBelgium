@@ -72,6 +72,36 @@ check(f"nothing collected before approval (status {src[1]}): {n_all} stored, {n_
       src[1] == "approved" or n_all == 0, (src[1], n_all))
 ch = detect.procurement_deadline(conn, {"days_ahead": 14}) + detect.procurement_award(conn, {"max_age_days": 60})
 check("the detector reads only approved notices", src[1] == "approved" or ch == [], ch)
+
+# scope (grid only) and merged versions
+def sc(buyer, cpv):
+    return ted.scope({"buyer": buyer, "raw": {"classification-cpv": cpv}})
+check("scope: a grid operator's notice is kept whatever the CPV (Elia, printed matter)", sc("Elia Asset", ["22000000"])[0])
+check("scope: a DSO (Netze BW) is kept", sc("Netze BW GmbH", ["45232221"])[0])
+check("scope: grid equipment as the main CPV from another buyer is kept (transformers)", sc("GEKA mbH", ["31170000"])[0])
+check("scope: a hospital's electrical fitting work is out, with a reason",
+      not sc("Universitätsklinikum Düsseldorf", ["45311200", "31214000"])[0]
+      and "not grid equipment" in sc("Universitätsklinikum Düsseldorf", ["45311200", "31214000"])[1])
+check("scope: a grid CPV from a school / municipality buyer is out (in-house electrics)",
+      not sc("Wissenschaftsstadt Darmstadt", ["45232221"])[0])
+check("scope: the main CPV is the FIRST code (a school with a power-line code further down is out)",
+      not sc("Eigenbetrieb Da-Di-Werk, Gebäudemanagement", ["45214200", "45231400"])[0])
+check("scope: rail track (DB Netz, signalling cable) is not a grid operator",
+      not sc("DB Netz AG (Bukr 16)", ["45234100", "45231400"])[0] and not sc("DB InfraGO AG", ["31321700"])[0])
+if src[1] == "approved" and n_all:
+    unscored = conn.execute("""SELECT count(*) FROM procurement_notices p WHERE NOT EXISTS
+                               (SELECT 1 FROM procurement_scope s WHERE s.notice_id = p.notice_id)""").fetchone()[0]
+    check("every stored notice has a scope decision (nothing deleted)", unscored == 0, unscored)
+    dup = conn.execute("""SELECT count(*) FROM (SELECT tender_key FROM current_procurement_notices
+                          GROUP BY tender_key HAVING count(*) > 1) x""").fetchone()[0]
+    check("one row per tender in current_procurement_notices (corrections merged, newest wins)", dup == 0, dup)
+    bad = conn.execute("""SELECT count(*) FROM current_procurement_notices c JOIN procurement_notices o
+                          ON o.notice_id = ANY(c.version_ids) WHERE o.published_at > c.published_at""").fetchone()[0]
+    check("the shown version is the newest one", bad == 0, bad)
+    dd = conn.execute("""SELECT count(*) FROM (SELECT baseline->>'first_notice_id' FROM approved_changes
+                         WHERE rule = 'procurement_deadline' AND NOT coalesce((baseline->>'withdrawn')::boolean, false)
+                         GROUP BY 1, baseline->>'deadline' HAVING count(*) > 1) x""").fetchone()[0]
+    check("one deadline alert per tender", dd == 0, dd)
 for rule in ("procurement_deadline", "procurement_award"):
     check(f"rule {rule} is registered", conn.execute("SELECT 1 FROM change_rules WHERE name = %s",
                                                      (rule,)).fetchone() is not None)

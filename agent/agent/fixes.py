@@ -5,6 +5,9 @@
 2. check_extremes: a sentence that says highest / lowest / peak / maximum / minimum and cites a claim must cite
    the TRUE extreme of that series in the period. Code recomputes it from the database; a wrong one is replaced by
    a code-written sentence citing the true extreme (or removed when that is not possible).
+3. add_flagged_extremes: an answer about an unusual / volatile day that leaves out the extreme the Markets agent
+   flagged (the day's lowest for an unusually low day, highest for a high one, both for a volatile one) gets one
+   code-written sentence with that value and its claim citation. Runs after the verifier: no model can drop it.
 """
 from __future__ import annotations
 
@@ -42,7 +45,8 @@ def repair_stat_citations(text: str, seen) -> tuple[str, list[str]]:
         cites = CITE_ANY.findall(sent)
         body = CITE_ANY.sub("", sent)
         nums = [n for n in map(_f, NUM.findall(citations.DATES.sub("", body))) if n is not None]
-        claimish = cites and all(c.lower().lstrip("[ ").startswith("claim") for c in cites)
+        # a claim citation on a stats sentence is wrong even when source citations sit next to it
+        claimish = cites and any(c.lower().lstrip("[ ").startswith("claim") for c in cites)
         targets = {stat.get(round(n, 2)) for n in nums if round(n, 2) in stat}
         if claimish and nums and len(targets) == 1 and None not in targets \
                 and all(round(n, 2) in stat or abs(n) < 32 or (n.is_integer() and 1900 <= n <= 2100)
@@ -132,3 +136,56 @@ def check_extremes(conn, text: str, question: str, seen) -> tuple[str, list[str]
             dropped.append(f"{sent}   <- {reason}")
             fixes.append({"fix": "extreme_removed", "before": sent, "reason": reason})
     return "\n".join(out), dropped, fixes
+
+
+UNUSUAL = re.compile(r"\b(?:unusual\w*|anomal\w*|abnormal\w*|extreme\w*|volatil\w*|calm|special|odd|strange|"
+                     r"normal|typical|out of the ordinary)\b", re.I)
+WANTS = {"low_anomaly": ("min",), "high_anomaly": ("max",)}
+FLAG_WORDS = {"low_anomaly": "unusually low", "high_anomaly": "unusually high", "volatile": "volatile",
+              "calm": "calm", "long": "long (system short of energy)", "short": "short (system long)"}
+
+
+def _has(text: str, value: float) -> bool:
+    body = CITE_ANY.sub("", text)
+    return any(abs(n - value) < 0.006 for n in map(_f, NUM.findall(body)) if n is not None)
+
+
+def _num(v: float) -> str:
+    return f"{v:,.2f}".rstrip("0").rstrip(".")
+
+
+def add_flagged_extremes(text: str, question: str, seen, idk: str | None = None) -> tuple[str, list[dict], dict]:
+    """Returns (text, fixes, ids used by the added sentences). Only for questions about an unusual day."""
+    days = getattr(seen, "flagged_days", []) or []
+    if not days or not UNUSUAL.search(question):
+        return text, [], {"claim": set()}
+    start, end = _period(question, dt.date.fromisoformat(days[0]["day"]))
+    asked = [d for d in days if start <= dt.date.fromisoformat(d["day"]) <= end]
+    if not asked and len(days) == 1:
+        asked = days
+    base = "" if (idk and text.strip() == idk) else text
+    added, fixes, used = [], [], {"claim": set()}
+    for d in asked:
+        wants = set()
+        for f in d["flags"]:
+            wants |= set(WANTS.get(f, ("min", "max")))
+        missing = [k for k in ("min", "max") if k in wants and not _has(base, float(d[k]))]
+        if not missing:
+            continue
+        unit = f" {d['unit']}" if d.get("unit") else ""
+        parts = []
+        for k in missing:
+            at = d.get(f"{k}_at")
+            when = f" at {str(at)[11:16]} UTC" if at and len(str(at)) >= 16 else ""      # ISO text from the tool
+            parts.append(f"{'lowest' if k == 'min' else 'highest'} value {_num(float(d[k]))}{unit}{when} "
+                         f"[claim:{d[f'{k}_claim_id']}]")
+            used["claim"].add(int(d[f"{k}_claim_id"]))
+        day = dt.date.fromisoformat(d["day"])
+        labels = ", ".join(dict.fromkeys(FLAG_WORDS.get(f, f) for f in d["flags"]))
+        sent = (f"The Markets agent flagged {day.day} {day:%B %Y} ({d['series'].replace('_', ' ')}) as {labels}; "
+                + " and ".join(parts) + ".")
+        added.append(sent)
+        fixes.append({"fix": "flagged_extreme", "day": d["day"], "series": d["series"], "added": sent})
+    if not added:
+        return text, [], {"claim": set()}
+    return ("\n".join([s for s in [base.strip()] if s] + added)), fixes, used

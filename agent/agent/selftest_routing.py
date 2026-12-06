@@ -105,5 +105,18 @@ check("percentile with a made-up id -> the stats row's citation", "[source:4]" i
 t, fx = fixes.repair_stat_citations("The lowest price was -1000 EUR/MWh at 04:45 UTC [claim:849].", s)
 check("a real min/max claim citation is left alone", not fx and "[claim:849]" in t, t)
 
+# flagged extremes: an answer about an unusual day keeps the extreme the Markets agent flagged (code, after verifier)
+FD = {"series": "imbalance_price", "day": "2026-12-04", "unit": "EUR/MWh", "flags": ["low_anomaly"], "min": -1000.0,
+      "min_at": "2026-12-04T04:45:00+00:00", "min_claim_id": 1, "max": 450.2, "max_at": "2026-12-04T18:00:00+00:00",
+      "max_claim_id": 2}
+sf = tools.Seen(flagged_days=[FD])
+out, fx, u = fixes.add_flagged_extremes("A volatile day [claim:2].", "Was 4 December 2026 an unusual day?", sf)
+check("unusual day: the flagged low (-1,000) is added with its claim when the answer leaves it out",
+      "-1,000" in out and "[claim:1]" in out and u["claim"] == {1} and fx, out)
+check("unusual day: nothing added when the answer already has the flagged extreme",
+      fixes.add_flagged_extremes("Lowest -1,000 EUR/MWh [claim:1].", "Was 4 December 2026 unusual?", sf)[1] == [])
+check("not about an unusual day -> nothing added",
+      fixes.add_flagged_extremes("x", "What was the median on 4 December 2026?", sf)[1] == [])
+
 print(f"\n{sum(results)}/{len(results)} passed")
 raise SystemExit(0 if all(results) else 1)

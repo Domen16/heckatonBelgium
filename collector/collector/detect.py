@@ -515,9 +515,9 @@ def _notices(conn, where: str, args: tuple) -> list[tuple]:
     try:
         return conn.execute(f"""
             SELECT id, notice_id, notice_type, buyer, buyer_group, country, title, cpv_codes, value_eur, currency,
-                   deadline, award_date, winner, matched, url, published_at, source_id
-            FROM approved_procurement_notices WHERE {where} ORDER BY id""", args).fetchall()
-    except Exception:                 # table not there yet (migration 32)
+                   deadline, award_date, winner, matched, url, published_at, source_id, first_notice_id, versions
+            FROM current_procurement_notices WHERE {where} ORDER BY id""", args).fetchall()
+    except Exception:                 # view not there yet (migrations 32, 35)
         conn.rollback()
         return []
 
@@ -531,15 +531,16 @@ def procurement_deadline(conn, p: dict) -> list[Change]:
     today = dt.date.today()
     out = []
     for (nid, pid, ntype, buyer, group, country, title, cpv, value, cur, deadline, _, _, matched, url, published,
-         sid) in _notices(conn, "deadline BETWEEN %s AND %s AND notice_type NOT LIKE 'can%%'",
+         sid, first, versions) in _notices(conn, "deadline BETWEEN %s AND %s AND notice_type NOT LIKE 'can%%'",
                           (today, today + dt.timedelta(days=p["days_ahead"]))):
         val = f", value {float(value):,.0f} {cur} as stated" if value is not None else ""
         out.append(Change("procurement_deadline", "notable", buyer, "tender_deadline",
                           dt.datetime.combine(deadline, dt.time(), dt.timezone.utc),
                           f"Tender closes {deadline:%d %b %Y}: {buyer}: {title}{val} (TED {pid})",
-                          f"procurement_deadline:{pid}", title=title, source_ids=[sid], publisher="TED",
+                          f"procurement_deadline:{first}", title=title, source_ids=[sid], publisher="TED",
                           regions=_regions(country),
-                          baseline={"notice_id": pid, "deadline": deadline.isoformat(), "cpv": list(cpv),
+                          baseline={"notice_id": pid, "first_notice_id": first, "versions": versions,
+                                    "deadline": deadline.isoformat(), "cpv": list(cpv),
                                     "matched": list(matched), "url": url, "topics": []}))
     return out
 
@@ -549,13 +550,13 @@ def procurement_award(conn, p: dict) -> list[Change]:
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p["max_age_days"])
     out = []
     for (nid, pid, ntype, buyer, group, country, title, cpv, value, cur, deadline, award, winner, matched, url,
-         published, sid) in _notices(conn, "buyer_group = 'Elia group' AND notice_type LIKE 'can%%' "
+         published, sid, first, versions) in _notices(conn, "buyer_group = 'Elia group' AND notice_type LIKE 'can%%' "
                                            "AND published_at >= %s", (since,)):
         val = f" for {float(value):,.0f} {cur} as stated" if value is not None else ""
         out.append(Change("procurement_award", "notable" if value is not None else "info", buyer, "contract_award",
                           published, f"{buyer} awarded {title}" + (f" to {winner}" if winner else "") + val
                           + (f" (contract {award:%d %b %Y})" if award else "") + f" (TED {pid})",
-                          f"procurement_award:{pid}", title=title, new_value=float(value) if value is not None else None,
+                          f"procurement_award:{first}", title=title, new_value=float(value) if value is not None else None,
                           unit=cur, source_ids=[sid], publisher="TED", regions=_regions(country),
                           baseline={"notice_id": pid, "winner": winner, "cpv": list(cpv), "url": url, "topics": []}))
     return out
