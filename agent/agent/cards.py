@@ -177,7 +177,9 @@ def infrastructure(conn, limit: int = 50) -> list[dict]:
         rows = conn.execute("""
             SELECT id, notice_id, notice_type, buyer, title, cpv_codes, value_eur, currency, deadline, award_date,
                    winner, country, url, published_at, source_id
-            FROM approved_procurement_notices ORDER BY coalesce(deadline, published_at::date) DESC LIMIT %s""",
+            FROM approved_procurement_notices
+            ORDER BY (deadline >= current_date) IS TRUE DESC,        -- open tenders first, nearest deadline first
+                     CASE WHEN deadline >= current_date THEN deadline END, published_at DESC LIMIT %s""",
                             (limit,)).fetchall()
     except Exception:                       # the procurement tables come with the TED source (migration 31)
         conn.rollback()
@@ -320,7 +322,7 @@ def _note(conn, c: str):
         if n[0]:
             return (f"{n[0]} more series ({n[1].replace('worldbank', 'World Bank')}) start once their proposed "
                     f"source is approved.")
-    return NOTES.get(c)
+    return None if c in ("infrastructure", "outages") else NOTES.get(c)
 
 
 def categories(conn) -> list[dict]:
@@ -332,6 +334,7 @@ def categories(conn) -> list[dict]:
         latest = max((w for w in when if w <= now), default=None)
         upcoming = min((w for w in when if w > now), default=None)       # e.g. the next consultation deadline
         out.append({"key": c, "label": LABELS[c], "count": len(cs), "latest": latest, "next": upcoming,
-                    "note": _note(conn, c), "by_status": {s: sum(1 for x in cs if x["status"] == s)
+                    "note": _note(conn, c) if cs or c not in ("infrastructure", "outages") else NOTES.get(c),
+                    "by_status": {s: sum(1 for x in cs if x["status"] == s)
                                   for s in ("verified", "estimate", "unconfirmed")}})
     return out
