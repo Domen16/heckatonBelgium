@@ -459,12 +459,54 @@ def company_statement(conn, p: dict) -> list[Change]:
     return out
 
 
+# ------------------------------------------------------------------ Markets agent
+FLAG_WORDS = {"high_anomaly": "unusually high day", "low_anomaly": "unusually low day", "volatile": "volatile day",
+              "calm": "calm day", "long": "long (surplus) day", "short": "short (deficit) day"}
+
+
+def _market_flags(conn, flags: tuple, max_age_days: int) -> list[Change]:
+    since = dt.date.today() - dt.timedelta(days=max_age_days)
+    out = []
+    for (fid, series, day, flag, sev, value, reason, claim_ids, source_ids, ctx, key, name, unit, products,
+         topic, parent) in conn.execute("""
+            SELECT f.id, f.series, f.day, f.flag, f.severity, f.value, f.reason, f.claim_ids, f.source_ids, f.context,
+                   split_part(f.dedup_key, '#', 1), m.name, m.unit, m.products, m.topic_key, t.parent
+            FROM current_market_flags f JOIN market_series m ON m.key = f.series LEFT JOIN topics t ON t.key = m.topic_key
+            WHERE f.flag = ANY(%s) AND f.day >= %s ORDER BY f.day, f.id""", (list(flags), since)):
+        ctx_txt = ""
+        if ctx:
+            ctx_txt = (" Same day, as context only (not a cause): "
+                       + "; ".join(f"{c['publisher']}: {c['what'][:80]}" for c in ctx[:2]) + ".")
+        rule = "market_anomaly" if flag.endswith("anomaly") else "market_regime"
+        start = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
+        out.append(Change(rule, sev, "BE", series, start,
+                          f"{name}, {day:%d %b %Y}: {FLAG_WORDS[flag]}: {reason}.{ctx_txt}",
+                          f"market:{key}", happened_to=start + dt.timedelta(days=1),
+                          new_value=float(value) if value is not None else None, unit=unit,
+                          claim_ids=list(claim_ids), source_ids=list(source_ids), products=list(products),
+                          regions=["BE"], publisher="Elia",
+                          baseline={"flag_id": fid, "flag": flag, "series": series,
+                                    "topics": [x for x in (topic, parent) if x], "context": ctx}))
+    return out
+
+
+def market_anomaly(conn, p: dict) -> list[Change]:
+    """A day far outside its series' recent days (Markets agent flag)."""
+    return _market_flags(conn, ("high_anomaly", "low_anomaly"), p["max_age_days"])
+
+
+def market_regime(conn, p: dict) -> list[Change]:
+    """A volatile / calm / long / short day (Markets agent flag)."""
+    return _market_flags(conn, ("volatile", "calm", "long", "short"), p["max_age_days"])
+
+
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
          "new_document": new_document, "document_version": document_version,
          "revision": revision, "validation": validation, "graph_fact": graph_fact,
          "topic_deadline": topic_deadline, "topic_decision": topic_decision,
-         "position_change": position_change, "company_statement": company_statement}
+         "position_change": position_change, "company_statement": company_statement,
+         "market_anomaly": market_anomaly, "market_regime": market_regime}
 
 
 # ------------------------------------------------------------------ run

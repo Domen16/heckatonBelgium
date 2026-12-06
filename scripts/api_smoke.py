@@ -184,6 +184,22 @@ def main() -> int:
     results.append(step(f"add 'Fluxys Belgium SA' -> linked by the resolver to {(d.get('linked_to') or {}).get('name')}",
                         s if (d.get("linked_to") or {}).get("name") == "Fluxys Belgium" else 0, d, 201))
 
+    # Markets agent
+    s, d = call("GET", "/markets", tok["chloe"])
+    results.append(step(f"markets: {[(m['key'], m['status']) for m in d][:4] if isinstance(d, list) else d} ...",
+                        s if isinstance(d, list) and any(m["status"] == "waiting_for_token" for m in d) else 0, d, 200))
+    s, d = call("GET", "/markets/imbalance_price/stats?from=2026-12-04&to=2026-12-04", tok["chloe"])
+    day = (d.get("days") or [{}])[0] if isinstance(d, dict) else {}
+    ok = day.get("p50") is not None and day.get("min") <= day.get("p05") <= day.get("p50") <= day.get("p95") <= day.get("max")
+    results.append(step(f"imbalance 4 Dec: min {day.get('min')}, median {day.get('p50')}, p95 {day.get('p95')}, "
+                        f"flags {[f['flag'] for f in day.get('flags', [])]}", s if ok else 0, d, 200))
+    s, d = call("GET", "/markets/entsoe_be_day_ahead_price/stats", tok["chloe"])
+    results.append(step(f"ENTSO-E slot: {d.get('status')}", s if d.get("status") == "waiting_for_token" else 0, d, 200))
+    s, d = call("GET", "/markets/nope/stats", tok["chloe"])
+    results.append(step("unknown series -> 404", s, d, 404))
+    s, d = call("GET", "/changes?rule=market_anomaly&limit=3", tok["chloe"])
+    results.append(step(f"market_anomaly alerts: {len(d) if isinstance(d, list) else d}", s, d, 200))
+
     if llm:
         s, d = call("POST", "/digests", tok["ana"], {})
         results.append(step(f"ana's digest {d.get('id')}: {d.get('cost_usd')} USD, removed {len(d.get('dropped', []))}",

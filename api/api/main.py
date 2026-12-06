@@ -614,6 +614,55 @@ def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), co
                         {"k": k, "n": max(1, min(limit, 500))}).fetchall()
 
 
+# ------------------------------------------------------------------ Markets agent (read-only)
+@app.get("/markets", tags=["markets"],
+         summary="Tracked market series: what is live (Elia), what waits for a source or the ENTSO-E token, "
+                 "with the latest day's statistics and flags")
+def markets(user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute("""SELECT key, name, description, provider, dataset, unit, registry_id, status, status_note,
+                                  products, topic_key FROM market_series
+                           ORDER BY status = 'active' DESC, provider, key""").fetchall()
+    for r in rows:
+        r["latest"] = conn.execute("""SELECT day, points, min, max, mean, p50, complete FROM market_daily_stats
+                                      WHERE series = %s ORDER BY day DESC LIMIT 1""", (r["key"],)).fetchone()
+        r["flags_30d"] = conn.execute("""SELECT count(*) AS n FROM current_market_flags
+                                         WHERE series = %s AND day >= current_date - 30""", (r["key"],)).fetchone()["n"]
+    return rows
+
+
+@app.get("/markets/{series}/stats", tags=["markets"],
+         summary="Daily statistics (min, max, mean, spread, percentiles) per UTC day, with that day's anomaly / "
+                 "regime flags and same-day context (context only, never a cause)")
+def market_stats(series: str, start: str | None = Query(default=None, alias="from"),
+                 end: str | None = Query(default=None, alias="to"), days: int = 14,
+                 user=Depends(require("read")), conn=Depends(db)):
+    m = conn.execute("SELECT key, name, unit, status, status_note FROM market_series WHERE key = %s",
+                     (series,)).fetchone()
+    if not m:
+        raise HTTPException(404, "Unknown series (see GET /markets)")
+    if m["status"] != "active":
+        return {**m, "days": [], "note": m["status_note"]}
+    try:
+        rows = conn.execute("""SELECT day, points, complete, min, max, mean, stddev, p05, p25, p50, p75, p95,
+                                      min_claim_id, min_at, max_claim_id, max_at, source_ids
+                               FROM market_daily_stats WHERE series = %(s)s
+                                 AND (%(f)s::date IS NULL OR day >= %(f)s::date)
+                                 AND (%(t)s::date IS NULL OR day <= %(t)s::date)
+                               ORDER BY day DESC LIMIT %(n)s""",
+                            {"s": series, "f": start, "t": end, "n": max(1, min(days, 366))}).fetchall()
+    except psycopg.errors.InvalidDatetimeFormat:
+        raise HTTPException(422, "from / to must be dates like 2026-01-31")
+    flags: dict = {}
+    for f in conn.execute("""SELECT id, day, flag, severity, value, reason, baseline, claim_ids, source_ids, context
+                             FROM current_market_flags WHERE series = %s AND day = ANY(%s) ORDER BY id""",
+                          (series, [r["day"] for r in rows])):
+        flags.setdefault(f["day"], []).append(f)
+    for r in rows:
+        r["flags"] = flags.get(r["day"], [])
+    return {**m, "days": rows,
+            "note": "Days are UTC. Context items happened on the same day; that does not mean they caused anything."}
+
+
 @app.get("/usage", tags=["agent"], summary="LLM spend per day and today's budget")
 def usage(user=Depends(require("read")), conn=Depends(db)):
     days = conn.execute("""SELECT at::date AS day, model, count(DISTINCT run_id) AS runs, sum(tokens_in) AS tokens_in,

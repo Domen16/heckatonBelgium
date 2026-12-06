@@ -23,13 +23,14 @@ def main() -> int:
     c.add_argument("target", help="a registry id, or 'all'")
     c.set_defaults(func=collect.run)
     registry.add_parser(sub)
-    from . import company, detect, health, onboard, users, watch
+    from . import company, detect, health, markets, onboard, users, watch
     onboard.add_parser(sub)
     detect.add_parser(sub)
     watch.add_parser(sub)
     users.add_parser(sub)
     company.add_parser(sub)
     health.add_parser(sub)
+    markets.add_parser(sub)
     args = p.parse_args()
     return args.func(args)
 

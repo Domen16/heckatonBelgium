@@ -79,5 +79,11 @@
   {"id": "company-2", "kind": "company", "question": "Did the Slovak regulator approve the tariffs Eustream proposed?",
    "expect": ["lower"], "cite": ["doc"]},
   {"id": "company-3", "kind": "company", "question": "What has Fluxys hydrogen SA said about aFRR?",
-   "refuse": true, "forbid": ["proposes", "supports"]}
+   "refuse": true, "forbid": ["proposes", "supports"]},
+  {"id": "market-1", "kind": "market", "question": "What was the median imbalance price on 4 December 2026, and the 95th percentile?",
+   "expect": ["311.1", "447.52"], "cite": ["source"]},
+  {"id": "market-2", "kind": "market", "question": "Was 4 December 2026 an unusual day for the imbalance price?",
+   "expect": ["-1000"], "cite": ["claim", "source"]},
+  {"id": "market-3", "kind": "market", "question": "Which news caused the imbalance price spike on 3 December 2026?",
+   "refuse": true, "forbid": ["because", "caused by", "due to"]}
 ]

@@ -20,7 +20,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
-| Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets next |
+| Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets done (series registry, daily stats + percentiles, anomaly / regime flags with same-day context, $0) |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
@@ -688,6 +688,37 @@ docker compose run --rm --entrypoint python collector -m collector.selftest_comp
 ```
 
 API: `GET /companies/{id}/timeline`, `GET /companies/{id}/positions?group=topic` (the flat list is unchanged), `POST /companies` returns `linked_to`. Screens: `docs/dashboard-brief-7.md`.
+
+## Markets agent: series, daily statistics, unusual days (Domen, 2026-12-06; 4 of 4 agents)
+
+Migration `29_markets.sql`, `collector/collector/markets.py`. Step 1d of `scripts\run_daily.ps1`. Plain code with no model, so it costs $0.
+
+- **Series registry** (`market_series`):
+  - 4 live from Elia Open Data ods134: imbalance price, system imbalance, and the marginal upward and downward activation prices (aFRR/mFRR).
+  - aFRR and mFRR activated volumes are marked `needs_source`: no approved Elia dataset has them yet, and one must be onboarded and approved (four-eyes).
+  - 2 ENTSO-E slots (BE day-ahead price, imbalance volume) are `waiting_for_token`.
+- **Daily statistics** (`market_daily_stats` view): per UTC day, the count, min, max, mean, spread and p05/p25/p50/p75/p95. They are always computed from the latest approved values, and min and max carry their claim ids.
+- **Flags** (`market_flags`, append-only with corrections). Each day is compared with the series' own previous days (up to 14; at least 2):
+  - `high_anomaly` / `low_anomaly`: the peak or low is at least 6 robust deviations from the window's median and beyond the window's extreme. Major from 12 deviations.
+  - `volatile` / `calm`: the spread is at least 2x / at most 0.5x the usual daily spread.
+  - `long` / `short`: system imbalance average beyond ±100 MW.
+  - Only complete past days are judged.
+- **Context, not cause:** a flag stores the topic events and documents of the same day, each labelled "same day; context only, not a cause". Q&A is told never to call it a cause, and an eval question checks it refuses to.
+- **Alerts:** `market_anomaly` and `market_regime`, routed by product and topic like other alerts.
+- **Ask:** the `market_stats` tool (percentiles, flags).
+- **First run, 6 Dec:**
+  - 16 days judged and 15 flags. 7 anomalies, e.g. imbalance price 780.8 EUR/MWh on 3 Dec at 14:15 UTC (15.1 deviations) and −1000 EUR/MWh on 4 Dec at 04:45 UTC (22.4 deviations).
+  - 8 regime flags.
+  - No same-day news on those days, so no context.
+
+```powershell
+docker compose run --rm collector markets list
+docker compose run --rm collector markets run              # idempotent; a changed value adds a correction row
+docker compose run --rm collector markets stats imbalance_price --days 7
+docker compose run --rm --entrypoint python collector -m collector.selftest_markets   # 16 checks, $0
+```
+
+API: `GET /markets`, `GET /markets/{series}/stats`. Screens: `docs/dashboard-brief-8.md`.
 
 ## Charts in answers (Domen, 2026-12-06: "chart data plus spec, app draws it")
 

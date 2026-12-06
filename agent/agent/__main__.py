@@ -53,6 +53,9 @@ Rules:
 - One fact per sentence.
 - For "what is coming up", deadlines, consultations or dates of effect on a topic, use topic_timeline (cite each
   event as its [doc:ID] and give its date as written in the quote).
+- For percentiles, medians, spread, or whether a day was unusual / volatile, use market_stats (cite min/max with
+  min_cite / max_cite, and mean, spread and percentiles with stats_cite). News of the same
+  day is context only: never say it caused a price move.
 - For what a company wants, proposes, supports or opposes, use company_positions (cite [doc:ID]; if own_source is
   false, say "according to <publisher>").
 - If the user asks to see, plot, chart, compare or show a trend or distribution, call make_chart (one call), then

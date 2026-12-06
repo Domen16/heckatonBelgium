@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -236,10 +237,25 @@ def company_positions(cur, a: dict):
     return cur
 
 
+def market_stats(cur, a: dict):
+    """Daily statistics with percentiles for a tracked series, plus the Markets agent's flags for each day."""
+    cur.execute("""
+      SELECT s.series, s.day AS day_utc, s.unit, s.points, s.min, s.min_at, s.min_claim_id, s.max, s.max_at,
+             s.max_claim_id, s.mean, s.stddev, s.p05, s.p25, s.p50, s.p75, s.p95, s.source_ids,
+             (SELECT coalesce(jsonb_agg(jsonb_build_object('flag', f.flag, 'severity', f.severity, 'reason', f.reason,
+                                                           'context', f.context)), '[]')
+              FROM current_market_flags f WHERE f.series = s.series AND f.day = s.day) AS flags
+      FROM market_daily_stats s
+      WHERE s.series = %(s)s AND s.day >= %(f)s::date AND s.day <= coalesce(%(t)s::date, %(f)s::date)
+      ORDER BY s.day LIMIT 31""", {"s": a.get("series", "imbalance_price"), "f": a.get("start_date"),
+                                   "t": a.get("end_date")})
+    return cur
+
+
 RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
-           "topic_timeline": topic_timeline, "company_positions": company_positions}
+           "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES},
@@ -313,6 +329,19 @@ SCHEMAS = [
             "from_date": {"type": "string", "description": "YYYY-MM-DD, events on/after"},
             "to_date": {"type": "string", "description": "YYYY-MM-DD, events on/before"}},
             "required": ["topic"]}}},
+    {"type": "function", "function": {
+        "name": "market_stats",
+        "description": ("Per UTC day for one market series: min, max, mean, spread (stddev), percentiles p05/p25/"
+                        "p50 (median)/p75/p95, and the Markets agent's flags (unusually high/low day, volatile, "
+                        "calm, long/short) with their reason. A flag's context lists news of the same day: it is "
+                        "context only, never say it caused the move. Use for percentiles, medians, 'was it an "
+                        "unusual day', 'how volatile'."),
+        "parameters": {"type": "object", "properties": {
+            "series": {"type": "string", "enum": ["imbalance_price", "system_imbalance", "marginal_incremental_price",
+                                                  "marginal_decremental_price"]},
+            "start_date": {"type": "string", "description": "YYYY-MM-DD (UTC day)"},
+            "end_date": {"type": "string", "description": "YYYY-MM-DD inclusive; omit for one day"}},
+            "required": ["series", "start_date"]}}},
     {"type": "function", "function": {
         "name": "company_positions",
         "description": ("What a company itself wants, proposes, supports, opposes or answered in a consultation, "
@@ -402,6 +431,16 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "topic_timeline":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
                                          f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "market_stats":
+        day, ser, u = r["day_utc"], r["series"], r["unit"] or ""
+        flags = "; ".join(f"{f['flag']} ({f['severity']}): {f['reason']}" for f in r.get("flags") or []) or "no flags"
+        out = [(f"claim:{r['min_claim_id']}", f"MINIMUM {ser} on UTC day {day}: {r['min']} {u} at {_hm(r['min_at'])}"),
+               (f"claim:{r['max_claim_id']}", f"MAXIMUM {ser} on UTC day {day}: {r['max']} {u} at {_hm(r['max_at'])}")]
+        out += [(f"source:{s_}", f"{ser} on UTC day {day} over {r['points']} quarter-hours (computed from this "
+                                 f"source): mean {r['mean']}, stddev {r['stddev']}, p05 {r['p05']}, p25 {r['p25']}, "
+                                 f"median p50 {r['p50']}, p75 {r['p75']}, p95 {r['p95']} {u}; Markets agent flags: "
+                                 f"{flags}") for s_ in r.get("source_ids") or []]
+        return out
     if name == "company_positions":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title']}', published {r['published_at']}; "
                                          f"{r['company']} {r['kind']} on {r['topic']} ({r['stance']}"
@@ -435,6 +474,8 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
             r["min_cite"] = f"[claim:{r['min_claim_id']}]"
             r["max_cite"] = f"[claim:{r['max_claim_id']}]"
             r["avg_cite"] = " ".join(f"[source:{s}]" for s in r.get("source_ids") or [])
+        if "p50" in r:              # market_stats: mean, spread and percentiles are computed from the sources
+            r["stats_cite"] = r["avg_cite"]
 
     claim_ids, source_ids, values = set(), set(), set()
     chunk_ids = {int(r["chunk_id"]) for r in rows if r.get("chunk_id") is not None}
@@ -442,6 +483,8 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
         values.update(float(v) for k, v in r.items()
                       if isinstance(v, (int, float)) and not k.endswith("id")
                       and k not in ("quarter_hours", "similarity"))
+        for f in r.get("flags") or [] if isinstance(r.get("flags"), list) else []:   # market_stats flag reasons
+            values.update(float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", str(f.get("reason", ""))))
         for k in ("claim_id", "min_claim_id", "max_claim_id"):
             if r.get(k) is not None:
                 claim_ids.add(int(r[k]))
