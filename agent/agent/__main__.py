@@ -17,6 +17,7 @@ LLM_MAX_TOKENS output per call, 20 rows per tool, and a daily $ budget.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 import sys
@@ -26,7 +27,7 @@ from decimal import Decimal
 
 import psycopg
 
-from . import charts, citations, evidence, llm, tools, verify
+from . import charts, citations, evidence, fixes, llm, router, tools, verify
 
 SYSTEM = """You answer questions about the Belgian electricity balancing market using ONLY the tools.
 Data: Elia quarter-hour imbalance data (dataset ods134), Nov 30 - Dec 4 2026. All data times UTC. Prices EUR/MWh, imbalance MW.
@@ -96,8 +97,13 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         raise Refused(f"Daily budget reached: ${today:.4f} of ${llm.DAILY_BUDGET}. Raise LLM_DAILY_BUDGET_USD in .env.", 3)
 
     run_id = uuid.uuid4()
-    messages = [{"role": "system", "content": SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC)."},
-                {"role": "user", "content": question}]
+    # Routing: the answer model only sees the 2-3 tools this question needs (plus search_documents).
+    rt = router.route(conn, question, log, run_id)
+    schemas = [sc for sc in tools.SCHEMAS + [charts.SCHEMA] if sc["function"]["name"] in rt["tools"]]
+    system = (SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC)."
+              + "".join(f"\nNOTE: {n}" for n in rt["notes"])
+              + f"\nTools for this question: {', '.join(rt['tools'])}.")
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     seen = tools.Seen()
     total = llm.Usage(0, 0)
     reply, steps = "", []
@@ -105,7 +111,7 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
 
     for step in range(1, llm.MAX_STEPS + 1):
         last = step == llm.MAX_STEPS
-        msg, u = llm.chat(messages, tools.SCHEMAS + [charts.SCHEMA], force_answer=last)
+        msg, u = llm.chat(messages, schemas, force_answer=last)
         log(conn, run_id, step, question, u)
         total = llm.Usage(total.tokens_in + u.tokens_in, total.tokens_out + u.tokens_out)
         messages.append(msg)
@@ -116,6 +122,11 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         if verbose:
             print(f"  step {step}: {u.tokens_in} in / {u.tokens_out} out"
                   + (f"  -> {', '.join(c['function']['name'] + c['function']['arguments'] for c in calls)}" if calls else "  -> answer"))
+        if not calls and step == 1 and not last:
+            # Small models sometimes answer "I don't have tool access" without trying: nudge once.
+            messages.append({"role": "user", "content": "Call one of the tools first, then answer from what it "
+                                                        "returns."})
+            continue
         if not calls:
             reply = msg["content"]
             break
@@ -134,7 +145,12 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         reply = ("I found no data from an approved source for this question. "
                  "Either it is not collected yet, or its source is not approved.")
     reply = re.sub(r",?\s*\bcited as\b:?\s*", " ", reply or "")       # small models echo the field name
+    # Code fixes before the checks: stats numbers get their stats-row citation; "highest/lowest" must be true.
+    reply, fx = fixes.repair_stat_citations(reply, seen)
+    reply, x_dropped, fx2 = fixes.check_extremes(conn, reply, question, seen)
+    fx += fx2
     text, dropped, used = citations.check(conn, reply, seen, question=question)
+    dropped = x_dropped + dropped
 
     verified, vcost, vlat, vmap, vmodel = "off", 0.0, 0.0, None, None
     if (verify.enabled() if verify_on is None else verify_on) and text and (seen.claims or seen.sources or seen.chunks):
@@ -157,7 +173,13 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
     text = text or "(no traceable answer: nothing the model said could be tied to a claim or source)"
     # One structure per sentence: text + clickable sources + both checks; removed sentences stay visible.
     sents = evidence.build(conn, citations.sentences(text), vmap, vmodel)
+    with conn.transaction():
+        conn.execute("""INSERT INTO ask_routes (run_id, question, intents, tools, method, evidence, fixes)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                     (run_id, question, rt["intents"], rt["tools"], rt["method"],
+                      json.dumps({**rt["evidence"], "notes": rt["notes"]}), json.dumps(fx, default=str)))
     result = {"question": question, "run_id": str(run_id),
+              "route": {k: rt[k] for k in ("intents", "tools", "method", "notes")}, "fixes": fx,
               "answer": text,
               "answer_markdown": "\n".join(evidence.render(s) for s in sents),
               "sentences": sents, "removed": evidence.removed(dropped),

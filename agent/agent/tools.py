@@ -382,8 +382,11 @@ class Seen:
     # The citation checker only knows that 780.8 belongs to claim 617; the verifier also needs to know
     # that 617 was the MAXIMUM of 3 December, so it can catch "780.8 was the LOWEST" or "on 2 December".
     context: dict = field(default_factory=dict)
+    # Daily statistics shown (mean, median, percentiles, spread): value -> the citation of the row holding it.
+    stat_cites: dict = field(default_factory=dict)
 
     def __ior__(self, other: "Seen") -> "Seen":
+        self.stat_cites.update(other.stat_cites)
         self.claims |= other.claims
         self.sources |= other.sources
         self.values |= other.values
@@ -491,6 +494,12 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
         if r.get("source_id") is not None:
             source_ids.add(int(r["source_id"]))
         source_ids.update(int(s) for s in r.get("source_ids") or [])
+    stat_cites = {}
+    for r in rows:
+        if r.get("avg_cite"):
+            for k in ("avg", "mean", "stddev", "p05", "p25", "p50", "p75", "p95"):
+                if isinstance(r.get(k), (int, float)):
+                    stat_cites[round(float(r[k]), 2)] = r["avg_cite"]
     context: dict = {}
     for r in rows:
         try:
@@ -501,4 +510,4 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
         except (KeyError, TypeError):  # a meaning is a help for the verifier, never a reason to fail
             pass
     return (json.dumps({"rows": rows}, separators=(",", ":"), ensure_ascii=False),
-            Seen(claim_ids, source_ids, values, chunk_ids, context))
+            Seen(claim_ids, source_ids, values, chunk_ids, context, stat_cites))

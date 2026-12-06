@@ -21,6 +21,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
 | Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets done (series registry, daily stats + percentiles, anomaly / regime flags with same-day context, $0) |
+| Ask routing: code picks 2-3 tools per question; code checks highest/lowest claims and stats citations | done; eval 32-36/40 over 5 runs (was 30/40); traps 12/12 caught |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
@@ -620,6 +621,30 @@ docker compose run --rm --entrypoint python collector -m collector.selftest_heal
 ```
 
 API: `GET /sources/health`, `GET /sources/{id}/health`, `GET /costs/daily`. Screens: `docs/dashboard-brief-5.md`.
+
+## Ask routing: each question sees only the 2-3 tools it needs (Domen, 2026-12-06)
+
+Migration `30_ask_routes.sql`, `agent/agent/router.py`, `agent/agent/fixes.py`.
+
+- **Router:**
+  - Code rules first: keywords, company names and topic names from the database. They pick 1-3 intents from a fixed list (extreme, value at a time, average, stats, chart, topic, company, facts, why, documents).
+  - Each intent maps to 2-3 tools, and `search_documents` is always added.
+  - The small model is asked only when the rules are unsure: on the eval set, 36 of 40 questions are routed by rules alone.
+  - The answer model sees 2.9 tools on average instead of 11.
+  - A question about another country gets a note to say "no data" instead of giving Belgian values.
+- **Logging:** every answer's route (intents, tools, rules or model, matched words) and any code fixes go to `ask_routes`. `POST /ask` also returns `route` and `fixes` (additive).
+- **Code check on highest / lowest:** a sentence that says highest / peak / maximum / lowest / minimum and cites a value must cite the true extreme of that series in the question's period. Code recomputes it from the database; a wrong one is replaced by a code-written sentence citing the true extreme, or removed. This fixes the "286.08 was the highest on 3 Dec" case (the true highest is 780.8).
+- **Stats citations:** a mean / median / percentile cited as a claim (or with a made-up id) gets the citation of the stats row that holds it. The number itself is never changed.
+- **Nudge:** if the model answers without calling any tool, it is asked once to call one first.
+- **Results:**
+  - Full eval set, 5 runs after routing: 32, 35, 36, 34, 35 of 40. Before routing: 30 of 40.
+  - Every run: data 8/8, don't-know 4/4, charts 4/4, graph 6/6. Market 3/3 in 4 of 5 runs.
+  - Trap set: 12/12 wrong sentences caught, 1/13 false alarm.
+  - The remaining misses are safe "don't know" answers or the verifier being strict, not wrong facts.
+
+```powershell
+docker compose run --rm --entrypoint python agent -m agent.selftest_routing    # 25 checks, $0
+```
 
 ## Topics agent: topics, dated events and deadlines (Domen, 2026-12-06; 2 of 4 agents)
 
