@@ -620,11 +620,16 @@ def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), co
                  "with the latest day's statistics and flags")
 def markets(user=Depends(require("read")), conn=Depends(db)):
     rows = conn.execute("""SELECT key, name, description, provider, dataset, unit, registry_id, status, status_note,
-                                  products, topic_key FROM market_series
+                                  products, topic_key, frequency FROM market_series
                            ORDER BY status = 'active' DESC, provider, key""").fetchall()
     for r in rows:
-        r["latest"] = conn.execute("""SELECT day, points, min, max, mean, p50, complete FROM market_daily_stats
-                                      WHERE series = %s ORDER BY day DESC LIMIT 1""", (r["key"],)).fetchone()
+        if r["frequency"] == "month":       # World Bank Pink Sheet: one value per month
+            r["latest"] = conn.execute("""SELECT month, value, change_pct, yoy_pct, min_12m, max_12m
+                                          FROM market_monthly_stats WHERE series = %s ORDER BY month DESC LIMIT 1""",
+                                       (r["key"],)).fetchone()
+        else:
+            r["latest"] = conn.execute("""SELECT day, points, min, max, mean, p50, complete FROM market_daily_stats
+                                          WHERE series = %s ORDER BY day DESC LIMIT 1""", (r["key"],)).fetchone()
         r["flags_30d"] = conn.execute("""SELECT count(*) AS n FROM current_market_flags
                                          WHERE series = %s AND day >= current_date - 30""", (r["key"],)).fetchone()["n"]
     return rows
@@ -636,12 +641,20 @@ def markets(user=Depends(require("read")), conn=Depends(db)):
 def market_stats(series: str, start: str | None = Query(default=None, alias="from"),
                  end: str | None = Query(default=None, alias="to"), days: int = 14,
                  user=Depends(require("read")), conn=Depends(db)):
-    m = conn.execute("SELECT key, name, unit, status, status_note FROM market_series WHERE key = %s",
+    m = conn.execute("SELECT key, name, unit, status, status_note, frequency FROM market_series WHERE key = %s",
                      (series,)).fetchone()
     if not m:
         raise HTTPException(404, "Unknown series (see GET /markets)")
     if m["status"] != "active":
         return {**m, "days": [], "note": m["status_note"]}
+    if m["frequency"] == "month":
+        months = conn.execute("""SELECT month, value, prev_value, change_pct, year_ago_value, yoy_pct, min_12m, max_12m,
+                                        avg_12m, claim_id, source_id FROM market_monthly_stats WHERE series = %s
+                                 ORDER BY month DESC LIMIT %s""", (series, max(1, min(days, 120)))).fetchall()
+        flags = conn.execute("""SELECT id, day, flag, severity, value, reason, baseline FROM current_market_flags
+                                WHERE series = %s ORDER BY day DESC, id""", (series,)).fetchall()
+        return {**m, "days": [], "months": months, "flags": flags,
+                "note": "Monthly averages (World Bank Pink Sheet). `days` is a count of months here."}
     try:
         rows = conn.execute("""SELECT day, points, complete, min, max, mean, stddev, p05, p25, p50, p75, p95,
                                       min_claim_id, min_at, max_claim_id, max_at, source_ids
@@ -661,6 +674,42 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
         r["flags"] = flags.get(r["day"], [])
     return {**m, "days": rows,
             "note": "Days are UTC. Context items happened on the same day; that does not mean they caused anything."}
+
+
+# ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
+@app.get("/intel/cards", tags=["intel"],
+         summary="Simple cards in one format: market | regulatory | companies | infrastructure | summary. "
+                 "Each has a title, a headline number or trend, short text, sources with dates, a status "
+                 "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
+                 "companies and products")
+def intel_cards(category: Literal["market", "regulatory", "companies", "infrastructure", "summary"] | None = None,
+                mine: bool = False, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
+    from agent import cards as intel
+    with _llm_conn() as c:
+        tags = intel.tags_of(c, user["username"]) if mine else None
+        out = intel.cards(c, category, max(1, min(limit, 200)), tags)
+    return {"category": category, "mine": mine, "filter": tags, "count": len(out), "cards": out}
+
+
+@app.get("/intel/categories", tags=["intel"], summary="The 5 card tabs with counts, the latest and next date each")
+def intel_categories(user=Depends(require("read"))):
+    from agent import cards as intel
+    with _llm_conn() as c:
+        return intel.categories(c)
+
+
+@app.post("/intel/estimate", tags=["intel"], status_code=201,
+          summary="Write a new 'what this may mean for Elia' line from the top verified cards (one small-model call, "
+                  "about $0.0003; labelled status=estimate, never a fact; daily budget enforced)")
+def intel_estimate(mine: bool = False, user=Depends(require("ask"))):
+    from agent import cards as intel, estimate
+    with _llm_conn() as c:
+        e = estimate.make(c, intel.top(c, user["username"] if mine else None), "summary",
+                          owner=user["username"])
+    if not e:
+        raise HTTPException(409, "No estimate stored: switched off, budget reached, nothing to say, or it failed the "
+                                 "checks (it must cite the cards, use cautious words and add no new numbers).")
+    return e
 
 
 @app.get("/usage", tags=["agent"], summary="LLM spend per day and today's budget")

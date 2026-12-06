@@ -11,6 +11,8 @@ How a day is judged, against the series' own recent days (the trailing window, u
   volatile / calm              the day's spread (standard deviation) is at least 2x (at most 0.5x) the median
                                daily spread of the window. Info.
   long / short                 system imbalance only: the day's average is above +X MW or below -X MW. Info.
+Monthly series (World Bank Pink Sheet) are judged per month by judge_month: high / low anomaly against the 24
+months before, and big_move for a change of 20% or more vs the month before (major from 40%).
 Only complete past days are judged (at least 90 of 96 quarter-hours). A day needs at least 2 earlier days.
 A re-computation that gives a different value adds a correction row; nothing is overwritten.
 Same-day topic events and documents are attached as CONTEXT: they happened on the same day, which does not
@@ -129,10 +131,66 @@ def _save(conn, series: str, day: dt.date, f: dict, ctx: list) -> str:
     return "corrected" if cur else "new"
 
 
+MONTHLY = {"window_months": 24, "min_months": 12, "k": 4.0, "move_pct": 20.0, "major_move_pct": 40.0,
+           "min_spread_pct": 3.0}   # monthly averages drift slowly: a spread below 3% of the median is not "usual"
+
+
+def judge_month(month: dt.date, value: float, claim_id, source_id, before: list[float], p: dict = MONTHLY) -> list[dict]:
+    """Flags for one month of a monthly series, given the earlier months (oldest first). Pure: easy to test.
+      high_anomaly / low_anomaly  more than K robust deviations from the median of the window AND beyond its range
+      big_move                    at least move_pct % up or down vs the month before (major from major_move_pct %)"""
+    out = []
+    window = before[-p["window_months"]:]
+    if len(window) >= p["min_months"]:
+        med, spread = robust(window)
+        spread = max(spread, abs(med) * p["min_spread_pct"] / 100)
+        base = {"window_months": len(window), "median": round(med, 2), "robust_spread": round(spread, 2),
+                "window_max": max(window), "window_min": min(window), "k": p["k"]}
+        for flag, z, beyond in (("high_anomaly", (value - med) / spread, value > max(window)),
+                                ("low_anomaly", (med - value) / spread, value < min(window))):
+            if z >= p["k"] and beyond:
+                out.append({"flag": flag, "severity": "major" if z >= 2 * p["k"] else "notable", "value": value,
+                            "claim_ids": [claim_id], "source_ids": [source_id],
+                            "baseline": {**base, "deviations": round(z, 1)},
+                            "reason": f"{month:%B %Y} value {value:g} is {z:.1f} robust deviations from the median "
+                                      f"{med:g} of the {len(window)} months before, and "
+                                      f"{'above their maximum' if flag == 'high_anomaly' else 'below their minimum'} "
+                                      f"{max(window) if flag == 'high_anomaly' else min(window):g}"})
+    if before and before[-1]:
+        pct = 100 * (value - before[-1]) / abs(before[-1])
+        if abs(pct) >= p["move_pct"]:
+            out.append({"flag": "big_move", "severity": "major" if abs(pct) >= p["major_move_pct"] else "notable",
+                        "value": value, "claim_ids": [claim_id], "source_ids": [source_id],
+                        "baseline": {"previous": before[-1], "change_pct": round(pct, 1), "threshold_pct": p["move_pct"]},
+                        "reason": f"{month:%B %Y} value {value:g} is {pct:+.1f}% vs the month before ({before[-1]:g})"})
+    return out
+
+
+def run_monthly(conn, quiet: bool = False, p: dict = MONTHLY) -> dict:
+    tot = {"series": 0, "months": 0, "new": 0, "corrected": 0, "unchanged": 0}
+    for (key,) in conn.execute("""SELECT key FROM market_series WHERE status = 'active' AND frequency = 'month'
+                                  ORDER BY key""").fetchall():
+        tot["series"] += 1
+        rows = conn.execute("""SELECT month, value, claim_id, source_id FROM market_monthly_stats
+                               WHERE series = %s ORDER BY month""", (key,)).fetchall()
+        for i, (month, value, cid, sid) in enumerate(rows):
+            if i == 0:
+                continue
+            tot["months"] += 1
+            for f in judge_month(month, float(value), cid, sid, [float(r[1]) for r in rows[:i]], p):
+                r = _save(conn, key, month, f, [])
+                tot[r] += 1
+                if not quiet and r != "unchanged":
+                    print(f"  {key} {month:%Y-%m} {f['flag']:12} [{f['severity']}] {f['reason']}")
+    print("markets monthly:", json.dumps(tot))
+    return tot
+
+
 def run(conn, quiet: bool = False, p: dict = PARAMS) -> dict:
     today = dt.datetime.now(dt.timezone.utc).date()
     tot = {"series": 0, "days": 0, "new": 0, "corrected": 0, "unchanged": 0}
-    for key, predicate in conn.execute("SELECT key, predicate FROM market_series WHERE status = 'active' ORDER BY key"):
+    for key, predicate in conn.execute("""SELECT key, predicate FROM market_series WHERE status = 'active'
+                                          AND frequency <> 'month' ORDER BY key""").fetchall():
         tot["series"] += 1
         days = _points(conn, predicate)
         full = sorted(d for d, pts in days.items() if len(pts) >= p["min_points"] and d < today)
@@ -165,6 +223,7 @@ def main(a: argparse.Namespace) -> int:
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         if a.cmd == "run":
             run(conn, a.quiet)
+            run_monthly(conn, a.quiet)
             return 0
         if a.cmd == "list":
             for k, name, prov, status, note in conn.execute(

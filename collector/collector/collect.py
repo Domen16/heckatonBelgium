@@ -70,7 +70,17 @@ def _elia_ods134(conn, src: dict) -> tuple[int, int]:
     return new, unchanged
 
 
-CUSTOM = {"elia_ods134": _elia_ods134}
+def _dataset_table(conn, src: dict) -> tuple[int, int]:
+    from . import datasets
+    return datasets.collect(conn, src)
+
+
+def _ted_search(conn, src: dict) -> tuple[int, int]:
+    from . import ted
+    return ted.collect(conn, src)
+
+
+CUSTOM = {"elia_ods134": _elia_ods134, "dataset_table": _dataset_table, "ted_search": _ted_search}
 
 
 def collect_one(conn, src: dict) -> str:

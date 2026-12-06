@@ -247,6 +247,17 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
                 f"{usage.tokens_in} in / {usage.tokens_out} out = ${usage.cost:.6f}"
                 + (f"; verifier ${vcost:.6f}, {vlat:.1f}s" if vcost else "") + "._\n")
 
+    # Optional: one more small-model call for "what this may mean for Elia", labelled an estimate (estimate.py).
+    est = None
+    if rows:
+        from . import cards as intel, estimate
+        try:
+            est = estimate.make(conn, intel.top(conn, owner), "digest", owner=owner)
+        except Exception as e:                       # an estimate must never break a digest
+            print(f"estimate skipped: {type(e).__name__}: {e}")
+            conn.rollback()
+        if est:
+            md += estimate.markdown(est)
     removed = evidence.removed(dropped)
     did = conn.execute("""INSERT INTO digests (watch_id, owner, period_from, period_to, markdown, change_ids, dropped,
                                                model, tokens_in, tokens_out, cost_usd, sentences, removed)
@@ -262,7 +273,8 @@ def build(conn, owner: str, watch_id: int | None, period: str | None) -> dict:
             "period_to": now.isoformat(), "markdown": md, "change_ids": [r[0] for r in rows], "dropped": dropped,
             "tokens_in": usage.tokens_in, "tokens_out": usage.tokens_out, "cost_usd": float(usage.cost) + vcost,
             "sentences": sentences_out, "removed": removed,
-            "delivery": delivery, "verified": verified, "verifier_cost_usd": vcost, "verifier_latency_s": vlat, "model": llm.MODEL}
+            "delivery": delivery, "verified": verified, "verifier_cost_usd": vcost, "verifier_latency_s": vlat, "model": llm.MODEL,
+            "estimate": est}
 
 
 def digest(conn, owner: str, watch_id: int | None, period: str | None) -> int:

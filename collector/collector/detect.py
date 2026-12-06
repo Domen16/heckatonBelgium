@@ -461,30 +461,40 @@ def company_statement(conn, p: dict) -> list[Change]:
 
 # ------------------------------------------------------------------ Markets agent
 FLAG_WORDS = {"high_anomaly": "unusually high day", "low_anomaly": "unusually low day", "volatile": "volatile day",
-              "calm": "calm day", "long": "long (surplus) day", "short": "short (deficit) day"}
+              "calm": "calm day", "long": "long (surplus) day", "short": "short (deficit) day",
+              "big_move": "big move vs the month before"}
+PROVIDER = {"elia": ("Elia", ["BE"], "BE"), "entsoe": ("ENTSO-E", ["BE"], "BE"),
+            "worldbank": ("World Bank", [], "global")}
 
 
 def _market_flags(conn, flags: tuple, max_age_days: int) -> list[Change]:
     since = dt.date.today() - dt.timedelta(days=max_age_days)
     out = []
     for (fid, series, day, flag, sev, value, reason, claim_ids, source_ids, ctx, key, name, unit, products,
-         topic, parent) in conn.execute("""
+         topic, parent, provider, freq) in conn.execute("""
             SELECT f.id, f.series, f.day, f.flag, f.severity, f.value, f.reason, f.claim_ids, f.source_ids, f.context,
-                   split_part(f.dedup_key, '#', 1), m.name, m.unit, m.products, m.topic_key, t.parent
+                   split_part(f.dedup_key, '#', 1), m.name, m.unit, m.products, m.topic_key, t.parent, m.provider,
+                   m.frequency
             FROM current_market_flags f JOIN market_series m ON m.key = f.series LEFT JOIN topics t ON t.key = m.topic_key
-            WHERE f.flag = ANY(%s) AND f.day >= %s ORDER BY f.day, f.id""", (list(flags), since)):
+            WHERE f.flag = ANY(%s) AND f.day >= %s - CASE WHEN m.frequency = 'month' THEN 31 ELSE 0 END
+            ORDER BY f.day, f.id""", (list(flags), since)):
         ctx_txt = ""
         if ctx:
             ctx_txt = (" Same day, as context only (not a cause): "
                        + "; ".join(f"{c['publisher']}: {c['what'][:80]}" for c in ctx[:2]) + ".")
-        rule = "market_anomaly" if flag.endswith("anomaly") else "market_regime"
+        rule = "market_anomaly" if flag.endswith("anomaly") or flag == "big_move" else "market_regime"
         start = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
-        out.append(Change(rule, sev, "BE", series, start,
-                          f"{name}, {day:%d %b %Y}: {FLAG_WORDS[flag]}: {reason}.{ctx_txt}",
-                          f"market:{key}", happened_to=start + dt.timedelta(days=1),
+        monthly = freq == "month"
+        end = (dt.datetime.combine((day.replace(day=28) + dt.timedelta(days=4)).replace(day=1), dt.time(),
+                                   dt.timezone.utc) if monthly else start + dt.timedelta(days=1))
+        pub, regions, subject = PROVIDER.get(provider, ("Elia", ["BE"], "BE"))
+        words = FLAG_WORDS[flag].replace(" day", " month") if monthly else FLAG_WORDS[flag]
+        out.append(Change(rule, sev, subject, series, start,
+                          f"{name}, {day:{'%B %Y' if monthly else '%d %b %Y'}}: {words}: {reason}.{ctx_txt}",
+                          f"market:{key}", happened_to=end,
                           new_value=float(value) if value is not None else None, unit=unit,
                           claim_ids=list(claim_ids), source_ids=list(source_ids), products=list(products),
-                          regions=["BE"], publisher="Elia",
+                          regions=regions, publisher=pub,
                           baseline={"flag_id": fid, "flag": flag, "series": series,
                                     "topics": [x for x in (topic, parent) if x], "context": ctx}))
     return out
@@ -492,12 +502,63 @@ def _market_flags(conn, flags: tuple, max_age_days: int) -> list[Change]:
 
 def market_anomaly(conn, p: dict) -> list[Change]:
     """A day far outside its series' recent days (Markets agent flag)."""
-    return _market_flags(conn, ("high_anomaly", "low_anomaly"), p["max_age_days"])
+    return _market_flags(conn, ("high_anomaly", "low_anomaly", "big_move"), p["max_age_days"])
 
 
 def market_regime(conn, p: dict) -> list[Change]:
     """A volatile / calm / long / short day (Markets agent flag)."""
     return _market_flags(conn, ("volatile", "calm", "long", "short"), p["max_age_days"])
+
+
+# ------------------------------------------------------------------ Infrastructure & procurement agent (TED)
+def _notices(conn, where: str, args: tuple) -> list[tuple]:
+    try:
+        return conn.execute(f"""
+            SELECT id, notice_id, notice_type, buyer, buyer_group, country, title, cpv_codes, value_eur, currency,
+                   deadline, award_date, winner, matched, url, published_at, source_id
+            FROM approved_procurement_notices WHERE {where} ORDER BY id""", args).fetchall()
+    except Exception:                 # table not there yet (migration 32)
+        conn.rollback()
+        return []
+
+
+def _regions(country: str) -> list[str]:
+    return sorted({{"BEL": "BE", "DEU": "DE"}.get(c.strip(), c.strip()) for c in (country or "").split(",") if c.strip()})
+
+
+def procurement_deadline(conn, p: dict) -> list[Change]:
+    """An open tender (Elia group, or grid equipment in BE/DE) closes in the next N days (once per notice)."""
+    today = dt.date.today()
+    out = []
+    for (nid, pid, ntype, buyer, group, country, title, cpv, value, cur, deadline, _, _, matched, url, published,
+         sid) in _notices(conn, "deadline BETWEEN %s AND %s AND notice_type NOT LIKE 'can%%'",
+                          (today, today + dt.timedelta(days=p["days_ahead"]))):
+        val = f", value {float(value):,.0f} {cur} as stated" if value is not None else ""
+        out.append(Change("procurement_deadline", "notable", buyer, "tender_deadline",
+                          dt.datetime.combine(deadline, dt.time(), dt.timezone.utc),
+                          f"Tender closes {deadline:%d %b %Y}: {buyer}: {title}{val} (TED {pid})",
+                          f"procurement_deadline:{pid}", title=title, source_ids=[sid], publisher="TED",
+                          regions=_regions(country),
+                          baseline={"notice_id": pid, "deadline": deadline.isoformat(), "cpv": list(cpv),
+                                    "matched": list(matched), "url": url, "topics": []}))
+    return out
+
+
+def procurement_award(conn, p: dict) -> list[Change]:
+    """A contract award by the Elia group published in the last N days."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p["max_age_days"])
+    out = []
+    for (nid, pid, ntype, buyer, group, country, title, cpv, value, cur, deadline, award, winner, matched, url,
+         published, sid) in _notices(conn, "buyer_group = 'Elia group' AND notice_type LIKE 'can%%' "
+                                           "AND published_at >= %s", (since,)):
+        val = f" for {float(value):,.0f} {cur} as stated" if value is not None else ""
+        out.append(Change("procurement_award", "notable" if value is not None else "info", buyer, "contract_award",
+                          published, f"{buyer} awarded {title}" + (f" to {winner}" if winner else "") + val
+                          + (f" (contract {award:%d %b %Y})" if award else "") + f" (TED {pid})",
+                          f"procurement_award:{pid}", title=title, new_value=float(value) if value is not None else None,
+                          unit=cur, source_ids=[sid], publisher="TED", regions=_regions(country),
+                          baseline={"notice_id": pid, "winner": winner, "cpv": list(cpv), "url": url, "topics": []}))
+    return out
 
 
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
@@ -506,7 +567,8 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "revision": revision, "validation": validation, "graph_fact": graph_fact,
          "topic_deadline": topic_deadline, "topic_decision": topic_decision,
          "position_change": position_change, "company_statement": company_statement,
-         "market_anomaly": market_anomaly, "market_regime": market_regime}
+         "market_anomaly": market_anomaly, "market_regime": market_regime,
+         "procurement_deadline": procurement_deadline, "procurement_award": procurement_award}
 
 
 # ------------------------------------------------------------------ run

@@ -60,9 +60,15 @@ check("one current flag per series, day and kind (re-runs add nothing)", dup == 
 ctx = context(conn, dt.date(2026, 12, 1))
 check(f"context for 1 Dec: {len(ctx)} item(s), each labelled context-not-cause",
       ctx and all(c["note"] == CONTEXT_NOTE and "not a cause" in c["note"] for c in ctx), ctx)
-waiting = conn.execute("SELECT key, status FROM market_series WHERE status <> 'active' ORDER BY key").fetchall()
+waiting = conn.execute("""SELECT key, status FROM market_series WHERE status <> 'active' AND provider <> 'worldbank'
+                          ORDER BY key""").fetchall()
 check("aFRR/mFRR volumes wait for a source, ENTSO-E slots wait for the token",
       {s for _, s in waiting} == {"needs_source", "waiting_for_token"} and len(waiting) == 4, waiting)
+wb = conn.execute("SELECT key, status, registry_id FROM market_series WHERE provider = 'worldbank'").fetchall()
+check("World Bank monthly series wait for Domen's approval of their source (not active before that)",
+      len(wb) == 6 and all(s in ("waiting_for_approval", "active") and r for _, s, r in wb)
+      and (all(s == "waiting_for_approval" for _, s, _ in wb) or conn.execute(
+          "SELECT status = 'approved' FROM source_registry WHERE id = %s", (wb[0][2],)).fetchone()[0]), wb)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 raise SystemExit(0 if all(results) else 1)

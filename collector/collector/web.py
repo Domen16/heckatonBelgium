@@ -67,3 +67,19 @@ def get(url: str, *, allowed_domains: list[str], min_interval: float = 1.5,
     r.raise_for_status()
     check_domain(r.url, allowed_domains)                  # a redirect may not leave the fence
     return r
+
+
+def post_json(url: str, body: dict, *, allowed_domains: list[str], min_interval: float = 1.5) -> requests.Response:
+    """A read-only search API that takes a JSON body (e.g. TED). Same fence, robots check and spacing as get()."""
+    check_domain(url, allowed_domains)
+    if not _robots_exempt and not _robots_ok(url):
+        raise Disallowed(f"robots.txt disallows {url}")
+    host = urlsplit(url).netloc
+    wait = float(min_interval) - (time.monotonic() - _last.get(host, 0))
+    if wait > 0:
+        time.sleep(wait)
+    r = _session.post(url, json=body, timeout=60)
+    _last[host] = time.monotonic()
+    r.raise_for_status()
+    check_domain(r.url, allowed_domains)
+    return r

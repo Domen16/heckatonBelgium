@@ -22,7 +22,10 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
 | Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets done (series registry, daily stats + percentiles, anomaly / regime flags with same-day context, $0) |
 | Ask routing: code picks 2-3 tools per question; code checks highest/lowest claims and stats citations | done; eval 32-36/40 over 5 runs (was 30/40); traps 12/12 caught |
-| Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains |
+| Showcase: 4 categories + a summary, one card format (`GET /intel/cards`, `GET /intel/categories`) | done (2026-12-06); Market, Regulation, Companies, Infrastructure, Summary; cards are built by code from checked data, $0 |
+| New sources, PROPOSED (wait for Domen): World Bank Pink Sheet (id 40, monthly gas / LNG / coal / oil prices), TED procurement (id 42, Elia group + grid equipment in BE/DE) | built and dry-run tested; nothing is collected until approved |
+| "What this may mean for Elia" line | done; one gpt-5-nano call per digest (and `POST /intel/estimate`), always labelled estimate, cites its cards, code-checked; about $0.0001 |
+| Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank) and 42 (TED), 30 (regelleistung.net) and 32 (smartEn) |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
 
 Authentication decision (Domen, 2026-12-05):
@@ -920,3 +923,45 @@ Security notes:
 4. `onboard --secret <name>` tests with the key and reports only its name.
 
 Test plan without the ENTSO-E token: Elia ods086 (no key), then a local fake API that only accepts a dummy key.
+
+
+## Showcase: four categories and a summary (Domen, 2026-12-06)
+
+Domen's choice: not all 14 agents, but the information **clearly split and simply shown**. Everything the agents found is one kind of card, in five tabs.
+
+| Tab | Agent | What a card shows | Sources |
+|---|---|---|---|
+| Market | Markets agent | unusual / volatile days, the latest daily statistics, monthly prices | Elia Open Data (live); World Bank Pink Sheet (proposed) |
+| Regulation | Topics agent | upcoming deadlines and consultations, decisions | CREG, ACER, European Commission |
+| Companies | Companies agent | verified positions with a quote, stance changes | company pages and regulator documents |
+| Infrastructure | Procurement agent (TED) | open tenders with deadlines, awards with winners, value only as stated | TED (proposed) |
+| Summary | all | the most important cards of the 4 tabs, plus "what this may mean for Elia" (estimate) | the cards it cites |
+
+A card: `{id, category, kind, title, headline, trend, text, sources[{publisher, url, published_at}], happened_at, status, severity, tags, ask_prompt, ref}`. `status` is `verified` (from checked data), `estimate` (a model's interpretation, never a fact) or `unconfirmed`. `ask_prompt` is a ready question for Ask. `mine=true` keeps only the cards about the user's watches. See `docs/dashboard-brief-9.md`.
+
+**World Bank Pink Sheet** (`collector/collector/datasets.py`, migration 31). A generic XLSX/CSV collector driven by a declarative mapping (sheet, header row, unit row, period column, columns to predicates). Plain code, no model. The file's folder changes every month, so the collector finds the current link on the World Bank page. If a column name or unit changes, the run stops instead of storing wrong numbers. Monthly series: natural gas Europe, LNG Japan, natural gas US, coal Australia and South Africa, Brent. `market_monthly_stats` gives the change vs the month before and vs a year before, and the 12-month range. Monthly flags: unusually high / low month (against the 24 months before) and big move (20% or more vs the month before). Dry run: `docker compose run --rm collector dataset dry-run 40` (nothing is stored).
+
+**TED procurement** (`collector/collector/ted.py`, migration 32). TED Search API v3 (public, no key). Two searches: Elia group buyers (Elia, 50Hertz; TED's name search is fuzzy, so code keeps only real Elia / 50Hertz buyers) and grid equipment in BE/DE (CPV 31170000 transformers, 31320000 power distribution cables, 31214000 switchgear, 45232220 substations, 45231400 power line works). Each notice is a document (Ask can search and cite it) plus a `procurement_notices` row: buyer, title, CPV, value as stated (0 and 1 are "not stated"), deadline, winner, award date, link. Alerts: `procurement_deadline` (an open tender closes in 14 days) and `procurement_award` (an Elia group award). Watch template `grid-procurement`. Dry run: `docker compose run --rm collector ted dry-run 42`.
+
+**What this may mean for Elia** (`agent/agent/estimate.py`, migration 33). One gpt-5-nano call per digest (or `POST /intel/estimate`). Code stores it only if it cites cards it was given, uses careful words (may / could / might) and adds no number that is not in those cards. It is shown as "estimate, not a fact" with the cards it rests on. `ESTIMATE=off` switches it off.
+
+Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14), `collector.selftest_ted` (13), `collector.selftest_markets` (17).
+
+## Roadmap: the 14-agent plan (Domen's spec, 2026-12-06)
+
+| Agent in the spec | Here | State |
+|---|---|---|
+| Market Intelligence | Markets agent (Elia data; World Bank monthly prices) | built |
+| Regulatory | Topics agent (deadlines, consultations, decisions) | built |
+| Competitor / Company | Companies agent (positions, stance changes) | built |
+| Infrastructure & procurement | TED agent | built; waits for approval of source 42 |
+| Validation | verifier (gpt-5-mini) + code checks (citations, extremes, numbers) | built |
+| Knowledge Graph | graph + resolver | built |
+| Reporting | briefer (digests) + intel cards | built |
+| Energy (generation mix, outages) | needs ENTSO-E (token in the vault) | future |
+| Demand | needs ENTSO-E load / Elia load datasets | future |
+| Technology (storage, hydrogen, HVDC) | could reuse Topics with new topic keys | future |
+| Financial (company results, ratings) | needs approved filings sources | future |
+| Geopolitical | needs approved news / policy sources | future |
+| News | onboarding of news feeds exists; a news agent is not built | future |
+| Business impact & risk | today only the labelled "what this may mean for Elia" estimate | future |
