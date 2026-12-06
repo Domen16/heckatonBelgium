@@ -45,6 +45,8 @@ def matches(w: dict, c: dict, doc_text: str) -> str | None:
     # A fact the graph read from a document belongs to the document family: a watch that follows new
     # documents also gets the verified facts in them (still filtered by its topics, publishers, severity).
     doc_family = c["rule"] == "graph_fact" and "new_document" in (w["rules"] or [])
+    if c["rule"] == "source_health" and "source_health" not in (w["rules"] or []):
+        return "source health goes only to watches that ask for it"      # plumbing, not market news
     if w["rules"] and c["rule"] not in w["rules"] and not doc_family:
         return f"rule {c['rule']} not watched"
     pubs = w.get("_publishers") or {norm(p) for p in w["publishers"]}

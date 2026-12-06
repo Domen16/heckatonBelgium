@@ -170,6 +170,66 @@ def sources(user=Depends(require("read")), conn=Depends(db)):
                                   updated_at FROM source_registry ORDER BY id""").fetchall()
 
 
+@app.get("/sources/health", tags=["sources agent"],
+         summary="Sources, refresh and self-check overview: every source with its latest health check")
+def sources_health(user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute("""SELECT registry_id, name, publisher, type, registry_status, schedule, start_url, owner,
+                                  checked_at, status, reasons, last_run_at, last_run_status, last_ok_at,
+                                  failures_in_row, runs_7d, new_items_7d, items_total, newest_item_at, probe, robots,
+                                  terms_changed
+                           FROM source_health ORDER BY registry_id""").fetchall()
+    counts: dict = {}
+    for r in rows:
+        k = r["status"] or ("not checked" if r["registry_status"] == "approved" else r["registry_status"])
+        counts[k] = counts.get(k, 0) + 1
+    last = conn.execute("SELECT max(at) AS at FROM source_checks").fetchone()["at"]
+    return {"checked_at": last, "counts": counts, "sources": rows}
+
+
+@app.get("/sources/{sid}/health", tags=["sources agent"],
+         summary="One source's health history (newest first): status, reasons, freshness, live probe, robots/terms")
+def source_health_history(sid: int, limit: int = 30, user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute("""SELECT id, at, status, reasons, last_run_at, last_run_status, last_ok_at, failures_in_row,
+                                  runs_7d, new_items_7d, items_total, newest_item_at, probe, robots, terms_links,
+                                  terms_changed
+                           FROM source_checks WHERE registry_id = %s ORDER BY id DESC LIMIT %s""",
+                        (sid, min(limit, 200))).fetchall()
+
+
+@app.get("/costs/daily", tags=["sources agent"],
+         summary="Daily run cost and volume: model spend per day and job, collector runs and new items")
+def costs_daily(days: int = 14, user=Depends(require("read")), conn=Depends(db)):
+    job = r"""CASE
+        WHEN question ~ '^verify '                 THEN 'verifier'
+        WHEN question ~ '^digest watch '           THEN 'digests'
+        WHEN question ~ '^graph extract chunk '    THEN 'graph'
+        WHEN question ~ '^resolver suggestions '   THEN 'resolver'
+        WHEN question ~ '^(positions |meeting brief )' THEN 'companies'
+        WHEN question ~ '^company types '          THEN 'companies'
+        ELSE 'questions (ask, chat, evals)' END"""
+    n = max(1, min(days, 90))
+    llm_rows = conn.execute(f"""
+        SELECT at::date AS day, {job} AS job, count(*) AS calls, count(DISTINCT run_id) AS runs,
+               round(sum(cost_usd), 6) AS cost_usd
+        FROM llm_usage WHERE at >= current_date - %s GROUP BY 1, 2 ORDER BY 1 DESC, 5 DESC""", (n - 1,)).fetchall()
+    col = conn.execute("""
+        SELECT started_at::date AS day, count(*) FILTER (WHERE status = 'ok') AS ok,
+               count(*) FILTER (WHERE status = 'error') AS errors, count(*) FILTER (WHERE status = 'refused') AS refused,
+               coalesce(sum(items_new), 0) AS new_items
+        FROM collector_runs WHERE started_at >= current_date - %s GROUP BY 1""", (n - 1,)).fetchall()
+    out: dict = {}
+    for r in llm_rows:
+        d = out.setdefault(r["day"], {"day": r["day"], "cost_usd": 0.0, "by_job": [], "collector": None})
+        d["cost_usd"] = round(d["cost_usd"] + float(r["cost_usd"]), 6)
+        d["by_job"].append({k: r[k] for k in ("job", "calls", "runs", "cost_usd")})
+    for r in col:
+        d = out.setdefault(r["day"], {"day": r["day"], "cost_usd": 0.0, "by_job": [], "collector": None})
+        d["collector"] = {k: r[k] for k in ("ok", "errors", "refused", "new_items")}
+    budget = float(os.environ.get("LLM_DAILY_BUDGET_USD", "0.50"))
+    return {"daily_budget_usd": budget, "days": sorted(out.values(), key=lambda d: d["day"], reverse=True),
+            "note": "Collection, change detection, resolver rules and the Sources agent cost $0 (no model)."}
+
+
 @app.get("/sources/{sid}", tags=["registry"], summary="One source: settings, onboarding report, approval history, runs")
 def source(sid: int, user=Depends(require("read")), conn=Depends(db)):
     row = conn.execute("SELECT * FROM source_registry WHERE id = %s", (sid,)).fetchone()
