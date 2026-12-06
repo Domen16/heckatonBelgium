@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
+import queue
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -27,6 +29,7 @@ from .ai import profile as profiles
 from .sources import entsoe, news
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
 for _noisy in ("httpx", "httpx2"):  # one INFO line per HTTP request
     logging.getLogger(_noisy).setLevel(logging.WARNING)
 
@@ -359,15 +362,123 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     role: str | None = None
     profile_id: UUID | None = None
+    conversation_id: UUID | None = None   # with profile_id: add to this conversation (history comes from the server)
+    save: bool = True                     # with profile_id: keep the turn in a conversation (a new one if none given)
+
+
+def _chat_args(req: ChatRequest) -> dict:
+    pid = str(req.profile_id) if req.profile_id else None
+    if pid and profiles.get(pid) is None:
+        raise HTTPException(404, "profile not found")
+    conv, title = None, None
+    if pid and (req.save or req.conversation_id):
+        try:
+            conv, title = chat.open_conversation(pid, str(req.conversation_id) if req.conversation_id else None,
+                                                 req.messages[-1].content)
+        except LookupError:
+            raise HTTPException(404, "conversation not found") from None
+    return {"messages": [m.model_dump() for m in req.messages], "role": req.role, "profile_id": pid,
+            "conversation_id": conv, "title": title}
 
 
 @app.post("/api/chat")
 def chat_endpoint(req: ChatRequest):
     """Ask a question. The assistant calls read-only tools and cites a source for every figure."""
+    a = _chat_args(req)
+    title = a.pop("title")
     try:
-        return chat.ask([m.model_dump() for m in req.messages], req.role, str(req.profile_id) if req.profile_id else None)
+        return {**chat.ask(**a), "title": title}
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _sse(ev: dict) -> str:
+    return f"data: {json.dumps(ev, default=str, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/chat/stream")
+def chat_stream(req: ChatRequest):
+    """Like /api/chat, as server-sent events: start, one step per tool call while the assistant works, then done."""
+    a = _chat_args(req)
+    title = a.pop("title")
+    q: queue.Queue = queue.Queue()
+
+    def on_step(st) -> None:
+        q.put({"type": "step", "tool": st.tool, "args": st.args, "ms": st.ms, "ok": st.ok, "summary": st.summary})
+
+    def work() -> None:
+        try:
+            q.put({"type": "done", "result": {**chat.ask(**a, on_step=on_step), "title": title}})
+        except Exception as e:  # noqa: BLE001  reported to the client, which shows it in the chat
+            log.exception("chat stream failed")
+            q.put({"type": "error", "error": f"{type(e).__name__}: {e}"})
+
+    threading.Thread(target=work, daemon=True, name="chat-stream").start()
+
+    def events():
+        yield _sse({"type": "start", "conversation_id": a["conversation_id"], "title": title})
+        while True:
+            try:
+                ev = q.get(timeout=10)
+            except queue.Empty:
+                yield ": keep-alive\n\n"
+                continue
+            yield _sse(ev)
+            if ev["type"] in ("done", "error"):
+                return
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _owned(profile_id: UUID, conversation_id: UUID) -> dict:
+    rows = _rows("SELECT * FROM conversations WHERE id = %s AND profile_id = %s", (conversation_id, profile_id))
+    if not rows:
+        raise HTTPException(404, "conversation not found")
+    return rows[0]
+
+
+@app.get("/api/profiles/{profile_id}/conversations")
+def conversations(profile_id: UUID, limit: int = Query(100, ge=1, le=500)):
+    """A profile's conversations, newest first (pinned on top), with the number of turns."""
+    return {"items": _rows("""SELECT c.id, c.title, c.pinned, c.created_at, c.updated_at,
+                                     (SELECT count(*) FROM chat_logs l WHERE l.conversation_id = c.id) AS turns
+                              FROM conversations c WHERE c.profile_id = %s
+                              ORDER BY c.pinned DESC, c.updated_at DESC LIMIT %s""", (profile_id, limit))}
+
+
+@app.get("/api/profiles/{profile_id}/conversations/{conversation_id}")
+def conversation(profile_id: UUID, conversation_id: UUID):
+    c = _owned(profile_id, conversation_id)
+    c["turns"] = _rows("""SELECT l.id, l.created_at, l.question, l.answer, l.sources, l.steps, l.checks, l.charts,
+                                 l.provider, l.model, l.ms, l.error,
+                                 (SELECT sum(rating) FROM feedback f WHERE f.kind = 'chat' AND f.target_id = l.id) AS votes
+                          FROM chat_logs l WHERE l.conversation_id = %s ORDER BY l.created_at""", (conversation_id,))
+    return c
+
+
+class ConversationPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    pinned: bool | None = None
+
+
+@app.patch("/api/profiles/{profile_id}/conversations/{conversation_id}")
+def conversation_update(profile_id: UUID, conversation_id: UUID, body: ConversationPatch):
+    _owned(profile_id, conversation_id)
+    with db.pool.connection() as conn:
+        if body.title is not None:
+            conn.execute("UPDATE conversations SET title = %s WHERE id = %s", (body.title.strip(), conversation_id))
+        if body.pinned is not None:
+            conn.execute("UPDATE conversations SET pinned = %s WHERE id = %s", (body.pinned, conversation_id))
+    return _owned(profile_id, conversation_id)
+
+
+@app.delete("/api/profiles/{profile_id}/conversations/{conversation_id}")
+def conversation_delete(profile_id: UUID, conversation_id: UUID):
+    _owned(profile_id, conversation_id)
+    with db.pool.connection() as conn:
+        conn.execute("DELETE FROM conversations WHERE id = %s", (conversation_id,))  # its turns go with it
+    return {"deleted": str(conversation_id)}
 
 
 @app.get("/api/chat/logs")
@@ -551,7 +662,7 @@ def profile_update(profile_id: UUID, body: ProfileIn):
 
 @app.delete("/api/profiles/{profile_id}")
 def profile_delete(profile_id: UUID):
-    """Deletes the profile, its alerts and its embedding."""
+    """Deletes the profile, its alerts, its conversations and its embedding."""
     if not profiles.delete(str(profile_id)):
         raise HTTPException(404, "profile not found")
     return {"deleted": True}

@@ -1,3 +1,4 @@
+import { ThumbsDown, ThumbsUp } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { api, type Briefing, type ChatSource, type Fact, type MatchedNews, type NewsLabels, type Sentence } from '../api'
 import { fmtDayTime } from '../format'
@@ -35,8 +36,8 @@ export function Thumbs({ onVote, upLabel = 'Relevant', downLabel = 'Not relevant
   if (state === 'up' || state === 'down') return <span className="small muted">Thanks: marked {state === 'up' ? upLabel.toLowerCase() : downLabel.toLowerCase()}</span>
   return (
     <span className="thumbs">
-      <button className="btn tiny" disabled={state === 'busy'} onClick={() => vote(1)} aria-label={upLabel}>👍 {upLabel}</button>
-      <button className="btn tiny" disabled={state === 'busy'} onClick={() => vote(-1)} aria-label={downLabel}>👎 {downLabel}</button>
+      <button className="btn tiny" disabled={state === 'busy'} onClick={() => vote(1)} aria-label={upLabel}><ThumbsUp /> {upLabel}</button>
+      <button className="btn tiny" disabled={state === 'busy'} onClick={() => vote(-1)} aria-label={downLabel}><ThumbsDown /> {downLabel}</button>
       {state === 'error' && <span className="small error-text">Could not save</span>}
     </span>
   )

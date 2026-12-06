@@ -15,6 +15,7 @@ from .llm import ToolSpec
 from .taxonomy import IMPORTANCE, PRODUCTS
 
 RULE_IDS = {r.id for r in anomalies.rules()}
+CHART_KINDS = ("line", "bar", "scatter", "histogram", "profile")
 
 UTC = timezone.utc
 BUCKETS = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 2592000]
@@ -26,6 +27,7 @@ class Sources:
     def __init__(self) -> None:
         self.items: list[dict] = []
         self._keys: dict[str, int] = {}
+        self.charts: list[dict] = []   # chart specs drawn by make_chart, placed in the answer as [[chart:N]]
 
     def add(self, key: str, kind: str, title: str, url: str | None, date_: str | None, publisher: str | None = None) -> str:
         if key not in self._keys:
@@ -252,6 +254,187 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
                         "rating": r["rating"], "cite": cite})
         return {"since": _bxl(t0), "results": out}
 
+
+    # ------------------------------------------------------------ charts
+    def _defs(ids: list[str]) -> list[tuple[str, str, str]]:
+        out = []
+        for i in ids:
+            d = catalog.definition(i)
+            out.append((i, d.name if d else i, d.unit if d else ""))
+        return out
+
+    def _step_minutes(ids: list[str], t0: datetime, t1: datetime) -> dict[str, float]:
+        rows = _rows("""SELECT series_id, extract(epoch FROM max(ts) - min(ts)) / nullif(count(*) - 1, 0) / 60 AS m
+                        FROM observations WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s GROUP BY series_id""", (ids, t0, t1))
+        return {r["series_id"]: float(r["m"]) for r in rows if r["m"]}
+
+    def make_chart(kind: str, series_ids: list[str], start: str, end: str, title: str = "", group_by: str = "day",
+                   agg: str = "mean", level: float | None = None, reference_lines: list[float] | None = None) -> dict:
+        if len(src.charts) >= 4:
+            return {"error": "at most 4 charts per answer"}
+        if kind not in CHART_KINDS:
+            return {"error": f"kind must be one of {list(CHART_KINDS)}"}
+        t0 = parse_time(start, datetime.now(UTC) - timedelta(days=7))
+        t1 = parse_time(end, datetime.now(UTC))
+        if t1 <= t0:
+            return {"error": "end must be after start"}
+        limits = {"line": 6, "bar": 3, "scatter": 2, "histogram": 1, "profile": 4}
+        ids = list(dict.fromkeys(series_ids))[:limits[kind]]
+        if kind == "scatter" and len(ids) != 2:
+            return {"error": "scatter needs exactly two series: x first, y second"}
+        defs = _defs(ids)
+        have = {r["series_id"] for r in _rows("""SELECT DISTINCT series_id FROM observations
+                                                  WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s""", (ids, t0, t1))}
+        missing = [i for i in ids if i not in have]
+        if missing:
+            return {"error": f"no data for {missing} in this window; check ids with list_series"}
+        units = {u for _, _, u in defs}
+        if kind in ("line", "bar", "profile") and len(units) > 1 and agg not in ("hours_below", "hours_above"):
+            return {"error": f"series have different units {sorted(units)}: one chart has one axis. Make one chart per unit, "
+                             "or a scatter of two series."}
+        cite = "".join(_series_cite(src, i, t0, t1) for i in ids)
+        n = len(src.charts) + 1
+        spec: dict = {"n": n, "kind": kind, "title": title or ", ".join(nm for _, nm, _ in defs), "cite": cite,
+                      "window": [t0.isoformat(), t1.isoformat()], "unit": defs[0][2]}
+        summary: dict = {}
+
+        if kind == "line":
+            need = (t1 - t0).total_seconds() / 400
+            bucket = next((b for b in BUCKETS if b >= need), BUCKETS[-1])
+            rows = _rows("""SELECT series_id, extract(epoch FROM date_bin(%s, ts, timestamptz '2000-01-01 00:00:00+00'))::bigint AS t,
+                                   avg(value) AS v, min(value) AS lo, max(value) AS hi, count(*) AS c
+                            FROM observations WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value IS NOT NULL
+                            GROUP BY 1, 2 ORDER BY 1, 2""", (timedelta(seconds=bucket), ids, t0, t1))
+            series = []
+            for i, nm, _u in defs:
+                rs = [r for r in rows if r["series_id"] == i]
+                agg_ = any(r["c"] > 1 for r in rs)
+                vals = [r["v"] for r in rs]
+                series.append({"id": i, "label": nm, "t": [r["t"] for r in rs], "v": [round(x, 3) for x in vals],
+                               "lo": [round(r["lo"], 3) for r in rs] if agg_ else None,
+                               "hi": [round(r["hi"], 3) for r in rs] if agg_ else None, "aggregated": agg_})
+                if vals:
+                    summary[i] = {"mean": round(sum(vals) / len(vals), 2), "min": round(min(r["lo"] for r in rs), 2),
+                                  "max": round(max(r["hi"] for r in rs), 2)}
+            spec.update(series=series, bucket_minutes=bucket // 60,
+                        reference_lines=[float(x) for x in (reference_lines or [])][:3])
+
+        elif kind == "bar":
+            if group_by not in ("hour", "day", "week", "month", "weekday"):
+                return {"error": "group_by must be hour, day, week, month or weekday"}
+            if agg not in ("mean", "min", "max", "hours_below", "hours_above"):
+                return {"error": "agg must be mean, min, max, hours_below or hours_above"}
+            if agg.startswith("hours_") and level is None:
+                return {"error": f"agg={agg} needs level"}
+            local = "(ts AT TIME ZONE 'Europe/Brussels')"
+            key = {"hour": f"extract(hour FROM {local})::int", "weekday": f"extract(isodow FROM {local})::int",
+                   "day": f"date_trunc('day', {local})", "week": f"date_trunc('week', {local})",
+                   "month": f"date_trunc('month', {local})"}[group_by]
+            if agg.startswith("hours_"):
+                op = "<" if agg == "hours_below" else ">"
+                expr = f"count(*) FILTER (WHERE value {op} %s)"
+                params: tuple = (float(level), ids, t0, t1)
+            else:
+                expr, params = f"{ {'mean': 'avg'}.get(agg, agg)}(value)", (ids, t0, t1)
+            rows = _rows(f"""SELECT series_id, {key} AS k, {expr} AS v FROM observations
+                             WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value IS NOT NULL
+                             GROUP BY 1, 2 ORDER BY 2""", params)
+            steps = _step_minutes(ids, t0, t1) if agg.startswith("hours_") else {}
+            keys = sorted({r["k"] for r in rows})
+            if len(keys) > 120:
+                return {"error": f"{len(keys)} bars is too many: use a coarser group_by"}
+            days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+            def label(k) -> str:
+                if group_by == "hour":
+                    return f"{k:02d}:00"
+                if group_by == "weekday":
+                    return days[k]
+                if group_by == "month":
+                    return k.strftime("%b %Y")
+                return k.strftime("%a %d %b") if group_by == "day" else "wk of " + k.strftime("%d %b")
+            series = []
+            for i, nm, _u in defs:
+                by = {r["k"]: r["v"] for r in rows if r["series_id"] == i}
+                f = steps.get(i, 15) / 60 if agg.startswith("hours_") else 1
+                vals = [round(float(by[k]) * f, 3) if by.get(k) is not None else None for k in keys]
+                series.append({"id": i, "label": nm, "v": vals})
+                got = [(label(k), v) for k, v in zip(keys, vals) if v is not None]
+                if got:
+                    hi_ = max(got, key=lambda x: x[1])
+                    lo_ = min(got, key=lambda x: x[1])
+                    summary[i] = {"highest": {"at": hi_[0], "value": hi_[1]}, "lowest": {"at": lo_[0], "value": lo_[1]},
+                                  "total" if agg.startswith("hours_") else "average": round(sum(v for _, v in got) / (1 if agg.startswith("hours_") else len(got)), 2)}
+            unit = "h" if agg.startswith("hours_") else defs[0][2]
+            what = {"mean": "average", "min": "minimum", "max": "maximum",
+                    "hours_below": f"hours below {level:g} {defs[0][2]}" if level is not None else "",
+                    "hours_above": f"hours above {level:g} {defs[0][2]}" if level is not None else ""}[agg]
+            spec.update(categories=[label(k) for k in keys], series=series, unit=unit, agg=what, group_by=group_by)
+
+        elif kind == "scatter":
+            (xi, xn, xu), (yi, yn, yu) = defs
+            rows = _rows("""SELECT date_trunc('hour', ts) AS h, series_id, avg(value) AS v FROM observations
+                            WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value IS NOT NULL GROUP BY 1, 2""", (ids, t0, t1))
+            by: dict = {}
+            for r in rows:
+                by.setdefault(r["h"], {})[r["series_id"]] = r["v"]
+            pts = sorted((h, d[xi], d[yi]) for h, d in by.items() if xi in d and yi in d)
+            if len(pts) < 10:
+                return {"error": f"only {len(pts)} hours where both series have data"}
+            import numpy as np
+            x = np.array([p[1] for p in pts], dtype=float)
+            y = np.array([p[2] for p in pts], dtype=float)
+            r_ = float(np.corrcoef(x, y)[0, 1])
+            slope, icpt = (float(c) for c in np.polyfit(x, y, 1))
+            if len(pts) > 2500:
+                keep = np.linspace(0, len(pts) - 1, 2500).astype(int)
+                pts = [pts[k] for k in keep]
+            spec.update(x={"id": xi, "label": xn, "unit": xu}, y={"id": yi, "label": yn, "unit": yu},
+                        points=[[int(p[0].timestamp()), round(p[1], 3), round(p[2], 3)] for p in pts],
+                        fit={"slope": slope, "intercept": icpt, "r": round(r_, 3)}, count=len(x))
+            summary = {"hours": len(x), "pearson_r": round(r_, 3), "r_squared": round(r_ * r_, 3),
+                       "slope": f"{slope:.4g} {yu} per {xu}", "note": "Hourly averages. Correlation is not causation."}
+
+        elif kind == "histogram":
+            import numpy as np
+            i, nm, u = defs[0]
+            vals = np.array([r["value"] for r in _rows("""SELECT value FROM observations WHERE series_id = %s AND ts >= %s
+                                                          AND ts < %s AND value IS NOT NULL""", (i, t0, t1))], dtype=float)
+            if len(vals) < 10:
+                return {"error": "fewer than 10 values in this window"}
+            lo_, hi_ = np.percentile(vals, [0.5, 99.5])
+            if lo_ == hi_:
+                lo_, hi_ = float(vals.min()), float(vals.max()) + 1e-9
+            counts, edges = np.histogram(np.clip(vals, lo_, hi_), bins=min(40, max(10, int(len(vals) ** 0.5))))
+            pct = {f"p{q}": round(float(np.percentile(vals, q)), 2) for q in (5, 25, 50, 75, 95)}
+            spec.update(edges=[round(float(e), 3) for e in edges], counts=[int(c) for c in counts], percentiles=pct,
+                        count=int(len(vals)), clipped=bool(vals.min() < lo_ or vals.max() > hi_), label=nm,
+                        reference_lines=[float(x) for x in (reference_lines or [])][:3])
+            summary = {"values": int(len(vals)), **pct, "mean": round(float(vals.mean()), 2), "min": round(float(vals.min()), 2),
+                       "max": round(float(vals.max()), 2)}
+
+        else:  # profile: average by hour of day (Brussels)
+            rows = _rows("""SELECT series_id, extract(hour FROM ts AT TIME ZONE 'Europe/Brussels')::int AS h, avg(value) AS v,
+                                   percentile_cont(0.1) WITHIN GROUP (ORDER BY value) AS lo,
+                                   percentile_cont(0.9) WITHIN GROUP (ORDER BY value) AS hi
+                            FROM observations WHERE series_id = ANY(%s) AND ts >= %s AND ts < %s AND value IS NOT NULL
+                            GROUP BY 1, 2 ORDER BY 1, 2""", (ids, t0, t1))
+            series = []
+            for i, nm, _u in defs:
+                rs = {r["h"]: r for r in rows if r["series_id"] == i}
+                v = [round(rs[h]["v"], 3) if h in rs else None for h in range(24)]
+                series.append({"id": i, "label": nm, "v": v, "lo": [round(rs[h]["lo"], 3) if h in rs else None for h in range(24)],
+                               "hi": [round(rs[h]["hi"], 3) if h in rs else None for h in range(24)]})
+                got = [(h, x) for h, x in enumerate(v) if x is not None]
+                if got:
+                    summary[i] = {"peak_hour": f"{max(got, key=lambda g: g[1])[0]:02d}:00", "peak": max(x for _, x in got),
+                                  "low_hour": f"{min(got, key=lambda g: g[1])[0]:02d}:00", "low": min(x for _, x in got)}
+            spec.update(series=series, band="10th to 90th percentile")
+
+        src.charts.append(spec)
+        return {"chart": n, "placeholder": f"[[chart:{n}]]", "title": spec["title"], "cite": cite, "summary": summary,
+                "how_to_use": "Put the placeholder on its own line where the chart belongs. Describe what it shows, citing cite."}
+
     s = {"type": "string"}
     arr = {"type": "array", "items": {"type": "string"}}
     personal = [ToolSpec("my_alerts", "The colleague's personal alerts: their own thresholds crossed, anomaly events on rules they "
@@ -275,6 +458,22 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
                                                    "below": {"type": "number", "description": "count points strictly below this value (e.g. 0 for negative prices)"},
                                                    "above": {"type": "number", "description": "count points strictly above this value"}},
                   "required": ["series_ids", "start", "end"]}, series_stats),
+        ToolSpec("make_chart", "Draw a chart from the database for the answer. Use it when a picture helps: trends, comparisons, "
+                 "distributions, relationships, daily patterns, or when asked to plot. Kinds: line (up to 6 series with the same "
+                 "unit over time; reference_lines draws levels such as 0 or a threshold), bar (per hour, day, week, month or "
+                 "weekday: mean, min, max, or hours_below / hours_above a level, up to 3 series), scatter (two series, hourly "
+                 "averages, with Pearson r and a fitted line: x first, y second), histogram (distribution of one series, with "
+                 "percentiles), profile (average by hour of day with a 10-90 percentile band). Different units never share an "
+                 "axis: make one chart per unit. Returns a placeholder like [[chart:1]] to put on its own line, a summary of "
+                 "what the chart shows, and a cite. At most 4 charts per answer.",
+                 {"type": "object", "properties": {
+                     "kind": {**s, "enum": list(CHART_KINDS)}, "series_ids": arr, "start": s, "end": s,
+                     "title": {**s, "description": "short, says what is shown, e.g. 'Imbalance price, 1-5 Dec'"},
+                     "group_by": {**s, "enum": ["hour", "day", "week", "month", "weekday"], "description": "bar only"},
+                     "agg": {**s, "enum": ["mean", "min", "max", "hours_below", "hours_above"], "description": "bar only"},
+                     "level": {"type": "number", "description": "for hours_below / hours_above"},
+                     "reference_lines": {"type": "array", "items": {"type": "number"}, "description": "line and histogram: up to 3 levels"}},
+                  "required": ["kind", "series_ids", "start", "end"]}, make_chart),
         ToolSpec("find_events", "Anomaly events found by the rules (price spikes, negative prices, large imbalance, forecast misses, "
                  "FCR price jumps), newest first, with counts per rule. An event groups consecutive points beyond a rule's "
                  "threshold, so event counts are not point counts. Use it for 'what happened' and 'has this happened before'.",

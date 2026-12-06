@@ -56,33 +56,38 @@ docker compose down -v            # stop and delete all data
 
 ### Frontend pages
 
-- **Live**:
+The app has a left sidebar (a drawer on phones), light and dark themes, and one icon set. A first visit with no profile
+opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the chat features.
+
+- **Welcome** (`/welcome`): "What do you work on?" The colleague describes their role in a few sentences (or picks an example). One click later they review the suggested setup (`/me?onboarding=1`) and land on their dashboard. "Explore without a profile" skips this.
+- **Home** (`/`): the colleague's own dashboard.
+  - a greeting and an "ask anything" bar with suggested questions built from their setup
+  - stat tiles for the graphs they follow: value, change over 24 h, sparkline, "beyond your level" when an alert level is crossed
+  - trend charts (24 h, 7 days, 30 days) with their alert levels as dashed lines
+  - their inbox, news ranked for them, and serious events on the rules they follow
+  - without a profile: a general market view and an invitation to personalise
+- **Ask** (`/ask`, `/ask/{conversation}`): the assistant.
+  - Conversations are kept per profile: a list grouped by day, with search, rename, pin and delete.
+  - Answers stream their progress ("Analysing imbalance price, 1 to 5 Dec") while the tools run.
+  - Answers are Markdown: bold, lists, tables, LaTeX formulas (KaTeX) and flowcharts (mermaid, loaded on demand).
+  - The assistant draws charts from the database: line, bar (per hour, day, week, month or weekday, including "hours below a level"), scatter with Pearson r and a fitted line, histogram with percentiles, and the average daily profile. Each chart has its source and a table view.
+  - Citations are numbered pills with the source on hover; source chips under the answer; "How I got this" lists the tool calls; a line shows whether every figure has a source.
+- **Live market** (`/market`):
   - tiles: imbalance price, 1-minute system imbalance, load, wind, solar, day-ahead price
   - 24-hour charts with forecasts ahead
   - latest events and news
   - tiles refresh every 30 s
 - **Explorer**: any series over any time range, with shareable URLs.
   - Long ranges are bucketed: the chart shows averages with the min–max range shaded, so spikes stay visible.
-  - Table view, and CSV download of the raw values.
+  - Table view, and CSV download of the raw values. "Moves with": graphs that move together with the selected ones.
 - **Events**: anomaly episodes with rule, start, end, peak and severity. Each event page shows:
   - the data around the event
-  - the briefing: the written text with its verification result (when an LLM is configured), the analysts' facts with sources, and ranked related news with 👍/👎
-- **News**: every collected news item, filterable by source and scope, with search.
-  - Labels per item: importance and products (from a colleague, Claude or the local model).
-  - "My focus" role filter and a "medium or high importance only" switch.
-  - 👍/👎 per item, and a "New" marker since your last visit.
-- **Ask**: chat. Answers cite sources (`[n]` links with dates), show the tool calls behind them, and are checked for figures without a source. History is kept. With a profile, answers use the colleague's setup and can list their alerts ("what did I miss?").
-- **My setup** (`/me`): a colleague describes their work in their own words. The assistant suggests graphs, news topics, kinds of news, markets, companies and anomaly rules to follow, with a reason for each, plus "suggestions to add" it is less sure about. It also proposes alert levels computed from 90 days of data, each with a backtest. Everything stays editable. See `docs/PERSONALISATION.md`.
-- **Inbox** (`/inbox`): personal alerts: graphs crossing the colleague's levels, serious or critical events of the rules they follow, and news that fits their setup, each with "why you see this" and 👍/👎.
-- **News** "Ranked for me": the last 14 days ranked for the profile, with the same story in other languages shown once.
-- **Explorer** "Moves with": graphs that move together with the selected ones (correlation of hourly changes, daily pattern removed).
+  - the briefing: the written text with its verification result (when an LLM is configured), the analysts' facts with sources, and ranked related news with votes
+- **News**: every collected news item, filterable by source and scope, with search, labels per item (importance and products), a "My focus" filter and "Ranked for me" (the last 14 days ranked for the profile, the same story in other languages shown once).
+- **Inbox** (`/inbox`): personal alerts: graphs crossing the colleague's levels, serious or critical events of the rules they follow, and news that fits their setup, each with "why you see this" and Useful / Not for me.
+- **My setup** (`/me`): edit everything the onboarding suggested; see `docs/PERSONALISATION.md`.
 - **Review**: label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
-- **Sources**:
-  - collector job health
-  - backfill progress
-  - series catalogue (coverage, source, licence)
-  - news feed status
-  - database stats
+- **Data sources** (`/sources`): collector job health, backfill progress, series catalogue (coverage, source, licence), news feed status, database stats.
 
 ## Data collected
 
@@ -137,7 +142,9 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `GET /api/status` | collector jobs, backfill state, database size |
 | `GET /api/events/{id}/briefing` | analysts' facts, ranked news, written text and verifier report (latest, or facts-only) |
 | `POST /api/events/{id}/briefing` | write a new briefing now (LLM) |
-| `POST /api/chat` | `{messages: [{role, content}], role?}` → answer, cited sources, tool steps, checks |
+| `POST /api/chat` | `{messages: [{role, content}], profile_id?, conversation_id?}` → answer, cited sources, charts, tool steps, checks. With a profile the turn is kept in a conversation (a new one if none is given) and earlier turns come from the server. |
+| `POST /api/chat/stream` | the same as server-sent events: `start` (conversation id and title), one `step` per tool call, then `done` with the result |
+| `GET /api/profiles/{id}/conversations`, `GET`/`PATCH`/`DELETE …/conversations/{conversation_id}` | a profile's conversations; one with its turns; rename or pin; delete |
 | `GET /api/chat/logs` | recent questions and answers |
 | `POST /api/feedback` | `{kind: news\|event_news\|briefing\|chat, target_id, rating: 1\|-1}` |
 | `GET /api/review/queue`, `POST /api/review/{news_id}` | labelling queue; store a colleague's label |
@@ -145,9 +152,9 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `GET /api/ai/training-data?split=train\|valid\|test\|dpo` | JSONL for `mlx_lm.lora` / DPO |
 | `GET /api/options` | everything a profile can follow, sensitivity targets, forecast pairs |
 | `POST /api/profiles/suggest` | `{description}` → suggested items (track / maybe, with reasons and origin), alert levels with backtests |
-| `POST /api/profiles`, `GET`/`PUT`/`DELETE /api/profiles/{id}` | create, read, update, delete a profile (delete removes its alerts and embedding) |
+| `POST /api/profiles`, `GET`/`PUT`/`DELETE /api/profiles/{id}` | create, read, update, delete a profile (delete removes its alerts, conversations and embedding) |
 | `POST /api/watches/backtest` | `{series_id, op, level}` → how often it would have fired in 90 days; `{…, sensitivity}` → a suggested level |
-| `GET /api/profiles/{id}/alerts`, `POST …/alerts/read`, `POST …/alerts/{alert_id}/rating` | the inbox, mark read, 👍/👎 |
+| `GET /api/profiles/{id}/alerts`, `POST …/alerts/read`, `POST …/alerts/{alert_id}/rating` | the inbox, mark read, rate |
 | `GET /api/profiles/{id}/news?days=14` | news ranked for the profile, with reasons and same-story grouping |
 | `GET /api/series/{id}/links` | graphs that move together with this one |
 
@@ -170,7 +177,8 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `news_labels` | one label per news item and labeller (`claude`, `local`, `human`) |
 | `feedback` | 👍/👎 on news, event news, briefings and chat answers |
 | `briefings` | facts, matched news, written text and verifier report per event |
-| `chat_logs` | every question with its answer, sources, tool calls and checks |
+| `chat_logs` | every question with its answer, sources, tool calls, charts and checks |
+| `conversations` | chat conversations per profile (title, pinned); deleted with the profile, and their turns with them |
 | `profiles`, `profile_items`, `watches` | a colleague's role title, description and setup; what they follow; their alert levels (no names or contact details) |
 | `alerts` | the personal inbox |
 | `embeddings` | Gemini text embeddings of news, the options catalogue and profiles |

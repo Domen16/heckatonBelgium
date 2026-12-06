@@ -93,7 +93,7 @@ export default function News() {
       <div className="page-head">
         <div>
           <h1>News</h1>
-          <p>Items from open RSS/Atom feeds and Elia's open-data announcements, polled every 15 minutes. Each item is labelled for importance and product (by a colleague, Claude or the local model, in that order of trust). Pick your focus to see only what matters for your products; 👍/👎 teaches the classifier.</p>
+          <p>Items from open RSS/Atom feeds and Elia's open-data announcements, polled every 15 minutes. Each item is labelled for importance and product (by a colleague, Claude or the local model, in that order of trust). Pick your focus to see only what matters for your products; Your “relevant” and “not relevant” votes teach the classifier.</p>
         </div>
       </div>
       <div className="grid side">

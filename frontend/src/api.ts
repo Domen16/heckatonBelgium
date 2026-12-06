@@ -126,16 +126,90 @@ export type LlmInfo = { provider: string | null; model: string | null; max_calls
 
 export type ChatSource = { n: number; kind: 'data' | 'news' | 'event'; title: string; url: string | null; date: string | null; publisher: string | null }
 
+export type ChatStep = { tool: string; args: Record<string, unknown>; ms: number; ok: boolean; summary: string }
+export type ChatChecks = {
+  citations: number; unknown_markers_removed: number[]; sentences_with_numbers_without_source: string[]; ok: boolean
+  charts?: number; charts_not_placed?: number[]
+}
+
+type ChartBase = { n: number; title: string; cite: string; window: [string, string]; unit: string }
+export type LineChartSpec = ChartBase & {
+  kind: 'line'; bucket_minutes: number; reference_lines: number[]
+  series: { id: string; label: string; t: number[]; v: number[]; lo: number[] | null; hi: number[] | null; aggregated: boolean }[]
+}
+export type BarChartSpec = ChartBase & {
+  kind: 'bar'; categories: string[]; agg: string; group_by: string; series: { id: string; label: string; v: (number | null)[] }[]
+}
+export type ScatterChartSpec = ChartBase & {
+  kind: 'scatter'; count: number
+  x: { id: string; label: string; unit: string }; y: { id: string; label: string; unit: string }
+  points: [number, number, number][]; fit: { slope: number; intercept: number; r: number }
+}
+export type HistogramChartSpec = ChartBase & {
+  kind: 'histogram'; label: string; edges: number[]; counts: number[]; count: number; clipped: boolean
+  percentiles: Record<string, number>; reference_lines: number[]
+}
+export type ProfileChartSpec = ChartBase & {
+  kind: 'profile'; band: string; series: { id: string; label: string; v: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] }[]
+}
+export type ChartSpec = LineChartSpec | BarChartSpec | ScatterChartSpec | HistogramChartSpec | ProfileChartSpec
+
 export type ChatResp = {
   id: number
+  created_at?: string
   answer: string | null
   sources: ChatSource[]
-  steps: { tool: string; args: Record<string, unknown>; ms: number; ok: boolean; summary: string }[]
-  checks: { citations: number; unknown_markers_removed: number[]; sentences_with_numbers_without_source: string[]; ok: boolean } | null
+  steps: ChatStep[]
+  checks: ChatChecks | null
+  charts: ChartSpec[]
   provider: string | null
   model: string | null
   error: string | null
   ms: number
+  conversation_id?: string | null
+  title?: string | null
+}
+
+export type Conversation = { id: string; title: string; pinned: boolean; created_at: string; updated_at: string; turns: number }
+export type ConversationTurn = Omit<ChatResp, 'conversation_id' | 'title'> & { question: string; created_at: string; votes: number | null }
+export type ConversationFull = Omit<Conversation, 'turns'> & { turns: ConversationTurn[] }
+
+export type StreamEvent =
+  | { type: 'start'; conversation_id: string | null; title: string | null }
+  | ({ type: 'step' } & ChatStep)
+  | { type: 'done'; result: ChatResp }
+  | { type: 'error'; error: string }
+
+/** POST a question and read server-sent events until the answer is done. */
+export async function chatStream(body: {
+  question: string; profileId: string | null; conversationId: string | null; role?: string | null
+}, onEvent: (e: StreamEvent) => void, signal?: AbortSignal): Promise<void> {
+  const r = await fetch('/api/chat/stream', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({
+      messages: [{ role: 'user', content: body.question }], profile_id: body.profileId,
+      conversation_id: body.conversationId, role: body.role || null,
+    }),
+  })
+  if (!r.ok || !r.body) {
+    let msg = `${r.status} ${r.statusText}`
+    try { const b = await r.json(); if (b?.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail) } catch { /* not JSON */ }
+    throw new Error(msg)
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buf = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += value
+    let i: number
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i)
+      buf = buf.slice(i + 2)
+      const data = chunk.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n')
+      if (data) onEvent(JSON.parse(data) as StreamEvent)
+    }
+  }
 }
 
 export type AiStatus = {
@@ -256,7 +330,7 @@ async function get<T>(path: string, params: Params = {}, signal?: AbortSignal): 
   return r.json() as Promise<T>
 }
 
-async function send<T>(method: 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+async function send<T>(method: 'PUT' | 'DELETE' | 'PATCH', path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!r.ok) {
     let msg = `${r.status} ${r.statusText}`
@@ -319,6 +393,11 @@ export const api = {
   readAlerts: (id: string, ids?: number[]) => post<{ updated: number }>(`/api/profiles/${id}/alerts/read`, { ids: ids ?? null }),
   rateAlert: (id: string, alertId: number, rating: 1 | -1 | 0) => post<{ ok: boolean }>(`/api/profiles/${id}/alerts/${alertId}/rating`, { rating }),
   profileNews: (id: string, days = 14, signal?: AbortSignal) => get<{ items: RankedNews[]; personalised: boolean; days: number }>(`/api/profiles/${id}/news`, { days, limit: 60 }, signal),
+  conversations: (profileId: string, signal?: AbortSignal) => get<{ items: Conversation[] }>(`/api/profiles/${profileId}/conversations`, {}, signal),
+  conversation: (profileId: string, id: string, signal?: AbortSignal) => get<ConversationFull>(`/api/profiles/${profileId}/conversations/${id}`, {}, signal),
+  updateConversation: (profileId: string, id: string, patch: { title?: string; pinned?: boolean }) =>
+    send<Conversation>('PATCH', `/api/profiles/${profileId}/conversations/${id}`, patch),
+  deleteConversation: (profileId: string, id: string) => send<{ deleted: string }>('DELETE', `/api/profiles/${profileId}/conversations/${id}`),
   seriesLinks: (seriesId: string, signal?: AbortSignal) => get<{ series: string; links: SeriesLink[]; method: string }>(`/api/series/${encodeURIComponent(seriesId)}/links`, {}, signal),
 }
 

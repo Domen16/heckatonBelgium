@@ -182,7 +182,7 @@ export default function Review() {
                 <dt>Validation</dt><dd>{fmtNum(stats.data.splits.valid)}</dd>
                 <dt>Test (colleagues' labels)</dt><dd>{fmtNum(stats.data.splits.test)}</dd>
                 <dt>Preference pairs</dt><dd>{fmtNum(stats.data.splits.dpo)}</dd>
-                <dt>Feedback</dt><dd>{Object.entries(stats.data.feedback).map(([k, v]) => `${k} ${v.up}👍 ${v.down}👎`).join(' · ') || 'none yet'}</dd>
+                <dt>Feedback</dt><dd>{Object.entries(stats.data.feedback).map(([k, v]) => `${k} ${v.up} up, ${v.down} down`).join(' · ') || 'none yet'}</dd>
               </dl>
             )}
           </Card>

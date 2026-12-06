@@ -74,7 +74,10 @@ class _RateLimit:
 _limit = _RateLimit(config.LLM_MAX_CALLS_PER_MIN)
 
 
-def _run_tool(spec: ToolSpec | None, name: str, args: dict, steps: list[Step]) -> tuple[Any, bool]:
+StepHook = Callable[[Step], None] | None
+
+
+def _run_tool(spec: ToolSpec | None, name: str, args: dict, steps: list[Step], on_step: StepHook = None) -> tuple[Any, bool]:
     t0 = time.monotonic()
     if spec is None:
         out, ok = {"error": f"unknown tool {name}"}, False
@@ -87,8 +90,16 @@ def _run_tool(spec: ToolSpec | None, name: str, args: dict, steps: list[Step]) -
             log.warning("tool %s failed: %s", name, e)
             out, ok = {"error": f"{type(e).__name__}: {e}"}, False
     n = len(out.get("results", [])) if isinstance(out, dict) and isinstance(out.get("results"), list) else None
-    steps.append(Step(name, args or {}, int((time.monotonic() - t0) * 1000), ok,
-                      f"{n} results" if n is not None else ("error" if not ok else "ok")))
+    step = Step(name, args or {}, int((time.monotonic() - t0) * 1000), ok,
+                f"{n} results" if n is not None else ((out.get("error") or "error") if not ok and isinstance(out, dict) else "ok"))
+    if ok and isinstance(out, dict) and out.get("error"):
+        step.ok, step.summary = False, str(out["error"])[:200]
+    steps.append(step)
+    if on_step:
+        try:
+            on_step(step)
+        except Exception:  # a closed stream must not break the answer
+            log.debug("on_step failed", exc_info=True)
     return out, ok
 
 
@@ -200,7 +211,8 @@ class Gemini:
             raise LLMError("Gemini returned no text (blocked or empty)")
         return json.loads(text)
 
-    def run_tools(self, system: str, history: list[dict], tools: list[ToolSpec], max_steps: int = 8) -> ToolRun:
+    def run_tools(self, system: str, history: list[dict], tools: list[ToolSpec], max_steps: int = 8,
+                  on_step: StepHook = None) -> ToolRun:
         from google.genai import types
         by_name = {t.name: t for t in tools}
         cfg = types.GenerateContentConfig(
@@ -215,6 +227,8 @@ class Gemini:
             contents = [types.Content(role="user" if m["role"] == "user" else "model",
                                       parts=[types.Part.from_text(text=m["content"])]) for m in history]
             steps: list[Step] = []
+            if on_step:  # tells a live view that the loop (re)starts on this model
+                on_step(Step("_model", {"model": model}, 0, True, ""))
             for _ in range(max_steps + 1):
                 resp = self._generate(model, contents, cfg)
                 calls = resp.function_calls or []
@@ -225,7 +239,7 @@ class Gemini:
                 contents.append(resp.candidates[0].content)  # keeps thought signatures intact
                 parts = []
                 for c in calls:
-                    out, _ok = _run_tool(by_name.get(c.name), c.name, dict(c.args or {}), steps)
+                    out, _ok = _run_tool(by_name.get(c.name), c.name, dict(c.args or {}), steps, on_step)
                     parts.append(types.Part.from_function_response(name=c.name, response={"result": out}, id=c.id))
                 contents.append(types.Content(role="user", parts=parts))
             raise LLMError("stopped after too many tool calls without an answer")
@@ -276,7 +290,8 @@ class Claude:
         text = "".join(b.text for b in resp.content if b.type == "text")
         return json.loads(text)
 
-    def run_tools(self, system: str, history: list[dict], tools: list[ToolSpec], max_steps: int = 8) -> ToolRun:
+    def run_tools(self, system: str, history: list[dict], tools: list[ToolSpec], max_steps: int = 8,
+                  on_step: StepHook = None) -> ToolRun:
         by_name = {t.name: t for t in tools}
         tool_defs = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
         messages: list[dict] = [{"role": m["role"], "content": m["content"]} for m in history]
@@ -292,7 +307,7 @@ class Claude:
             results = []
             for b in resp.content:
                 if b.type == "tool_use":
-                    out, ok = _run_tool(by_name.get(b.name), b.name, b.input if isinstance(b.input, dict) else {}, steps)
+                    out, ok = _run_tool(by_name.get(b.name), b.name, b.input if isinstance(b.input, dict) else {}, steps, on_step)
                     results.append({"type": "tool_result", "tool_use_id": b.id,
                                     "content": json.dumps(out, default=str, ensure_ascii=False), "is_error": not ok})
             messages.append({"role": "user", "content": results})  # all results of one turn in one message

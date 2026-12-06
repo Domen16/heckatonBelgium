@@ -239,3 +239,17 @@ CREATE TABLE IF NOT EXISTS series_links (
     computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (a, b)
 );
+
+-- Chat conversations, kept per profile (deleted with it). Each turn is one chat_logs row.
+CREATE TABLE IF NOT EXISTS conversations (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    pinned     BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS conversations_profile_idx ON conversations (profile_id, updated_at DESC);
+ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE;
+ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS charts JSONB;
+CREATE INDEX IF NOT EXISTS chat_logs_conversation_idx ON chat_logs (conversation_id, created_at);

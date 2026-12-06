@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Check, Plus, Sparkles } from 'lucide-react'
 import {
   api, type Backtest, type ItemKind, type ItemState, type Op, type Option, type Profile, type ProfileIn, type ProfileItem,
   type SeriesLink, type Suggestion, type Watch,
@@ -7,7 +8,8 @@ import {
 import { Card, ErrorNote } from '../components/ui'
 import { fmtDayTime, fmtNum } from '../format'
 import { usePoll } from '../hooks'
-import { setProfileId, useProfileId } from '../profile'
+import { setProfileId, useProfile, useProfileId } from '../profile'
+import { ONBOARDING_KEY } from './Welcome'
 
 const KIND_ORDER: ItemKind[] = ['series', 'rule', 'product', 'item_type', 'market', 'company']
 const KIND_HELP: Record<ItemKind, string> = {
@@ -75,14 +77,14 @@ function Related({ seriesId, follow }: { seriesId: string; follow: (key: string,
 function ItemRow({ it, onState, follow }: { it: ProfileItem; onState: (s: ItemState) => void; follow: (key: string, reason: string) => void }) {
   return (
     <li>
-      <label className="row" style={{ gap: 8, alignItems: 'baseline', cursor: 'pointer' }}>
+      <label>
         <input type="checkbox" checked={it.state === 'track'} onChange={(e) => onState(e.target.checked ? 'track' : it.origin && it.origin !== 'user' ? 'maybe' : 'off')} />
-        <span className="title" style={{ fontWeight: it.state === 'track' ? 600 : 400 }}>{it.label}</span>
-        {it.kind === 'series' && <span className="muted small">{it.group}</span>}
+        <span className={`t ${it.state === 'track' ? 'on' : ''}`}>{it.label}</span>
+        {it.kind === 'series' && <span className="faint small">{it.group}</span>}
         <OriginTag origin={it.origin} />
       </label>
       {(it.reason || (it.kind === 'series' && it.state === 'track')) && (
-        <div className="meta" style={{ marginLeft: 24 }}>
+        <div className="why">
           {it.reason && <span>{it.reason}</span>}
           {it.kind === 'series' && it.state === 'track' && <span style={{ marginLeft: 6 }}><Related seriesId={it.key} follow={follow} /></span>}
         </div>
@@ -104,13 +106,13 @@ function KindSection({ kind, title, items, setState, follow, addCompany }: {
   const row = (i: ProfileItem) => <ItemRow key={k(i)} it={i} onState={(s) => setState(k(i), s)} follow={follow} />
   return (
     <Card title={title} right={<span className="small muted">{tracked.length} followed</span>}>
-      <p className="small muted" style={{ marginTop: 0 }}>{KIND_HELP[kind]}</p>
-      {tracked.length > 0 && <ul className="list">{tracked.map(row)}</ul>}
-      {tracked.length === 0 && <div className="small muted">Nothing followed yet.</div>}
+      <p className="small muted" style={{ margin: '-6px 0 8px' }}>{KIND_HELP[kind]}</p>
+      {tracked.length > 0 && <ul className="pick-list">{tracked.map(row)}</ul>}
+      {tracked.length === 0 && <div className="small faint" style={{ padding: '4px 10px' }}>Nothing followed yet.</div>}
       {maybe.length > 0 && (
         <>
-          <h3 className="small" style={{ margin: '12px 0 4px' }}>Suggestions to add</h3>
-          <ul className="list">{maybe.map(row)}</ul>
+          <div className="subhead">Suggestions to add</div>
+          <ul className="pick-list">{maybe.map(row)}</ul>
         </>
       )}
       {kind === 'company' && addCompany && (
@@ -121,8 +123,8 @@ function KindSection({ kind, title, items, setState, follow, addCompany }: {
       )}
       {rest.length > 0 && (
         <div style={{ marginTop: 8 }}>
-          <button className="btn tiny" onClick={() => setAll((v) => !v)}>{all ? 'Hide the others' : `Show all ${rest.length} others`}</button>
-          {all && <ul className="list" style={{ marginTop: 6 }}>{rest.map(row)}</ul>}
+          <button className="btn ghost tiny" onClick={() => setAll((v) => !v)}>{all ? 'Hide the others' : `Show all ${rest.length} others`}</button>
+          {all && <ul className="pick-list" style={{ marginTop: 6 }}>{rest.map(row)}</ul>}
         </div>
       )}
     </Card>
@@ -194,7 +196,7 @@ function WatchRow({ w, series, pairs, onChange, onRemove }: {
         <BacktestNote b={w.backtest} unit={unit} />
         {w.reason && <span> · {w.reason}</span>}
         {w.origin === 'llm' && <span> · <span className="tag muted" title="Direction and sensitivity from the language model; the level comes from the data">AI</span></span>}
-        {typeof w.alerts === 'number' && w.alerts > 0 && <span> · {w.alerts} alerts so far ({w.liked ?? 0} 👍, {w.disliked ?? 0} 👎)</span>}
+        {typeof w.alerts === 'number' && w.alerts > 0 && <span> · {w.alerts} alerts so far ({w.liked ?? 0} useful, {w.disliked ?? 0} not)</span>}
         {w.hint && <span className="error-text"> · {w.hint}</span>}
       </div>
     </li>
@@ -203,6 +205,10 @@ function WatchRow({ w, series, pairs, onChange, onRemove }: {
 
 export default function ProfilePage() {
   const profileId = useProfileId()
+  const ctx = useProfile()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const onboarding = params.get('onboarding') === '1' && !profileId
   const opts = usePoll((s) => api.options(s), [])
   const existing = usePoll((s) => (profileId ? api.profile(profileId, s) : Promise.resolve(null)), [profileId])
   const [mode, setMode] = useState<'start' | 'edit'>('start')
@@ -232,18 +238,34 @@ export default function ProfilePage() {
 
   const seriesOptions = useMemo(() => (opts.data?.options ?? []).filter((o) => o.kind === 'series'), [opts.data])
 
+  const apply = (s: Suggestion, ownLabel = label) => {
+    setSuggestion(s); setMethod(s.method)
+    if (!ownLabel.trim() || !profileId) setLabel(ownLabel.trim() || s.label || label)
+    setSummary(s.summary); setKeywords(s.keywords.join(', ')); setMinImportance(s.min_importance)
+    // Keep what the colleague chose themselves; take the rest from the suggestion.
+    const mine = Object.values(items).filter((i) => i.origin === 'user')
+    setItems(mergeItems(opts.data?.options ?? [], [...s.items, ...mine]))
+    setWatches((w) => [...w.filter((x) => x.origin === 'user'), ...s.watches])
+    setMode('edit')
+  }
+
+  // Coming from the welcome screen: the suggestion is already made.
+  useEffect(() => {
+    if (!onboarding || !opts.data) return
+    const raw = sessionStorage.getItem(ONBOARDING_KEY)
+    if (!raw) return
+    try {
+      const d = JSON.parse(raw) as { label: string; description: string; suggestion: Suggestion }
+      setDescription(d.description)
+      apply(d.suggestion, d.label)
+    } catch { /* ignore a broken draft */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onboarding, opts.data])
+
   const runSuggest = async () => {
     setBusy('suggest'); setError(null); setSaved(null)
     try {
-      const s = await api.suggestProfile(description)
-      setSuggestion(s); setMethod(s.method)
-      if (!label.trim() || !profileId) setLabel(s.label || label)
-      setSummary(s.summary); setKeywords(s.keywords.join(', ')); setMinImportance(s.min_importance)
-      // Keep what the colleague chose themselves; take the rest from the suggestion.
-      const mine = Object.values(items).filter((i) => i.origin === 'user')
-      setItems(mergeItems(opts.data?.options ?? [], [...s.items, ...mine]))
-      setWatches((w) => [...w.filter((x) => x.origin === 'user'), ...s.watches])
-      setMode('edit')
+      apply(await api.suggestProfile(description))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally { setBusy(null) }
@@ -277,11 +299,15 @@ export default function ProfilePage() {
       if (profileId) {
         await api.updateProfile(profileId, payload())
         existing.refresh()
+        ctx.refresh()
+        setSaved('Saved.')
       } else {
         const r = await api.createProfile(payload())
+        sessionStorage.removeItem(ONBOARDING_KEY)
         setProfileId(r.id)
+        navigate('/?welcome=1', { replace: true })
+        return
       }
-      setSaved('Saved. Your inbox fills with the last few days of matching alerts within a minute.')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally { setBusy(null) }
@@ -291,6 +317,7 @@ export default function ProfilePage() {
     if (!profileId || !window.confirm('Delete your profile, its alerts and its settings? This cannot be undone.')) return
     await api.deleteProfile(profileId)
     setProfileId(null)
+    navigate('/welcome', { replace: true })
     setMode('start'); setItems({}); setWatches([]); setLabel(''); setDescription(''); setSummary(''); setKeywords('')
   }
 
@@ -301,13 +328,16 @@ export default function ProfilePage() {
     <>
       <div className="page-head">
         <div>
-          <h1>My setup</h1>
-          <p>Describe your work in your own words. The assistant suggests which graphs, news topics, markets and companies to follow, and sets alert levels from the data. You decide, and you can change everything later. Your setup is used for your inbox, your news ranking and the chat.</p>
+          {onboarding && mode === 'edit' && <div className="setup-steps"><span><Check size={13} /> Describe</span><span>→</span><span className="on">Review</span><span>→</span><span>Dashboard</span></div>}
+          <h1>{onboarding && mode === 'edit' ? 'Here is what we suggest' : 'My setup'}</h1>
+          <p>{onboarding && mode === 'edit'
+            ? 'Followed items drive your dashboard, inbox, news ranking and chat. Each comes with a reason. Untick what does not fit, add suggestions that do, then save.'
+            : 'Describe your work in your own words. The assistant suggests which graphs, news topics, markets and companies to follow, and sets alert levels from the data. You decide, and you can change everything later.'}</p>
         </div>
       </div>
       <ErrorNote error={opts.error} />
 
-      <Card title="Your work" right={profileId ? <Link className="btn" to="/inbox">Open my inbox</Link> : undefined}>
+      <Card title="Your work" right={profileId ? <Link className="btn" to="/">Open my dashboard</Link> : undefined}>
         <div className="stack" style={{ gap: 8 }}>
           <label className="small">Role title (no names)
             <input className="input" style={{ width: '100%' }} value={label} maxLength={80} placeholder="e.g. Balancing analyst" onChange={(e) => setLabel(e.target.value)} />
@@ -323,8 +353,8 @@ export default function ProfilePage() {
             </div>
           )}
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn primary" disabled={busy !== null || description.trim().length < 15} onClick={runSuggest}>
-              {busy === 'suggest' ? 'Thinking… (up to a minute)' : mode === 'edit' ? 'Suggest again from this text' : 'Suggest what to follow'}
+            <button className={`btn ${mode === 'edit' ? '' : 'primary'}`} disabled={busy !== null || description.trim().length < 15} onClick={runSuggest}>
+              {busy === 'suggest' ? <><span className="spinner" /> Thinking… (up to a minute)</> : <><Sparkles /> {mode === 'edit' ? 'Suggest again from this text' : 'Suggest what to follow'}</>}
             </button>
             {mode === 'start' && <button className="btn" onClick={() => { setItems(mergeItems(opts.data?.options ?? [], [])); setMode('edit') }}>Skip: I will choose myself</button>}
           </div>
@@ -361,7 +391,7 @@ export default function ProfilePage() {
           </div>
 
           <div style={{ marginTop: 16 }}>
-            <Card title="My alert levels" right={<button className="btn" onClick={addWatch}>Add an alert</button>}>
+            <Card title="My alert levels" right={<button className="btn" onClick={addWatch}><Plus /> Add an alert</button>}>
               <p className="small muted" style={{ marginTop: 0 }}>
                 An alert fires when a graph crosses your level; a run of crossings counts once. Rare, Weekly and Daily set the level from the last 90 days of data, and every level shows how often it would have fired. The language model only picks the graph and the direction, never the number.
               </p>
@@ -389,15 +419,19 @@ export default function ProfilePage() {
                 </label>
               </div>
               <p className="small muted">
-                News is matched by meaning (text embeddings, across English, Dutch, French and German), by its labels and by your companies and keywords: no language model reads each item for you. The same story in another language is sent once. Your 👍/👎 in the inbox moves the ranking towards what you find useful.
+                News is matched by meaning (text embeddings, across English, Dutch, French and German), by its labels and by your companies and keywords: no language model reads each item for you. The same story in another language is sent once. Your “Useful” and “Not for me” in the inbox move the ranking towards what you find useful.
               </p>
             </Card>
           </div>
 
-          <div className="row" style={{ gap: 8, marginTop: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="btn primary" disabled={busy !== null} onClick={save}>{busy === 'save' ? 'Saving…' : profileId ? 'Save changes' : 'Save my setup'}</button>
-            {profileId && <button className="btn" onClick={remove}>Delete my profile</button>}
-            {saved && <span className="small">{saved} <Link to="/inbox">Open inbox</Link></span>}
+          <div className="sticky-save">
+            <button className="btn primary" disabled={busy !== null} onClick={save}>{busy === 'save' ? 'Saving…' : profileId ? 'Save changes' : 'Save and open my dashboard'}</button>
+            <span className="small muted">
+              {Object.values(items).filter((i) => i.state === 'track').length} followed · {watches.filter((w) => w.enabled).length} alert levels
+            </span>
+            {saved && <span className="small" style={{ color: 'var(--good-text)' }}><Check size={13} /> {saved}</span>}
+            <span className="spacer" />
+            {profileId && <button className="btn ghost danger" onClick={remove}>Delete my profile</button>}
           </div>
         </>
       )}

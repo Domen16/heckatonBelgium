@@ -26,6 +26,8 @@ type Props = {
   zeroLine?: boolean
   digits?: number
   emptyText?: string
+  /** dashed horizontal reference lines, e.g. alert levels; kept in view */
+  refLines?: { value: number; label?: string }[]
 }
 
 type Col = { line: number; kind: 'v' | 'lo' | 'hi' }
@@ -53,7 +55,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 
-export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highlight, nowLine, zeroLine, digits = 0, emptyText }: Props) {
+export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highlight, nowLine, zeroLine, digits = 0, emptyText, refLines }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
@@ -85,11 +87,12 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
   const structureKey = JSON.stringify([
     lines.map((l) => [l.id, l.color, !!l.dash, !!l.step, !!l.data?.aggregated]),
     prepared.cols.length, prepared.any, height, theme, xMin === undefined, xMax === undefined, !!highlight, nowLine, zeroLine,
+    (refLines ?? []).map((r) => [r.value, r.label]),
   ])
 
   // live refs for hooks
-  const optsRef = useRef({ xMin, xMax, highlight, nowLine, zeroLine, lines, cols: prepared.cols, digits, unit })
-  optsRef.current = { xMin, xMax, highlight, nowLine, zeroLine, lines, cols: prepared.cols, digits, unit }
+  const optsRef = useRef({ xMin, xMax, highlight, nowLine, zeroLine, lines, cols: prepared.cols, digits, unit, refLines })
+  optsRef.current = { xMin, xMax, highlight, nowLine, zeroLine, lines, cols: prepared.cols, digits, unit, refLines }
 
   useEffect(() => {
     const el = wrapRef.current
@@ -149,6 +152,10 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
               min = Math.min(min, 0)
               max = Math.max(max, 0)
             }
+            for (const r of optsRef.current.refLines ?? []) {
+              min = Math.min(min, r.value)
+              max = Math.max(max, r.value)
+            }
             const pad = (max - min) * 0.08 || Math.abs(max) * 0.1 || 1
             return [min - pad, max + pad]
           },
@@ -186,6 +193,29 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
                 ctx.stroke()
                 ctx.restore()
               }
+            }
+            for (const r of optsRef.current.refLines ?? []) {
+              const y = u.valToPos(r.value, 'y', true)
+              if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) continue
+              ctx.save()
+              ctx.strokeStyle = ink2
+              ctx.lineWidth = devicePixelRatio
+              ctx.setLineDash([4 * devicePixelRatio, 3 * devicePixelRatio])
+              ctx.beginPath()
+              ctx.moveTo(u.bbox.left, y)
+              ctx.lineTo(u.bbox.left + u.bbox.width, y)
+              ctx.stroke()
+              if (r.label) {
+                ctx.setLineDash([])
+                ctx.font = `${11 * devicePixelRatio}px system-ui, sans-serif`
+                const w = ctx.measureText(r.label).width
+                const x = u.bbox.left + u.bbox.width - w - 6 * devicePixelRatio
+                ctx.fillStyle = cssVar('--surface')
+                ctx.fillRect(x - 4 * devicePixelRatio, y - 14 * devicePixelRatio, w + 8 * devicePixelRatio, 13 * devicePixelRatio)
+                ctx.fillStyle = ink2
+                ctx.fillText(r.label, x, y - 4 * devicePixelRatio)
+              }
+              ctx.restore()
             }
             if (optsRef.current.nowLine) {
               const x = u.valToPos(Date.now() / 1000, 'x', true)
