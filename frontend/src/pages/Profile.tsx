@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, Plus, Sparkles } from 'lucide-react'
 import {
-  api, type Backtest, type ItemKind, type ItemState, type Op, type Option, type Profile, type ProfileIn, type ProfileItem,
-  type SeriesLink, type Suggestion, type Watch,
+  api, type Backtest, type ChangePreview, type DetectorId, type ItemKind, type ItemState, type Op, type Option, type Profile,
+  type ProfileIn, type ProfileItem, type Sensitivity, type SeriesLink, type Suggestion, type Watch,
 } from '../api'
+import { DETECTOR_LABEL, DETECTOR_TEXT, detectorIcon, Rarity } from '../components/Changes'
 import { Card, ErrorNote } from '../components/ui'
 import { fmtDayTime, fmtNum } from '../format'
 import { usePoll } from '../hooks'
@@ -203,6 +204,75 @@ function WatchRow({ w, series, pairs, onChange, onRemove }: {
   )
 }
 
+const SENSITIVITY: { key: Sensitivity; label: string; every: number }[] = [
+  { key: 'rare', label: 'Only rare changes', every: 90 },
+  { key: 'normal', label: 'Normal', every: 30 },
+  { key: 'more', label: 'More', every: 10 },
+]
+const DETECTOR_ORDER: DetectorId[] = ['shift', 'record', 'trend', 'volatility', 'shape', 'decouple']
+
+function ChangesCard({ on, setOn, sens, setSens, muted, setMuted, series, maybe }: {
+  on: boolean; setOn: (v: boolean) => void; sens: Sensitivity; setSens: (v: Sensitivity) => void
+  muted: DetectorId[]; setMuted: (v: DetectorId[]) => void; series: string[]; maybe: string[]
+}) {
+  const [preview, setPreview] = useState<ChangePreview | null>(null)
+  const key = `${series.join()}|${maybe.join()}|${muted.join()}`
+  useEffect(() => {
+    const t = setTimeout(() => { api.findingsPreview({ series, maybe, muted }).then(setPreview).catch(() => setPreview(null)) }, 350)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  const examples = preview?.levels[sens]?.examples ?? []
+  return (
+    <Card title="Changes in your graphs" right={
+      <label className="switch"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /><span>{on ? 'On' : 'Off'}</span></label>}>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Beyond fixed levels, six detectors check every graph you follow, its forecast errors and its price spreads, every 15 minutes:
+        a level that shifted, wider swings, a steady trend, an unusual daily pattern, a long-time high or low, or two graphs that stopped moving together.
+        Each change is measured against the graph's own last 13 months, so “about 1 in 30 days” means just that. Graphs that are only suggested, or that move with one you follow, must be three times rarer.
+      </p>
+      <div className={`sens-grid ${on ? '' : 'off'}`} role="radiogroup" aria-label="How often">
+        {SENSITIVITY.map((o) => {
+          const c = preview?.levels[o.key]?.count
+          return (
+            <button key={o.key} role="radio" aria-checked={sens === o.key} className={`sens-opt ${sens === o.key ? 'on' : ''}`} disabled={!on} onClick={() => setSens(o.key)}>
+              <b>{o.label}</b>
+              <span>About 1 in {o.every} days or rarer</span>
+              <span className="count">{c === undefined ? '…' : c === 0 ? 'none' : `${c} alert${c === 1 ? '' : 's'}`}<small> in the last {preview?.days ?? 30} days</small></span>
+            </button>
+          )
+        })}
+      </div>
+      {on && examples.length > 0 && (
+        <div className="change-sec" style={{ marginTop: 12 }}>
+          <h4>You would have heard about, for example</h4>
+          <ul className="ref-list">
+            {examples.slice(0, 3).map((x, i) => {
+              const Icon = detectorIcon(x.detector)
+              return <li key={i}><Icon className="ri" aria-hidden /><span className="rt">{x.title}</span><Rarity every={x.every_days} /></li>
+            })}
+          </ul>
+        </div>
+      )}
+      {on && (
+        <div className="det-grid">
+          {DETECTOR_ORDER.map((d) => {
+            const Icon = detectorIcon(d)
+            const off = muted.includes(d)
+            return (
+              <label key={d} className={`det-opt ${off ? '' : 'on'}`}>
+                <input type="checkbox" checked={!off} onChange={() => setMuted(off ? muted.filter((x) => x !== d) : [...muted, d])} />
+                <Icon aria-hidden />
+                <span><b>{DETECTOR_LABEL[d]}</b><small>{DETECTOR_TEXT[d]}</small></span>
+              </label>
+            )
+          })}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 export default function ProfilePage() {
   const profileId = useProfileId()
   const ctx = useProfile()
@@ -218,6 +288,9 @@ export default function ProfilePage() {
   const [keywords, setKeywords] = useState('')
   const [minImportance, setMinImportance] = useState<'high' | 'medium' | 'low'>('medium')
   const [newsAlerts, setNewsAlerts] = useState(true)
+  const [changeAlerts, setChangeAlerts] = useState(true)
+  const [sensitivity, setSensitivity] = useState<Sensitivity>('normal')
+  const [muted, setMuted] = useState<DetectorId[]>([])
   const [items, setItems] = useState<Items>({})
   const [watches, setWatches] = useState<Watch[]>([])
   const [method, setMethod] = useState<Suggestion['method'] | null>(null)
@@ -232,6 +305,7 @@ export default function ProfilePage() {
     if (!p || !opts.data) return
     setLabel(p.label); setDescription(p.description); setSummary(p.summary ?? ''); setKeywords(p.keywords.join(', '))
     setMinImportance(p.min_importance); setNewsAlerts(p.news_alerts)
+    setChangeAlerts(p.change_alerts ?? true); setSensitivity(p.change_sensitivity ?? 'normal'); setMuted(p.muted_detectors ?? [])
     setItems(mergeItems(opts.data.options, p.items)); setWatches(p.watches); setMode('edit')
   }, [existing.data, opts.data])
   useEffect(() => { if (existing.error?.includes('not found')) setProfileId(null) }, [existing.error])
@@ -288,6 +362,7 @@ export default function ProfilePage() {
     label: label.trim() || 'My profile', description, summary: summary || null,
     keywords: keywords.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 12),
     min_importance: minImportance, news_alerts: newsAlerts,
+    change_alerts: changeAlerts, change_sensitivity: sensitivity, muted_detectors: muted,
     items: Object.values(items).filter((i) => i.state !== 'off'),
     watches: watches.filter((w) => Number.isFinite(w.level)).map(({ backtest: _b, alerts: _a, liked: _l, disliked: _d, hint: _h, label: _lb, unit: _u, ...w }) => w),
     suggestion: profileId ? undefined : suggestion,
@@ -388,6 +463,12 @@ export default function ProfilePage() {
               <KindSection key={kind} kind={kind} title={kinds[kind]} items={byKind(kind)} setState={setState} follow={follow}
                 addCompany={kind === 'company' ? addCompany : undefined} />
             ))}
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            <ChangesCard on={changeAlerts} setOn={setChangeAlerts} sens={sensitivity} setSens={setSensitivity} muted={muted} setMuted={setMuted}
+              series={byKind('series').filter((i) => i.state === 'track').map((i) => i.key)}
+              maybe={byKind('series').filter((i) => i.state === 'maybe').map((i) => i.key)} />
           </div>
 
           <div style={{ marginTop: 16 }}>

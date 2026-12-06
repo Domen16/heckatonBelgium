@@ -24,7 +24,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from . import anomalies, catalog, config, db
-from .ai import chat, classifier, composer, dataset, embed, links, llm, newsmatch, notify, options, taxonomy, thresholds
+from .ai import (chat, classifier, composer, dataset, detectors, embed, links, llm, newsmatch, notify, options, taxonomy,
+                 thresholds)
 from .ai import profile as profiles
 from .sources import entsoe, news
 
@@ -616,6 +617,9 @@ class ProfileIn(BaseModel):
     keywords: list[str] = Field(default_factory=list, max_length=12)
     min_importance: Literal["high", "medium", "low"] = "medium"
     news_alerts: bool = True
+    change_alerts: bool = True
+    change_sensitivity: Literal["rare", "normal", "more"] = "normal"
+    muted_detectors: list[Literal["shift", "volatility", "trend", "shape", "record", "decouple"]] = Field(default_factory=list)
     items: list[ItemIn] = Field(default_factory=list, max_length=400)
     watches: list[WatchIn] = Field(default_factory=list, max_length=30)
     suggestion: dict | None = None
@@ -688,13 +692,26 @@ def watch_backtest(body: BacktestIn):
 def profile_alerts(profile_id: UUID, unread: bool = False, limit: int = Query(100, ge=1, le=500)):
     with db.pool.connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(f"""SELECT a.*, w.series_id, w.minus_series, w.op, w.level, n.url, n.source AS news_source
+            cur.execute(f"""SELECT a.*, coalesce(w.series_id, f.series_id) AS series_id, coalesce(w.minus_series, f.other_series) AS minus_series,
+                                   w.op, w.level, n.url, n.source AS news_source,
+                                   f.detector, f.direction, f.signal_kind, f.every_days, f.beyond, f.history_days, f.day_from, f.day_to, f.peak_day,
+                                   f.chart
                             FROM alerts a LEFT JOIN watches w ON w.id = a.watch_id LEFT JOIN news_items n ON n.id = a.news_id
+                            LEFT JOIN findings f ON f.id = a.finding_id
                             WHERE a.profile_id = %s {"AND a.read_at IS NULL" if unread else ""}
-                            ORDER BY coalesce(a.ts_start, a.created_at) DESC, a.id DESC LIMIT %s""", (str(profile_id), limit))
+                            ORDER BY coalesce(a.peak_ts, a.ts_start, a.created_at) DESC, a.id DESC LIMIT %s""", (str(profile_id), limit))
             items = cur.fetchall()
             cur.execute("SELECT count(*) AS n FROM alerts WHERE profile_id = %s AND read_at IS NULL", (str(profile_id),))
             n_unread = cur.fetchone()["n"]
+            # Other changes grouped into a change alert (same graph, same days): their titles and rarity.
+            extra = {i for a in items for i in ((a.get("context") or {}).get("findings") or []) if i != a.get("finding_id")}
+            more = {}
+            if extra:
+                cur.execute("SELECT id, detector, title, every_days, beyond FROM findings WHERE id = ANY(%s)", (list(extra),))
+                more = {r["id"]: r for r in cur.fetchall()}
+    for a in items:
+        ctx = a.get("context") or {}
+        a["group"] = [more[i] for i in ctx.get("findings") or [] if i in more]
     return {"items": items, "unread": n_unread}
 
 
@@ -749,3 +766,84 @@ def series_links(series_id: str, min_r: float = Query(0.3, ge=0, le=1)):
     return {"series": series_id, "links": links.for_series(series_id, min_r=min_r, limit=12),
             "method": "Pearson correlation of hourly changes over 90 days after removing each graph's average daily "
                       "pattern; lags up to 3 h. Co-movement, not cause."}
+
+
+# ---------------------------------------------------------------- change detectors
+
+@app.get("/api/findings")
+def findings(days: int = Query(14, ge=1, le=90), detector: str | None = None, min_every: float = Query(7, ge=0),
+             q: str | None = None, limit: int = Query(200, ge=1, le=1000)):
+    """Changes found by the detectors (for everyone), rarest first, with counts per detector and the last run."""
+    conds, params = ["day_to >= (now() AT TIME ZONE 'Europe/Brussels')::date - %s", "every_days >= %s"], [days, min_every]
+    if detector:
+        conds.append("detector = %s")
+        params.append(detector)
+    if q:
+        conds.append("(title ILIKE %s OR signal ILIKE %s)")
+        params += [f"%{q}%", f"%{q}%"]
+    where = " AND ".join(conds)
+    with db.pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(f"SELECT * FROM findings WHERE {where} ORDER BY day_to DESC, every_days DESC LIMIT %s", (*params, limit))
+            items = cur.fetchall()
+            cur.execute(f"""SELECT detector, count(*) AS n, count(*) FILTER (WHERE every_days >= 30) AS n30,
+                                   count(*) FILTER (WHERE every_days >= 90) AS n90
+                            FROM findings WHERE day_to >= (now() AT TIME ZONE 'Europe/Brussels')::date - %s GROUP BY 1""", (days,))
+            counts = {r["detector"]: r for r in cur.fetchall()}
+            cur.execute("""SELECT started_at, finished_at, status, n_rows, message FROM collector_runs WHERE job = 'detectors'
+                           ORDER BY started_at DESC LIMIT 1""")
+            last = cur.fetchone()
+            cur.execute("SELECT count(*) AS n, min(day_from) AS since FROM findings")
+            total = cur.fetchone()
+    return {"items": items, "counts": counts, "last_run": last, "total": total,
+            "detectors": {k: {"label": v[0], "text": v[1]} for k, v in detectors.DETECTORS.items()},
+            "sensitivity": notify.CHANGE_CUT,
+            "settings": {"history_days": detectors.HISTORY_DAYS, "recent_days": detectors.RECENT, "reference_days": detectors.REF,
+                         "trend_days": detectors.TREND, "keep_every": detectors.KEEP}}
+
+
+class PreviewIn(BaseModel):
+    series: list[str] = Field(default_factory=list, max_length=100)
+    maybe: list[str] = Field(default_factory=list, max_length=100)
+    muted: list[str] = Field(default_factory=list, max_length=10)
+
+
+@app.post("/api/findings/preview")
+def findings_preview(body: PreviewIn):
+    """How many change alerts this setup would have received in the last 30 days, at each sensitivity."""
+    return notify.preview(body.series, body.maybe, body.muted)
+
+
+_scan_lock = threading.Lock()
+_calib: dict = {"at": 0.0, "value": None, "lock": threading.Lock()}
+
+
+@app.get("/api/findings/calibration")
+def findings_calibration():
+    """How often each detector fired over the last 180 days against what its rarity promises (cached for 6 hours)."""
+    with _calib["lock"]:
+        if _calib["value"] is None or time.time() - _calib["at"] > 6 * 3600:
+            _calib["value"] = detectors.calibration(180)
+            _calib["at"] = time.time()
+        return _calib["value"]
+
+
+
+@app.post("/api/findings/scan")
+def findings_scan():
+    """Run the detectors now (they also run every 15 minutes in the collector), then route to every profile."""
+    if not _scan_lock.acquire(blocking=False):
+        return {"started": False, "reason": "a scan is already running"}
+
+    def go():
+        try:
+            run_id = db.run_started("detectors")
+            n, errors = detectors.run()
+            db.run_finished(run_id, "error" if errors else "ok", n, "; ".join(errors) or "run from the admin page")
+            notify.run()
+        except Exception:
+            log.exception("manual detector scan failed")
+        finally:
+            _scan_lock.release()
+    threading.Thread(target=go, daemon=True).start()
+    return {"started": True}

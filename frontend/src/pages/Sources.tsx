@@ -81,7 +81,7 @@ export default function Sources() {
               <dd>{!ai.data.classifier.enabled ? <Badge kind="neutral">Off (CLASSIFIER_URL empty)</Badge>
                 : ai.data.classifier.reachable ? <Badge kind="good">{ai.data.classifier.model} at {ai.data.classifier.url}</Badge>
                   : <Badge kind="critical">{ai.data.classifier.model}: not reachable at {ai.data.classifier.url}</Badge>}</dd>
-              <dt>Labels</dt><dd>{Object.entries(ai.data.labels).map(([k, v]) => `${k} ${fmtNum(v)}`).join(' · ') || 'none yet'} (<Link to="/review">review</Link>)</dd>
+              <dt>Labels</dt><dd>{Object.entries(ai.data.labels).map(([k, v]) => `${k} ${fmtNum(v)}`).join(' · ') || 'none yet'} (<Link to="/admin/labels">review</Link>)</dd>
               <dt>Briefings</dt><dd>{fmtNum(ai.data.briefings.total)} stored, {fmtNum(ai.data.briefings.with_text)} with written text</dd>
               <dt>Chat questions</dt><dd>{fmtNum(ai.data.chats)}</dd>
             </dl>

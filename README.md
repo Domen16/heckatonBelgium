@@ -17,8 +17,10 @@ Without any API key the app still runs facts-only.
 
 ## Quick start
 
+The full guide, with which keys to add, where to get them and how the data arrives, is [docs/SETUP.md](docs/SETUP.md).
+
 ```bash
-cp .env.example .env              # set POSTGRES_PASSWORD; ENTSOE_TOKEN is optional
+cp .env.example .env              # set POSTGRES_PASSWORD; keys are optional (see docs/SETUP.md)
 docker compose up -d --build
 open http://localhost:8080
 ```
@@ -50,7 +52,7 @@ docker compose down -v            # stop and delete all data
 | Service | What it does |
 |---|---|
 | `db` | Postgres 16. Published on `127.0.0.1:5433` only, so you can use psql or DBeaver. |
-| `collector` | Fetch jobs: live polling, history backfill, news, anomaly rules. Every run is logged to `collector_runs`. |
+| `collector` | Fetch jobs: live polling, history backfill, news, anomaly rules, change detectors, personal inboxes. Every run is logged to `collector_runs`. |
 | `api` | Read-only JSON API at `/api/*`. Interactive docs are at `http://localhost:8080/api/docs` (proxied). |
 | `web` | React frontend served by nginx, which also proxies `/api`. |
 
@@ -84,10 +86,16 @@ opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the ch
   - the data around the event
   - the briefing: the written text with its verification result (when an LLM is configured), the analysts' facts with sources, and ranked related news with votes
 - **News**: every collected news item, filterable by source and scope, with search, labels per item (importance and products), a "My focus" filter and "Ranked for me" (the last 14 days ranked for the profile, the same story in other languages shown once).
-- **Inbox** (`/inbox`): personal alerts: graphs crossing the colleague's levels, serious or critical events of the rules they follow, and news that fits their setup, each with "why you see this" and Useful / Not for me.
-- **My setup** (`/me`): edit everything the onboarding suggested; see `docs/PERSONALISATION.md`.
-- **Review**: label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
-- **Data sources** (`/sources`): collector job health, backfill progress, series catalogue (coverage, source, licence), news feed status, database stats.
+- **Inbox** (`/inbox`): personal alerts, each with "why you see this" and Useful / Not for me:
+  - changes in the graphs the colleague follows (see `docs/NOTIFICATIONS.md`), with a chart, the rarity ("about 1 in 45 days"), what changed at the same time on connected graphs, news from those days, and "Ask why", which hands the change to the chat agent;
+  - graphs crossing the colleague's levels;
+  - serious or critical events of the rules they follow;
+  - news that fits their setup.
+- **My setup** (`/me`): edit everything the onboarding suggested, including how often to hear about changes (with a 30-day preview) and which detectors to use; see `docs/PERSONALISATION.md`.
+- **Admin** (`/admin`):
+  - **Change detectors:** how notifications are decided, the live calibration check, every finding with its chart, and "Run now".
+  - **News labels:** the label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
+  - **Data sources:** collector job health, backfill progress, series catalogue (coverage, source, licence), news feed status, database stats.
 
 ## Data collected
 
@@ -128,6 +136,22 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `load_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,000 MW |
 | `fcr_price_jump` | BE FCR price ≥ k × median of the previous 30 days | 2.5× |
 
+## Change detectors (no AI)
+
+Six detectors check every graph, the wind, solar and load forecast errors, and the price spreads between Belgium and
+its neighbours every 15 minutes:
+- level shift;
+- wider swings;
+- steady trend;
+- unusual daily pattern;
+- long-time high or low;
+- a broken link between two graphs that normally move together.
+
+Each change is ranked against the graph's own last 13 months, so every finding carries one comparable number: "about
+1 in N days". A check on 180 days shows the detectors fire as often as that number promises, or less. Each profile
+chooses how rare a change must be to reach its inbox, and its thumbs tune that per graph. Why statistics rather than
+an LLM or the local model, and how routing, grouping and context work: `docs/NOTIFICATIONS.md`.
+
 ## API
 
 | Endpoint | Returns |
@@ -157,6 +181,10 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `GET /api/profiles/{id}/alerts`, `POST …/alerts/read`, `POST …/alerts/{alert_id}/rating` | the inbox, mark read, rate |
 | `GET /api/profiles/{id}/news?days=14` | news ranked for the profile, with reasons and same-story grouping |
 | `GET /api/series/{id}/links` | graphs that move together with this one |
+| `GET /api/findings?days=14&detector=&min_every=7&q=` | changes found by the detectors, with counts per detector and the last run |
+| `POST /api/findings/preview` | `{series, maybe, muted}` → how many change alerts each sensitivity would have sent in 30 days, with examples |
+| `POST /api/findings/scan` | run the detectors now, then route to every profile |
+| `GET /api/findings/calibration` | how often each detector fired over 180 days against what its rarity promises (cached 6 h) |
 
 Timestamps are UTC (ISO 8601). Each observation is stamped with the start of its interval. The UI shows Brussels time.
 
@@ -180,7 +208,8 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `chat_logs` | every question with its answer, sources, tool calls, charts and checks |
 | `conversations` | chat conversations per profile (title, pinned); deleted with the profile, and their turns with them |
 | `profiles`, `profile_items`, `watches` | a colleague's role title, description and setup; what they follow; their alert levels (no names or contact details) |
-| `alerts` | the personal inbox |
+| `findings` | changes found by the detectors, shared by all profiles: detector, graph or pair, days, rarity, text and chart |
+| `alerts` | the personal inbox; a change alert links to its finding and carries its context (grouped changes, same-time changes, news) |
 | `embeddings` | Gemini text embeddings of news, the options catalogue and profiles |
 | `series_links` | pairs of graphs that move together, recomputed daily |
 
@@ -209,7 +238,7 @@ ORDER BY value DESC LIMIT 20;
 | `LLM_MAX_CALLS_PER_MIN`, `BRIEFING_LLM_PER_HOUR` | `10`, `6` | spending guards |
 | `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |
 | `EMBED_MODEL`, `EMBED_PER_MIN` | `gemini-embedding-001`, `90` | embeddings for profiles and news (needs `GEMINI_API_KEY`); each text counts against the per-minute quota (free tier: 100) |
-| `ALERT_BACKFILL_DAYS`, `NEWS_ALERTS_PER_DAY` | `3`, `8` | how far back a new inbox is filled; cap on news alerts per profile and day |
+| `ALERT_BACKFILL_DAYS`, `NEWS_ALERTS_PER_DAY`, `CHANGE_ALERTS_PER_DAY` | `3`, `8`, `6` | how far back a new inbox is filled; caps on news and change alerts per profile and day |
 
 ## Development without Docker for the app code
 
@@ -224,7 +253,7 @@ cd ../frontend && npm install && API_PROXY=http://localhost:8000 npm run dev
 
 ## Next steps (planned)
 
-1. Teacher labels with Claude, a gold set on `/review`, and the first LoRA run (see `training/README.md`).
-2. Delivery of the inbox to Teams or e-mail, and a weekly digest per profile.
+1. Teacher labels with Claude, a gold set on Admin → News labels, and the first LoRA run (see `training/README.md`).
+2. Delivery of the inbox to Teams or e-mail, and a weekly digest of the rarest changes per profile.
 3. Sources on market parties (consultation responses, press releases) for "I meet Company X" questions.
 4. Same-story grouping (done for the personal feed and alerts) also on the main News page.

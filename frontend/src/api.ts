@@ -304,15 +304,53 @@ export type Suggestion = {
 export type Profile = {
   id: string; label: string; description: string; summary: string | null; keywords: string[]
   min_importance: 'high' | 'medium' | 'low'; news_alerts: boolean; items: ProfileItem[]; watches: Watch[]
+  change_alerts: boolean; change_sensitivity: Sensitivity; muted_detectors: DetectorId[]
   unread: number; created_at: string; updated_at: string
 }
 export type ProfileIn = Omit<Profile, 'id' | 'unread' | 'created_at' | 'updated_at'> & { suggestion?: unknown }
+export type DetectorId = 'shift' | 'volatility' | 'trend' | 'shape' | 'record' | 'decouple'
+/** A chart stored with a finding: daily or hourly values over time, or a pattern over the 24 hours. */
+export type FindingChart =
+  | { type: 'time'; unit: string; lines: { label: string; t: number[]; v: number[]; dash?: boolean }[]
+      ref: { value: number; label: string }[]; highlight: [number, number] }
+  | { type: 'profile'; unit: string; lines: { label: string; v: (number | null)[]; lo?: (number | null)[]; hi?: (number | null)[] }[] }
+export type Finding = {
+  id: number; detector: DetectorId; signal: string; signal_kind: 'series' | 'error' | 'spread' | 'pair'
+  series_id: string; other_series: string | null; category: string | null; direction: number
+  day_from: string; day_to: string; peak_day: string; value: number | null; baseline: number | null
+  every_days: number; beyond: boolean; history_days: number; title: string; detail: string; chart: FindingChart | null
+  created_at: string; updated_at: string
+}
+export type FindingRef = { id: number; detector: DetectorId; title: string; every_days: number; beyond: boolean; signal?: string }
+export type AlertContext = {
+  signal: string; series: string[]; findings: number[]; same_time: FindingRef[]
+  news: { id: number; title: string; url: string | null; source: string; published_at: string | null; why: string[] }[]
+}
 export type Alert = {
-  id: number; kind: 'watch' | 'news' | 'event'; title: string; detail: string | null; why: string | null
-  ts_start: string | null; ts_end: string | null; peak_value: number | null; score: number | null
-  created_at: string; read_at: string | null; rating: number | null
-  watch_id: number | null; news_id: number | null; event_id: number | null
+  id: number; kind: 'watch' | 'news' | 'event' | 'change'; title: string; detail: string | null; why: string | null
+  ts_start: string | null; ts_end: string | null; peak_ts: string | null; peak_value: number | null; score: number | null
+  created_at: string; updated_at: string; read_at: string | null; rating: number | null
+  watch_id: number | null; news_id: number | null; event_id: number | null; finding_id: number | null
   series_id: string | null; minus_series: string | null; url: string | null; news_source: string | null
+  detector?: DetectorId | null; direction?: number | null; signal_kind?: Finding['signal_kind'] | null; every_days?: number | null; beyond?: boolean | null
+  history_days?: number | null; day_from?: string | null; day_to?: string | null; peak_day?: string | null
+  chart?: FindingChart | null; context?: AlertContext | null; group?: FindingRef[]
+}
+export type Sensitivity = 'rare' | 'normal' | 'more'
+export type FindingsResp = {
+  items: Finding[]; counts: Record<string, { detector: string; n: number; n30: number; n90: number }>
+  last_run: { started_at: string; finished_at: string | null; status: string; n_rows: number | null; message: string | null } | null
+  total: { n: number; since: string | null }
+  detectors: Record<DetectorId, { label: string; text: string }>; sensitivity: Record<Sensitivity, number>
+  settings: { history_days: number; recent_days: number; reference_days: number; trend_days: number; keep_every: number }
+}
+export type ChangePreview = {
+  days: number; covered_from: string | null
+  levels: Record<Sensitivity, { count: number; examples: { title: string; every_days: number; detector: DetectorId }[] }>
+}
+export type Calibration = {
+  days: number; computed_at: string
+  rows: { detector: DetectorId; cut: number; fired: number; promised: number; ratio: number }[]
 }
 export type RankedNews = NewsItem & { score: number; why: string[]; similarity?: number; also?: { id: number; title: string; source: string; language: string | null; url: string | null }[] }
 export type SeriesLink = { series: string; name: string; unit: string; r: number; lag_hours: number; text: string }
@@ -392,6 +430,12 @@ export const api = {
   alerts: (id: string, unread = false, signal?: AbortSignal) => get<{ items: Alert[]; unread: number }>(`/api/profiles/${id}/alerts`, { unread: unread ? 'true' : undefined }, signal),
   readAlerts: (id: string, ids?: number[]) => post<{ updated: number }>(`/api/profiles/${id}/alerts/read`, { ids: ids ?? null }),
   rateAlert: (id: string, alertId: number, rating: 1 | -1 | 0) => post<{ ok: boolean }>(`/api/profiles/${id}/alerts/${alertId}/rating`, { rating }),
+  findings: (p: { days?: number; detector?: string; min_every?: number; q?: string }, signal?: AbortSignal) =>
+    get<FindingsResp>('/api/findings', { days: p.days ? String(p.days) : undefined, detector: p.detector || undefined,
+      min_every: p.min_every !== undefined ? String(p.min_every) : undefined, q: p.q || undefined }, signal),
+  findingsPreview: (body: { series: string[]; maybe: string[]; muted: string[] }) => post<ChangePreview>('/api/findings/preview', body),
+  scanFindings: () => post<{ started: boolean; reason?: string }>('/api/findings/scan', {}),
+  calibration: (signal?: AbortSignal) => get<Calibration>('/api/findings/calibration', {}, signal),
   profileNews: (id: string, days = 14, signal?: AbortSignal) => get<{ items: RankedNews[]; personalised: boolean; days: number }>(`/api/profiles/${id}/news`, { days, limit: 60 }, signal),
   conversations: (profileId: string, signal?: AbortSignal) => get<{ items: Conversation[] }>(`/api/profiles/${profileId}/conversations`, {}, signal),
   conversation: (profileId: string, id: string, signal?: AbortSignal) => get<ConversationFull>(`/api/profiles/${profileId}/conversations/${id}`, {}, signal),

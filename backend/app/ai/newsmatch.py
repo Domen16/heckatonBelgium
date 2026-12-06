@@ -76,11 +76,11 @@ def votes(event_id: int) -> dict[int, int]:
     return {r[0]: int(r[1]) for r in rows}
 
 
-def rank(ev: dict, products: list[str], top: int = 8) -> dict:
-    """Ranked, de-duplicated news for an event, with the reasons for each score."""
+def rank(ev: dict, products: list[str], top: int = 8, topics: list[str] | None = None) -> dict:
+    """Ranked, de-duplicated news for an event (or any time window with topics), with the reasons for each score."""
     start, end = ev["ts_start"] - timedelta(hours=24), ev["ts_end"] + timedelta(hours=12)
     items = candidates(start, end)
-    topics = RULE_TOPICS.get(ev["rule"], ["belgium"])
+    topics = topics or RULE_TOPICS.get(ev.get("rule") or "", ["belgium"])
     fb = votes(ev["id"]) if ev.get("id") else {}
     scored = []
     for n in items:

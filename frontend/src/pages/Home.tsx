@@ -5,6 +5,7 @@ import {
   TrendingUp, X, Zap,
 } from 'lucide-react'
 import { api, type Alert, type Latest, type ProfileItem, type SeriesData, type Watch } from '../api'
+import { daySpan, detectorIcon, Rarity } from '../components/Changes'
 import TimeChart from '../components/TimeChart'
 import { Badge, ErrorNote, SeverityBadge } from '../components/ui'
 import { digitsFor, fmtAgo, fmtDayTime, fmtNum } from '../format'
@@ -85,7 +86,7 @@ function StatTile({ id, latest, day, watch, color }: { id: string; latest: Lates
   )
 }
 
-const ALERT_ICON: Record<Alert['kind'], typeof BellRing> = { watch: BellRing, event: Zap, news: Newspaper }
+const ALERT_ICON: Record<Exclude<Alert['kind'], 'change'>, typeof BellRing> = { watch: BellRing, event: Zap, news: Newspaper }
 
 function AlertsCard({ profileId }: { profileId: string }) {
   const now = useNow(60000)
@@ -103,7 +104,7 @@ function AlertsCard({ profileId }: { profileId: string }) {
       )}
       <ul className="list">
         {items.map((x) => {
-          const Icon = ALERT_ICON[x.kind]
+          const Icon = x.kind === 'change' ? detectorIcon(x.detector, x.direction ?? 1) : ALERT_ICON[x.kind]
           const to = x.kind === 'event' && x.event_id ? `/events/${x.event_id}` : x.kind === 'news' && x.url ? x.url : '/inbox'
           const ext = to.startsWith('http')
           return (
@@ -115,8 +116,10 @@ function AlertsCard({ profileId }: { profileId: string }) {
                   : <Link className="title" to={to} onClick={() => api.readAlerts(profileId, [x.id])}>{x.title}</Link>}
                 <div className="meta">
                   {!x.read_at && <span className="unread-dot" aria-label="unread" />}
-                  <span>{fmtAgo(x.ts_start ?? x.created_at, now)}</span>
-                  {x.why && <span>· {x.why}</span>}
+                  {x.kind === 'change' && x.every_days != null
+                    ? <><span>{daySpan(x.day_from, x.day_to)}</span><Rarity every={x.every_days} beyond={x.beyond} history={x.history_days} /></>
+                    : <span>{fmtAgo(x.ts_start ?? x.created_at, now)}</span>}
+                  {x.why && x.kind !== 'change' && <span>· {x.why}</span>}
                 </div>
               </div>
             </li>

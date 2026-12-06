@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import {
-  Activity, BookOpenCheck, Database, Home as HomeIcon, Inbox as InboxIcon, LineChart, Menu, MessageSquareText, Monitor, Moon,
-  Newspaper, SlidersHorizontal, Sun, UserRound, Zap,
+  Activity, Home as HomeIcon, Inbox as InboxIcon, LineChart, Menu, MessageSquareText, Monitor, Moon,
+  Newspaper, ShieldCheck, SlidersHorizontal, Sun, UserRound, Zap,
 } from 'lucide-react'
 import { api } from './api'
 import { Logo } from './components/brand'
@@ -20,8 +20,7 @@ import Welcome from './pages/Welcome'
 const Ask = lazy(() => import('./pages/Ask'))
 const Explorer = lazy(() => import('./pages/Explorer'))
 const ProfilePage = lazy(() => import('./pages/Profile'))
-const Review = lazy(() => import('./pages/Review'))
-const Sources = lazy(() => import('./pages/Sources'))
+const Admin = lazy(() => import('./pages/Admin'))
 
 function Heartbeat() {
   const now = useNow(15000)
@@ -78,8 +77,7 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
       <div className="sb-section">Workspace</div>
       <nav className="sb-nav">
         {item('/me', <SlidersHorizontal />, 'My setup')}
-        {item('/review', <BookOpenCheck />, 'Review labels')}
-        {item('/sources', <Database />, 'Data sources')}
+        {item('/admin', <ShieldCheck />, 'Admin')}
       </nav>
       <div className="sb-spacer" />
       <div className="sb-foot">
@@ -135,8 +133,9 @@ function Shell() {
               <Route path="/events/:id" element={<EventDetail />} />
               <Route path="/news" element={<News />} />
               <Route path="/me" element={<ProfilePage />} />
-              <Route path="/review" element={<Review />} />
-              <Route path="/sources" element={<Sources />} />
+              <Route path="/admin/*" element={<Admin />} />
+              <Route path="/review" element={<Navigate to="/admin/labels" replace />} />
+              <Route path="/sources" element={<Navigate to="/admin/sources" replace />} />
               <Route path="*" element={<div className="empty-state"><b>Page not found</b><Link to="/">Go home</Link></div>} />
             </Routes>
           </Suspense>
@@ -155,7 +154,7 @@ export default function App() {
   useEffect(() => { if (p.error?.includes('not found')) setProfileId(null) }, [p.error])
   const ctx = useMemo(() => ({ id, profile: p.data ?? null, loading: p.loading, refresh: p.refresh }), [id, p.data, p.loading, p.refresh])
 
-  const open = ['/welcome', '/me', '/sources'].some((x) => loc.pathname.startsWith(x))
+  const open = ['/welcome', '/me', '/admin', '/sources'].some((x) => loc.pathname.startsWith(x))
   if (!id && !onboardingSkipped() && !open) return <Navigate to="/welcome" replace />
   return (
     <ProfileContext.Provider value={ctx}>

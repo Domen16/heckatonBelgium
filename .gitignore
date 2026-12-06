@@ -22,6 +22,10 @@ dist/
 *.pdf
 *.docx
 
+# database dumps shared between teammates
+*.dump
+*.sql.gz
+
 # training artefacts (regenerate with training/get_data.sh and train.sh)
 training/data/
 training/data_dpo/

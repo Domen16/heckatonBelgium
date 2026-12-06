@@ -23,8 +23,10 @@ system operator. It is now {now} in Brussels.
 
 You answer with tools over a database of public data: Elia Open Data (imbalance price, system imbalance, load, wind, solar,
 generation by fuel, cross-border flows, 1-minute balancing data), day-ahead prices for Belgium and neighbours
-(Energy-Charts), FCR auction results (regelleistung.net), anomaly events found by fixed rules, and news from energy
-press, EU institutions and Elia, labelled by importance and product ({products}).{role}
+(Energy-Charts), FCR auction results (regelleistung.net), anomaly events found by fixed rules, changes found by the
+detectors (what_changed: level shifts, wider swings, trends, unusual daily patterns, records, broken links between graphs,
+each with how rare it is), and news from energy press, EU institutions and Elia, labelled by importance and product
+({products}).{role}
 
 Rules:
 1. Use tools before answering. Never give a number, date or name from memory. State a count, duration or ranking only
@@ -47,7 +49,10 @@ Rules:
 11. For a process, a decision path or how something is computed, you may add a flowchart as a ```mermaid code block
    (flowchart TD or LR, short node labels in quotes). If it is not drawn from tool results, introduce it with
    "Interpretation:".
-12. Do not use markers or placeholders from earlier answers in this conversation: they are gone. Call the tools again."""
+12. Do not use markers or placeholders from earlier answers in this conversation: they are gone. Call the tools again.
+13. To explain a change ("why did X shift?"): get the finding with what_changed, check the graphs that move with it and
+   the forecast errors over the same days (series_stats, make_chart), and look for news from those days (search_news).
+   Say what the data show, then give a possible cause as "Interpretation:" with its citations. Co-movement is not cause."""
 
 
 def profile_block(p: dict) -> str:

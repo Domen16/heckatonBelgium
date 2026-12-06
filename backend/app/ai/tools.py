@@ -9,7 +9,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from .. import anomalies, catalog, db
-from . import composer, newsmatch, profile
+from . import composer, detectors, newsmatch, profile
 from .analysts import BXL, when
 from .llm import ToolSpec
 from .taxonomy import IMPORTANCE, PRODUCTS
@@ -171,6 +171,32 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
                              "cite": src.add(f"event:{e['id']}", "event", e["title"], f"/events/{e['id']}", _bxl(e["ts_start"]),
                                              "Grid Intel anomaly rule on " + e["series_id"])} for e in rows]}
 
+    def what_changed(days: int = 7, series_ids: list[str] | None = None, detector: str = "", min_every_days: float = 10,
+                     limit: int = 15) -> dict:
+        days = max(1, min(int(days), 60))
+        conds, params = ["day_to >= (now() AT TIME ZONE 'Europe/Brussels')::date - %s", "every_days >= %s"], [days, float(min_every_days)]
+        if series_ids:
+            conds.append("(series_id = ANY(%s) OR other_series = ANY(%s))")
+            params += [list(series_ids), list(series_ids)]
+        if detector:
+            if detector not in detectors.DETECTORS:
+                return {"error": f"unknown detector; valid: {sorted(detectors.DETECTORS)}"}
+            conds.append("detector = %s")
+            params.append(detector)
+        rows = _rows(f"SELECT * FROM findings WHERE {' AND '.join(conds)} ORDER BY every_days DESC LIMIT %s",
+                     (*params, max(1, min(int(limit), 40))))
+        out = []
+        for f in rows:
+            t0 = datetime(f["day_from"].year, f["day_from"].month, f["day_from"].day, tzinfo=BXL)
+            t1 = datetime(f["day_to"].year, f["day_to"].month, f["day_to"].day, tzinfo=BXL) + timedelta(days=1)
+            cite = "".join(_series_cite(src, i, t0, t1) for i in (f["series_id"], f["other_series"]) if i)
+            out.append({"detector": f["detector"], "title": f["title"], "detail": f["detail"],
+                        "days": f"{f['day_from']} to {f['day_to']}", "about_once_every_days": round(f["every_days"]),
+                        "beyond_history": f["beyond"], "series": [i for i in (f["series_id"], f["other_series"]) if i], "cite": cite})
+        return {"method": "Statistics calibrated on each graph's own last 13 months; 'about once every N days' is how rare the "
+                          "change is in that history. Findings describe what changed, not why.",
+                "detectors": {k: v[1] for k, v in detectors.DETECTORS.items()}, "results": out}
+
     def event_briefing(event_id: int) -> dict:
         b = composer.latest(int(event_id))
         if b is None:
@@ -232,17 +258,20 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
     def my_alerts(since: str = "", kind: str = "", limit: int = 20) -> dict:
         t0 = parse_time(since, datetime.now(UTC) - timedelta(days=7))
         conds, params = ["a.profile_id = %s", "a.created_at >= %s"], [prof["id"], t0]
-        if kind in ("watch", "news", "event"):
+        if kind in ("watch", "news", "event", "change"):
             conds.append("a.kind = %s")
             params.append(kind)
-        rows = _rows(f"""SELECT a.*, w.series_id, n.url, n.source, n.published_at
+        rows = _rows(f"""SELECT a.*, coalesce(w.series_id, f.series_id) AS series_id, f.other_series, n.url, n.source, n.published_at
                          FROM alerts a LEFT JOIN watches w ON w.id = a.watch_id LEFT JOIN news_items n ON n.id = a.news_id
-                         WHERE {' AND '.join(conds)} ORDER BY coalesce(a.ts_start, a.created_at) DESC LIMIT %s""",
+                         LEFT JOIN findings f ON f.id = a.finding_id
+                         WHERE {' AND '.join(conds)} ORDER BY coalesce(a.peak_ts, a.ts_start, a.created_at) DESC LIMIT %s""",
                      (*params, max(1, min(int(limit), 50))))
         out = []
         for r in rows:
             if r["kind"] == "watch":
                 cite = _series_cite(src, r["series_id"], r["ts_start"], r["ts_end"])
+            elif r["kind"] == "change":
+                cite = "".join(_series_cite(src, i, r["ts_start"], r["ts_end"]) for i in (r["series_id"], r["other_series"]) if i)
             elif r["kind"] == "event":
                 cite = src.add(f"event:{r['event_id']}", "event", r["title"], f"/events/{r['event_id']}", _bxl(r["ts_start"]),
                                "Grid Intel anomaly rule")
@@ -438,9 +467,11 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
     s = {"type": "string"}
     arr = {"type": "array", "items": {"type": "string"}}
     personal = [ToolSpec("my_alerts", "The colleague's personal alerts: their own thresholds crossed, anomaly events on rules they "
-                         "follow, and news picked for their profile. Use it for 'what matters to me', 'what did I miss'.",
+                         "follow, changes in the graphs they follow (level shifts, wider swings, trends, unusual daily patterns, "
+                         "records, broken links between graphs) and news picked for their profile. Use it for 'what matters to "
+                         "me', 'what did I miss'.",
                          {"type": "object", "properties": {"since": {**s, "description": "default: 7 days ago"},
-                                                           "kind": {**s, "enum": ["watch", "news", "event"]},
+                                                           "kind": {**s, "enum": ["watch", "news", "event", "change"]},
                                                            "limit": {"type": "integer"}}}, my_alerts)] if prof else []
     return personal + [
         ToolSpec("list_series", "List the time series in the database (id, name, unit, coverage). Use it to find series ids. "
@@ -481,6 +512,16 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
                                                    "rule": {**s, "description": "comma-separated rule ids: " + ", ".join(sorted(RULE_IDS))},
                                                    "severity": {**s, "description": "warning, serious, critical"},
                                                    "limit": {"type": "integer"}}}, find_events),
+        ToolSpec("what_changed", "Changes the detectors found in the graphs over the last days, rarest first: level shifts "
+                 "(last 3 days against the 4 weeks before), wider swings, steady two-week trends, unusual daily patterns, "
+                 "highest or lowest in N days, and graphs that stopped moving together; also on forecast errors and price "
+                 "spreads. Each says how rare it is in the graph's own history. Use it for 'what changed', 'anything unusual "
+                 "this week', or to explain a change alert. Filter by series ids or detector.",
+                 {"type": "object", "properties": {"days": {"type": "integer", "description": "look back this many days (default 7)"},
+                                                   "series_ids": arr,
+                                                   "detector": {**s, "enum": sorted(detectors.DETECTORS)},
+                                                   "min_every_days": {"type": "number", "description": "only changes at least this rare (default 10)"},
+                                                   "limit": {"type": "integer"}}}, what_changed),
         ToolSpec("event_briefing", "Full analysis of one event: facts from the specialist analysts (balancing, prices, renewables, "
                  "load, history) and the news published around it.",
                  {"type": "object", "properties": {"event_id": {"type": "integer"}}, "required": ["event_id"]}, event_briefing),

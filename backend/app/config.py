@@ -60,6 +60,7 @@ EMBED_PER_MIN = int(_env("EMBED_PER_MIN", "90"))   # texts per minute; free tier
 # Personal alerts: how far back a new profile's inbox is filled, and how many news alerts a profile gets per day at most.
 ALERT_BACKFILL_DAYS = int(_env("ALERT_BACKFILL_DAYS", "3"))
 NEWS_ALERTS_PER_DAY = int(_env("NEWS_ALERTS_PER_DAY", "8"))
+CHANGE_ALERTS_PER_DAY = int(_env("CHANGE_ALERTS_PER_DAY", "6"))   # notifications from the change detectors
 
 # Local classifier: any OpenAI-compatible server (Ollama, mlx_lm.server). Empty = off.
 CLASSIFIER_URL = _env("CLASSIFIER_URL", "").rstrip("/")

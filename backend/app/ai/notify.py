@@ -1,4 +1,5 @@
-"""Personal alerts (the inbox): threshold crossings, anomaly events on tracked rules, and news that fits.
+"""Personal alerts (the inbox): threshold crossings, anomaly events on tracked rules, changes found by the detectors,
+and news that fits.
 
 Runs in the collector every few minutes, and once right after a profile is saved. A new profile's inbox
 is filled from the last ALERT_BACKFILL_DAYS days, so it is useful straight away.
@@ -8,17 +9,26 @@ is in the profile's own top 10% of the last 30 days and its label is at least th
 importance (top 5% if it has no label yet). The score is embedding similarity plus small bonuses for
 tracked products, markets, keywords and importance. The same story in another language (embedding
 similarity >= 0.9 to an alert of the last 3 days) is not alerted twice.
+
+Changes (app/ai/detectors.py) are found once for everyone; this module decides who hears about which. A change reaches a
+profile when it concerns a graph the profile follows and is rarer than the profile's setting (about once every 90, 30 or
+10 days). Graphs only suggested to the profile, or moving with a followed graph, must be 3 times rarer. Thumbs on change
+alerts raise or lower the bar for that detector on that graph (and a little for the detector overall). Several changes
+on one graph in the same days become one alert. Each alert carries what else changed at the same time on connected
+graphs, and news from those days.
 """
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from .. import config, db
-from . import embed, profile as profiles, thresholds
+from . import embed, newsmatch, profile as profiles, thresholds
 from .analysts import BXL
 from .taxonomy import IMPORTANCE
 
@@ -179,6 +189,284 @@ def run_news(p: dict, now: datetime) -> int:
     return picked
 
 
+# ---------------------------------------------------------------- changes (detectors)
+
+CHANGE_CUT = {"rare": 90.0, "normal": 30.0, "more": 10.0}   # about once every N days, on a graph the profile follows
+LESS_DIRECT = 3.0          # suggested graphs, or graphs that move with a followed one, must be this much rarer
+CATEGORY_NEWS = {          # news topics (newsmatch keyword groups) and products for each kind of graph
+    "Imbalance": (["imbalance", "supply", "belgium"], ["imbalance", "aFRR", "mFRR"]),
+    "Balancing (1 min)": (["imbalance", "supply", "belgium"], ["imbalance", "aFRR", "mFRR"]),
+    "Prices": (["prices", "supply", "belgium"], ["market coupling"]),
+    "Load": (["supply", "belgium"], []),
+    "Wind": (["renewables", "imbalance", "belgium"], []),
+    "Solar": (["renewables", "imbalance", "belgium"], []),
+    "Generation by fuel": (["supply", "renewables", "belgium"], []),
+    "Cross-border flows": (["supply", "prices", "belgium"], ["market coupling", "congestion management"]),
+    "FCR capacity": (["fcr", "imbalance"], ["FCR"]),
+}
+
+
+def _midnight(d) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=BXL).astimezone(UTC)
+
+
+def _day_end(d) -> datetime:
+    """Where a change sorts in the inbox: the end of the day it describes (after that day's news and crossings)."""
+    return _midnight(d) + timedelta(days=1) - timedelta(minutes=1)
+
+
+def _links(min_r: float) -> list[dict]:
+    return _rows("SELECT a, b, r, lag_hours FROM series_links WHERE abs(r) >= %s", (min_r,))
+
+
+def _follow_map(p: dict) -> tuple[dict, dict, dict]:
+    """series -> the followed (or suggested) series it stands for. Aliases: the same quantity from two sources."""
+    follow = {s: s for s in profiles.tracked(p, "series")}
+    maybe = {s: s for s in profiles.tracked(p, "series", ("maybe",)) if s not in follow}
+    links = _links(0.6)
+    for r in links:
+        if r["r"] >= 0.98 and r["lag_hours"] == 0:
+            for a, b in ((r["a"], r["b"]), (r["b"], r["a"])):
+                if a in follow and b not in follow:
+                    follow[b] = follow[a]
+                elif a in maybe and b not in maybe and b not in follow:
+                    maybe[b] = maybe[a]
+    moves = {}
+    for r in links:
+        for a, b in ((r["a"], r["b"]), (r["b"], r["a"])):
+            if a in follow and b not in follow and b not in maybe:
+                moves.setdefault(b, follow[a])
+    return follow, maybe, moves
+
+
+def _relevance(f: dict, follow: dict, maybe: dict, moves: dict, names: dict) -> tuple[float, str] | None:
+    ids = [f["series_id"]] + ([f["other_series"]] if f["other_series"] else [])
+    for table, factor, text in ((follow, 1.0, "you follow {}"), (maybe, LESS_DIRECT, "suggested for you: {}"),
+                                (moves, LESS_DIRECT, "moves with {}, which you follow")):
+        for i in ids:
+            if i in table:
+                return factor, text.format(names.get(table[i], table[i]))
+    return None
+
+
+def _feedback(pid: str) -> tuple[dict, dict]:
+    rows = _rows("""SELECT f.detector, f.signal, count(*) FILTER (WHERE a.rating = 1) AS up,
+                           count(*) FILTER (WHERE a.rating = -1) AS down
+                    FROM alerts a JOIN findings f ON f.id = a.finding_id
+                    WHERE a.profile_id = %s AND a.rating IS NOT NULL GROUP BY 1, 2""", (pid,))
+    sig = {(r["detector"], r["signal"]): r["down"] - r["up"] for r in rows}
+    det: dict[str, int] = {}
+    for (d, _), v in sig.items():
+        det[d] = det.get(d, 0) + v
+    return sig, det
+
+
+def feedback_factor(f: dict, sig: dict, det: dict) -> float:
+    """How much rarer a change must be because of the colleague's thumbs (below 1: thumbs up lowered the bar)."""
+    a = min(5.0, max(0.5, 1.6 ** sig.get((f["detector"], f["signal"]), 0)))
+    b = min(3.0, max(0.6, 1.25 ** det.get(f["detector"], 0)))
+    return a * b
+
+
+def connected(f: dict, g: dict, links: dict) -> bool:
+    fa = {f["series_id"], f["other_series"]} - {None}
+    ga = {g["series_id"], g["other_series"]} - {None}
+    if fa & ga or (f.get("category") and f.get("category") == g.get("category")):
+        return True
+    return any(links.get((x, y)) or links.get((y, x)) for x in fa for y in ga)
+
+
+def context(f: dict, grouped: list[int]) -> dict:
+    """What else changed at the same time on connected graphs, and news from those days."""
+    links = {(r["a"], r["b"]): r["r"] for r in _links(0.4)}
+    near = _rows("""SELECT id, detector, signal, series_id, other_series, category, title, every_days, beyond FROM findings
+                    WHERE signal <> %s AND NOT (id = ANY(%s)) AND day_to >= %s AND day_from <= %s AND every_days >= 10
+                    ORDER BY every_days DESC LIMIT 200""",
+                 (f["signal"], grouped, f["day_from"] - timedelta(days=1), f["day_to"] + timedelta(days=1)))
+    members = _rows("SELECT signal, series_id, other_series FROM findings WHERE id = ANY(%s)", (grouped,))
+    in_group = {r["signal"] for r in members}
+    same, seen, signals = [], set(), set(in_group)
+    for g in near:
+        if not connected(f, g, links) or g["signal"] in signals:
+            continue
+        dup = (g["detector"], g["category"], round(g["every_days"]))
+        if dup in seen:   # the same change on a twin graph (one quantity from two sources)
+            continue
+        seen.add(dup)
+        signals.add(g["signal"])
+        same.append({k: g[k] for k in ("id", "detector", "signal", "title", "every_days", "beyond")})
+        if len(same) >= 4:
+            break
+    topics, products = CATEGORY_NEWS.get(f.get("category") or "", (["belgium"], []))
+    start = _midnight(max(f["day_from"], f["day_to"] - timedelta(days=2)))
+    try:
+        ranked = newsmatch.rank({"ts_start": start, "ts_end": _midnight(f["day_to"]) + timedelta(days=1)}, products,
+                                top=3, topics=topics)["items"]
+    except Exception:
+        log.exception("news for finding %s failed", f["id"])
+        ranked = []
+    # Only news that is about the topic (a matching product or keyword group), not merely important that week.
+    news = [{"id": n["id"], "title": n["title"], "url": n["url"], "source": n["source"],
+             "published_at": n["published_at"].isoformat() if n["published_at"] else None, "why": n["why"]}
+            for n in ranked if n["score"] > 1.0 and any(w.startswith(("products", "keywords")) for w in n["why"])]
+    # Every graph in the group, so a later change on any of them (or a spread that includes one) joins this alert.
+    series = list(dict.fromkeys(i for r in [f, *members] for i in (r["series_id"], r["other_series"]) if i))
+    return {"signal": f["signal"], "series": series, "findings": grouped, "same_time": same, "news": news}
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    """Two changes belong to one story: they share a graph and their days overlap (one day of slack)."""
+    sa = {a["series_id"], a["other_series"]} - {None}
+    sb = {b["series_id"], b["other_series"]} - {None}
+    return bool(sa & sb) and a["day_from"] <= b["day_to"] + timedelta(days=1) and b["day_from"] <= a["day_to"] + timedelta(days=1)
+
+
+def _stories(items: list[tuple]) -> list[list[tuple]]:
+    """Connected groups of changes (union-find over _overlap), rarest group first. Clustering before routing makes
+    the result independent of the order in which changes arrive."""
+    parent = list(range(len(items)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if _overlap(items[i][0], items[j][0]):
+                parent[find(i)] = find(j)
+    groups: dict[int, list[tuple]] = {}
+    for i, it in enumerate(items):
+        groups.setdefault(find(i), []).append(it)
+    return sorted(groups.values(), key=lambda g: -max(x[0]["every_days"] for x in g))
+
+
+def _lead_key(item: tuple) -> tuple:
+    """The headline of a story: the rarest change; above once a year, prefer a graph the colleague follows directly,
+    then a single graph over a spread, error or pair."""
+    f, factor, _ = item
+    return (min(f["every_days"], 365.0), factor == 1.0, f["signal_kind"] == "series", f["every_days"])
+
+
+def run_changes(p: dict, now: datetime) -> int:
+    pid = str(p["id"])
+    since = p.get("findings_checked_to")
+    first_day = (now - timedelta(days=config.ALERT_BACKFILL_DAYS)).astimezone(BXL).date()
+    rows = _rows("SELECT * FROM findings WHERE day_to >= %s" + (" AND updated_at > %s" if since else "") + " ORDER BY every_days DESC",
+                 (first_day, since) if since else (first_day,))
+    newest = max([r["updated_at"] for r in rows], default=since or now)
+    if not p.get("change_alerts", True) or not rows:
+        with db.pool.connection() as conn:
+            conn.execute("UPDATE profiles SET findings_checked_to = %s WHERE id = %s", (newest, pid))
+        return 0
+    base = CHANGE_CUT.get(p.get("change_sensitivity") or "normal", 30.0)
+    muted = set(p.get("muted_detectors") or [])
+    follow, maybe, moves = _follow_map(p)
+    names = {r["id"]: r["name"] for r in _rows("SELECT id, name FROM series")}
+    fb_sig, fb_det = _feedback(pid)
+    sent = _rows("SELECT count(*) AS n FROM alerts WHERE profile_id = %s AND kind = 'change' AND created_at > now() - interval '1 day'",
+                 (pid,))[0]["n"]
+    budget = config.CHANGE_ALERTS_PER_DAY * (config.ALERT_BACKFILL_DAYS if since is None else 1) - sent
+    passing = []
+    for f in rows:
+        if f["detector"] in muted:
+            continue
+        rel = _relevance(f, follow, maybe, moves, names)
+        if rel is None:
+            continue
+        fb = feedback_factor(f, fb_sig, fb_det)
+        cut = base * rel[0] * fb
+        if f["every_days"] < cut:
+            continue
+        why = (f"{rel[1]}; your setting lets through changes rarer than about 1 in {int(round(cut))} days"
+               + (" (3 times rarer for graphs you do not follow directly)" if rel[0] > 1 else ""))
+        if fb > 1.05:
+            why += "; you marked similar changes as not useful, so the bar is higher"
+        elif fb < 0.95:
+            why += "; you found similar changes useful, so the bar is lower"
+        passing.append((f, rel[0], why))
+
+    recent = _rows("""SELECT id, finding_id, score, context, ts_start, ts_end FROM alerts WHERE profile_id = %s AND kind = 'change'
+                      AND created_at > now() - interval '10 days'""", (pid,))
+    n = 0
+    for story in _stories(passing):
+        lead, _, why = max(story, key=_lead_key)
+        ids = [f["id"] for f, _, _ in story]
+        series = {i for f, _, _ in story for i in (f["series_id"], f["other_series"]) if i}
+        t0 = _midnight(min(f["day_from"] for f, _, _ in story))
+        t1 = _midnight(max(f["day_to"] for f, _, _ in story)) + timedelta(days=1)
+        own = next((a for a in recent if set((a["context"] or {}).get("findings") or [a["finding_id"]]) & set(ids)), None) or \
+            next((a for a in recent if set((a["context"] or {}).get("series") or []) & series
+                  and a["ts_end"] >= t0 - timedelta(days=1) and a["ts_start"] <= t1 + timedelta(days=1)), None)
+        with db.pool.connection() as conn:
+            with conn.cursor() as cur:
+                if own is not None:
+                    old = (own["context"] or {}).get("findings") or [own["finding_id"]]
+                    all_ids = list(dict.fromkeys(old + ids))
+                    if lead["every_days"] > (own["score"] or 0) or own["finding_id"] == lead["id"]:
+                        resurface = lead["every_days"] >= 2 * (own["score"] or 0) and own["finding_id"] != lead["id"]
+                        ctx = context(lead, all_ids)
+                        cur.execute("""UPDATE alerts SET finding_id = %s, title = %s, detail = %s, why = %s, score = %s, context = %s,
+                                              ts_start = least(ts_start, %s), ts_end = greatest(ts_end, %s), peak_ts = %s,
+                                              read_at = CASE WHEN %s THEN NULL ELSE read_at END, updated_at = now()
+                                       WHERE id = %s""",
+                                    (lead["id"], lead["title"], lead["detail"], why, lead["every_days"], Jsonb(ctx),
+                                     t0, t1, _day_end(lead["peak_day"]), resurface, own["id"]))
+                        own.update(finding_id=lead["id"], score=lead["every_days"], context=ctx)
+                    elif len(all_ids) > len(old):
+                        lead_f = _rows("SELECT * FROM findings WHERE id = %s", (own["finding_id"],))
+                        if lead_f:
+                            ctx = context(lead_f[0], all_ids)
+                            cur.execute("UPDATE alerts SET context = %s, ts_end = greatest(ts_end, %s), updated_at = now() WHERE id = %s",
+                                        (Jsonb(ctx), t1, own["id"]))
+                            own["context"] = ctx
+                    continue
+                if budget <= 0:
+                    continue
+                ctx = context(lead, ids)
+                cur.execute("""INSERT INTO alerts (profile_id, kind, finding_id, title, detail, why, ts_start, ts_end, peak_ts, score, context)
+                               VALUES (%s, 'change', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               ON CONFLICT (profile_id, finding_id) WHERE finding_id IS NOT NULL DO NOTHING RETURNING id""",
+                            (pid, lead["id"], lead["title"], lead["detail"], why, t0, t1, _day_end(lead["peak_day"]),
+                             lead["every_days"], Jsonb(ctx)))
+                row = cur.fetchone()
+                if row:
+                    n += 1
+                    budget -= 1
+                    recent.append({"id": row[0], "finding_id": lead["id"], "score": lead["every_days"], "context": ctx,
+                                   "ts_start": t0, "ts_end": t1})
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE profiles SET findings_checked_to = %s WHERE id = %s", (newest, pid))
+    return n
+
+
+def preview(series: list[str], maybe: list[str], muted: list[str], days: int = 30) -> dict:
+    """How many change alerts a setup would have received in the last `days` days, at each sensitivity."""
+    p = {"items": [{"kind": "series", "key": s, "state": "track"} for s in series]
+                  + [{"kind": "series", "key": s, "state": "maybe"} for s in maybe if s not in series]}
+    follow, mb, moves = _follow_map(p)
+    names = {r["id"]: r["name"] for r in _rows("SELECT id, name FROM series")}
+    since = (datetime.now(UTC) - timedelta(days=days)).astimezone(BXL).date()
+    rows = _rows("SELECT * FROM findings WHERE day_to >= %s ORDER BY every_days DESC", (since,))
+    covered = _rows("SELECT min(day_from) AS d FROM findings")[0]["d"]
+    out = {}
+    for level, base in CHANGE_CUT.items():
+        passing = []
+        for f in rows:
+            if f["detector"] in muted:
+                continue
+            rel = _relevance(f, follow, mb, moves, names)
+            if rel is None or f["every_days"] < base * rel[0]:
+                continue
+            passing.append((f, rel[0], ""))
+        # Counted like the inbox: one alert per story (changes sharing a graph on overlapping days).
+        stories = _stories(passing)
+        leads = [max(g, key=_lead_key)[0] for g in stories]
+        out[level] = {"count": len(stories), "examples": [{"title": f["title"], "every_days": f["every_days"],
+                                                            "detector": f["detector"]} for f in leads[:4]]}
+    return {"days": days, "covered_from": covered, "levels": out}
+
+
 # ---------------------------------------------------------------- run
 
 def run_profile(profile_id: str) -> int:
@@ -186,7 +474,7 @@ def run_profile(profile_id: str) -> int:
     if p is None:
         return 0
     now = datetime.now(UTC)
-    return run_watches(p, now) + run_events(p, now) + run_news(p, now)
+    return run_watches(p, now) + run_events(p, now) + run_changes(p, now) + run_news(p, now)
 
 
 def run() -> tuple[int, list[str]]:

@@ -14,7 +14,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import anomalies, config, db
-from .ai import classifier, composer, embed, links, notify
+from .ai import classifier, composer, detectors, embed, links, notify
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
 log = logging.getLogger("collector")
@@ -82,6 +82,8 @@ def main() -> None:
     if embed.available():
         add("embed.news", embed.news_job, minutes=10, first=60)
     add("links.series", links.compute, hours=24, first=240)
+    # Change detectors: what changed in each graph over the past days, calibrated on its own history (then routed per profile)
+    add("detectors", detectors.run, minutes=15, first=100)
     add("alerts.personal", notify.run, minutes=3, first=120)
     # Backfill (resumable; re-run every 6 h to retry failed chunks)
     if config.ENABLE_BACKFILL:

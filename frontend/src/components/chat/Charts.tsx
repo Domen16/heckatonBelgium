@@ -239,13 +239,13 @@ function ScatterFig({ c }: { c: ScatterChartSpec }) {
 }
 
 /* ------------------------------------------------------------------ hour-of-day profile */
-function ProfileFig({ c }: { c: ProfileChartSpec }) {
+export function ProfileFig({ c, height = H }: { c: ProfileChartSpec; height?: number }) {
   const [ref, w] = useWidth()
   const [hour, setHour] = useState<number | null>(null)
   const colors = c.series.map((_, i) => slotColor(i + 1))
   const [lo, hi] = extent(c.series.flatMap((s) => [...s.lo, ...s.hi, ...s.v]))
   const yt = niceTicks(lo, hi, 4)
-  const y = lin(yt[0], yt[yt.length - 1], H - M.bottom, M.top)
+  const y = lin(yt[0], yt[yt.length - 1], height - M.bottom, M.top)
   const x = lin(0, 23, M.left + 6, w - M.right - 6)
   const line = (v: (number | null)[]) => v.map((p, h) => (p === null ? '' : `${h && v[h - 1] !== null ? 'L' : 'M'}${x(h)},${y(p)}`)).join('')
   const band = (s: ProfileChartSpec['series'][number]) => {
@@ -257,14 +257,14 @@ function ProfileFig({ c }: { c: ProfileChartSpec }) {
   return (
     <div ref={ref} className="chart-wrap">
       <Legend items={c.series.map((s, i) => ({ label: s.label, color: colors[i] }))} />
-      <svg className="xy" width={w} height={H} role="img" aria-label={c.title}
+      <svg className="xy" width={w} height={height} role="img" aria-label={c.title}
         onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = Math.round(((e.clientX - r.left - x(0)) / (x(23) - x(0))) * 23); setHour(h >= 0 && h <= 23 ? h : null) }}
         onMouseLeave={() => setHour(null)}>
         <YGrid ticks={yt} y={y} w={w} digits={digits} />
         {c.series.map((s, i) => <path key={s.id + 'b'} d={band(s)} fill={colors[i]} fillOpacity={c.series.length > 1 ? 0.1 : 0.14} />)}
         {c.series.map((s, i) => <path key={s.id} d={line(s.v)} fill="none" stroke={colors[i]} strokeWidth={2} strokeLinejoin="round" />)}
-        {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => <text key={h} x={x(h)} y={H - M.bottom + 16} textAnchor="middle">{String(h).padStart(2, '0')}:00</text>)}
-        {hour !== null && <line className="cross" x1={x(hour)} x2={x(hour)} y1={M.top} y2={H - M.bottom} />}
+        {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => <text key={h} x={x(h)} y={height - M.bottom + 16} textAnchor="middle">{String(h).padStart(2, '0')}:00</text>)}
+        {hour !== null && <line className="cross" x1={x(hour)} x2={x(hour)} y1={M.top} y2={height - M.bottom} />}
         {hour !== null && c.series.map((s, i) => s.v[hour] !== null && <circle key={s.id} cx={x(hour)} cy={y(s.v[hour]!)} r={4} fill={colors[i]} stroke="var(--surface)" strokeWidth={2} />)}
       </svg>
       {hour !== null && (
@@ -272,7 +272,7 @@ function ProfileFig({ c }: { c: ProfileChartSpec }) {
           <div className="t">{String(hour).padStart(2, '0')}:00 to {String(hour).padStart(2, '0')}:59, Brussels</div>
           {c.series.map((s, i) => (
             <div className="r" key={s.id}><span className="swatch" style={{ borderColor: colors[i] }} /><span className="l">{s.label}</span>
-              <span className="v">{fmtNum(s.v[hour], digits)}</span><span className="rng">({fmtNum(s.lo[hour], digits)} – {fmtNum(s.hi[hour], digits)})</span></div>
+              <span className="v">{fmtNum(s.v[hour], digits)}</span>{s.lo[hour] !== null && s.hi[hour] !== null && <span className="rng">({fmtNum(s.lo[hour], digits)} – {fmtNum(s.hi[hour], digits)})</span>}</div>
           ))}
         </div>
       )}

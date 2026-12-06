@@ -253,3 +253,39 @@ CREATE INDEX IF NOT EXISTS conversations_profile_idx ON conversations (profile_i
 ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE;
 ALTER TABLE chat_logs ADD COLUMN IF NOT EXISTS charts JSONB;
 CREATE INDEX IF NOT EXISTS chat_logs_conversation_idx ON chat_logs (conversation_id, created_at);
+
+-- Change detectors (app/ai/detectors.py): what changed in a graph over the past days, calibrated on its own history.
+-- One finding per detector, signal and direction for a run of days; shared by every profile.
+CREATE TABLE IF NOT EXISTS findings (
+    id           BIGSERIAL PRIMARY KEY,
+    detector     TEXT NOT NULL,       -- shift | volatility | trend | shape | record | decouple
+    signal       TEXT NOT NULL,       -- series id; 'a-b' for a forecast error or price spread; 'a~b' for a pair
+    signal_kind  TEXT NOT NULL,       -- series | error | spread | pair
+    series_id    TEXT NOT NULL,
+    other_series TEXT,
+    category     TEXT,
+    direction    SMALLINT NOT NULL,   -- 1 higher / wider / stronger, -1 lower / weaker
+    day_from     DATE NOT NULL,       -- Brussels days the finding covers
+    day_to       DATE NOT NULL,
+    peak_day     DATE NOT NULL,       -- the rarest day; title and detail describe it
+    value        DOUBLE PRECISION,
+    baseline     DOUBLE PRECISION,
+    every_days   REAL NOT NULL,       -- calibrated rarity: this happens about once every N days
+    beyond       BOOLEAN NOT NULL DEFAULT false,   -- more extreme than all the history compared against
+    history_days INT NOT NULL,
+    title        TEXT NOT NULL,
+    detail       TEXT NOT NULL,
+    chart        JSONB,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS findings_key_idx ON findings (detector, signal, direction, day_to);
+CREATE INDEX IF NOT EXISTS findings_updated_idx ON findings (updated_at);
+CREATE INDEX IF NOT EXISTS findings_day_idx ON findings (day_to DESC);
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS finding_id BIGINT REFERENCES findings(id) ON DELETE CASCADE;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS context JSONB;   -- findings grouped into this alert, same-time changes, news
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_finding_uq ON alerts (profile_id, finding_id) WHERE finding_id IS NOT NULL;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS change_alerts BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS change_sensitivity TEXT NOT NULL DEFAULT 'normal';   -- rare | normal | more
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS muted_detectors TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS findings_checked_to TIMESTAMPTZ;

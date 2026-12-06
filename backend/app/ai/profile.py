@@ -275,20 +275,26 @@ def save(data: dict, profile_id: str | None = None) -> str:
     check_text(data.get("label", ""))
     label = (data.get("label") or "").strip()[:80] or "My profile"
     min_imp = data.get("min_importance") if data.get("min_importance") in IMPORTANCE else "medium"
+    sens = data.get("change_sensitivity") if data.get("change_sensitivity") in ("rare", "normal", "more") else "normal"
+    muted = [d for d in data.get("muted_detectors") or [] if isinstance(d, str)][:10]
+    changes = bool(data.get("change_alerts", True))
     with db.pool.connection() as conn:
         with conn.cursor() as cur:
             if profile_id:
+                # findings_checked_to = NULL: re-route the last days' changes with the new setup (alerts already sent stay).
                 cur.execute("""UPDATE profiles SET label=%s, description=%s, summary=%s, keywords=%s, min_importance=%s,
-                                      news_alerts=%s, updated_at=now() WHERE id=%s RETURNING id""",
+                                      news_alerts=%s, change_alerts=%s, change_sensitivity=%s, muted_detectors=%s,
+                                      findings_checked_to=NULL, updated_at=now() WHERE id=%s RETURNING id""",
                             (label, data.get("description", ""), data.get("summary"), data.get("keywords") or [],
-                             min_imp, bool(data.get("news_alerts", True)), profile_id))
+                             min_imp, bool(data.get("news_alerts", True)), changes, sens, muted, profile_id))
                 if cur.fetchone() is None:
                     raise ProfileError("profile not found")
             else:
-                cur.execute("""INSERT INTO profiles (label, description, summary, keywords, min_importance, news_alerts, suggestion)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                cur.execute("""INSERT INTO profiles (label, description, summary, keywords, min_importance, news_alerts,
+                                   change_alerts, change_sensitivity, muted_detectors, suggestion)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                             (label, data.get("description", ""), data.get("summary"), data.get("keywords") or [], min_imp,
-                             bool(data.get("news_alerts", True)),
+                             bool(data.get("news_alerts", True)), changes, sens, muted,
                              Jsonb(data.get("suggestion"), dumps=lambda o: json.dumps(o, default=str)) if data.get("suggestion") else None))
                 profile_id = str(cur.fetchone()[0])
             cur.execute("DELETE FROM profile_items WHERE profile_id = %s", (profile_id,))

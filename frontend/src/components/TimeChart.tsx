@@ -22,6 +22,8 @@ type Props = {
   xMin?: number // epoch seconds
   xMax?: number
   highlight?: [number, number] | null
+  /** 'alert' (default): the event colour; 'neutral': the accent, for a window that is not a fault */
+  highlightTone?: 'alert' | 'neutral'
   nowLine?: boolean
   zeroLine?: boolean
   digits?: number
@@ -55,7 +57,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 
-export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highlight, nowLine, zeroLine, digits = 0, emptyText, refLines }: Props) {
+export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highlight, highlightTone = 'alert', nowLine, zeroLine, digits = 0, emptyText, refLines }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
@@ -101,7 +103,7 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
     const grid = cssVar('--grid')
     const axis = cssVar('--axis')
     const ink = cssVar('--ink')
-    const hl = cssVar('--highlight')
+    const hl = highlightTone === 'neutral' ? cssVar('--accent-soft') : cssVar('--highlight')
     const stepped = uPlot.paths.stepped!({ align: 1 })
 
     const series: uPlot.Series[] = [{}]
@@ -208,12 +210,18 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
               if (r.label) {
                 ctx.setLineDash([])
                 ctx.font = `${11 * devicePixelRatio}px system-ui, sans-serif`
-                const w = ctx.measureText(r.label).width
-                const x = u.bbox.left + u.bbox.width - w - 6 * devicePixelRatio
+                ctx.textAlign = 'left' // uPlot leaves the axis alignment (right) on the context
+                ctx.textBaseline = 'alphabetic'
+                // Fit the label inside the plot: on a phone the plot can be narrower than the text.
+                let label = r.label
+                const room = u.bbox.width - 14 * devicePixelRatio
+                while (label.length > 4 && ctx.measureText(label).width > room) label = label.slice(0, -2).trimEnd() + '…'
+                const w = ctx.measureText(label).width
+                const x = u.bbox.left + 6 * devicePixelRatio // left: the newest data, where the change is, sits on the right
                 ctx.fillStyle = cssVar('--surface')
                 ctx.fillRect(x - 4 * devicePixelRatio, y - 14 * devicePixelRatio, w + 8 * devicePixelRatio, 13 * devicePixelRatio)
                 ctx.fillStyle = ink2
-                ctx.fillText(r.label, x, y - 4 * devicePixelRatio)
+                ctx.fillText(label, x, y - 4 * devicePixelRatio)
               }
               ctx.restore()
             }
@@ -233,6 +241,8 @@ export default function TimeChart({ lines, unit, height = 240, xMin, xMax, highl
                 ctx.globalAlpha = 0.8
                 ctx.fillStyle = ink
                 ctx.font = `${11 * devicePixelRatio}px system-ui, sans-serif`
+                ctx.textAlign = 'left'
+                ctx.textBaseline = 'alphabetic'
                 ctx.fillText('now', x + 4 * devicePixelRatio, u.bbox.top + 12 * devicePixelRatio)
                 ctx.restore()
               }

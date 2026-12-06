@@ -2,7 +2,7 @@
 
 Runs on the Mac (Apple Silicon), not in Docker: MLX needs the GPU. The app only talks to the result over HTTP.
 
-Claude labels news items (the teacher). Colleagues correct a sample on the Review page, which gives the gold test set. A 4B model learns the labels with LoRA (the student). We then check it against the gold set and serve it locally.
+Claude labels news items (the teacher). Colleagues correct a sample on Admin → News labels, which gives the gold test set. A 4B model learns the labels with LoRA (the student). We then check it against the gold set and serve it locally.
 
 ## 0. Setup (once)
 
@@ -25,7 +25,7 @@ On the laptop without Docker, `ant auth login` also works: set `DATABASE_URL=pos
 
 ## 2. Gold labels (colleagues)
 
-Open http://localhost:8080/review and label 150–200 items: 1–4 sets importance, Enter saves. Disagreements between the local model and Claude come first. These items form `test.jsonl`, and the model is never trained on them.
+Open http://localhost:8080/admin/labels (Admin → News labels) and label 150–200 items: 1–4 sets importance, Enter saves. Disagreements between the local model and Claude come first. These items form `test.jsonl`, and the model is never trained on them.
 
 ## 3. Train
 
@@ -66,7 +66,7 @@ Then run `docker compose up -d`. The collector labels new news every 5 minutes, 
 
 ## 6. Learning from feedback (optional DPO round)
 
-When a colleague corrects the local model on `/review`, `get_data.sh` exports a preference pair: their label is "chosen" and the model's is "rejected". With a few hundred pairs:
+When a colleague corrects the local model on Admin → News labels (`/admin/labels`), `get_data.sh` exports a preference pair: their label is "chosen" and the model's is "rejected". With a few hundred pairs:
 
 ```bash
 ./dpo.sh               # mlx_lm_lora.train --train-mode dpo, starting from adapters/ -> adapters_dpo/

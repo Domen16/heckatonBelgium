@@ -36,8 +36,9 @@ share an axis: the tool refuses and asks for one chart per unit.
 
 ## 3. Design rules
 
-- **Layout:** a sidebar (Home, Ask, Inbox; Market: Live market, Explorer, Events, News; Workspace: My setup, Review
-  labels, Data sources) with the profile and the live-data status at the bottom. On phones it becomes a drawer.
+- **Layout:** a sidebar (Home, Ask, Inbox; Market: Live market, Explorer, Events, News; Workspace: My setup, Admin,
+  where Admin holds the change detectors, news labels and data sources) with the profile and the live-data status at
+  the bottom. On phones it becomes a drawer.
 - **Type and colour:** the system font; one accent; cool neutrals; light and dark themes stepped separately.
 - **Charts** follow the dataviz rules:
   - the validated palette, in fixed slot order
