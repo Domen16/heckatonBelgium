@@ -602,6 +602,22 @@ Two fixes found on the way:
 - The brief lists the source family, but this licence point needs a person to decide (Domen / Elia) before anything is collected. It also needs a collector for its export files (onboarding v2).
 - The onboarding agent now reports an error page (400, 403, …) as a finding instead of crashing.
 
+## Charts in answers (Domen, 2026-12-06: "chart data plus spec, app draws it")
+
+`agent/agent/charts.py`, migration `25_charts.sql`.
+- **What the model chooses:** the Q&A agent has a `make_chart` tool. The model only chooses what to draw:
+  - 1-2 series (imbalance price, system imbalance, MIP, MDP)
+  - the days to show
+  - the chart type: line, daily bars, distribution, or day comparison
+- **What code does:** fetches the points from `approved_claims`. Every point keeps its claim id, source, published and learned dates. Code also adds markers on the same timeline: alerts (spikes, negative prices, revisions) and documents published in the period.
+- **What the model gets back:** a summary (min, max and average, each with its citation). The caption it writes passes the same number check and verifier as every answer.
+- **API:** `POST /ask` gains `blocks` (chart, checked text, table) and `chart_ids`; `GET /charts/{id}` returns a stored chart. The app draws the charts (`docs/dashboard-brief-4.md`, Recharts).
+- **Evals:** 4 chart questions, all pass. The whole set scores 30/31.
+
+```powershell
+docker compose run --rm agent ask "Show me a chart of the imbalance price on 3 December"
+```
+
 ## Follow a company: its positions, and a briefing before a meeting (Domen, 2026-12-05)
 
 Migration `24_company_positions.sql`, `collector/collector/company.py`, `agent/agent/positions.py`.
