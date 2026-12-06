@@ -602,6 +602,24 @@ Two fixes found on the way:
 - The brief lists the source family, but this licence point needs a person to decide (Domen / Elia) before anything is collected. It also needs a collector for its export files (onboarding v2).
 - The onboarding agent now reports an error page (400, 403, …) as a finding instead of crashing.
 
+## Sources agent: daily self-check of every source (Domen, 2026-12-06; 1 of 4 agents)
+
+Four agents (Sources, Topics, Companies, Markets) write into the same memory under the same checks. The **Sources agent** comes first: it owns onboarding and, from now on, the health of every approved source. It is plain code with no model, so it costs $0. It is step 1b of `scripts\run_daily.ps1`; on Mondays it also re-checks the terms.
+
+- **Fresh?** The last successful run is compared with the schedule: hourly 3 h, daily 36 h, weekly 9 days; manual sources have no deadline.
+- **Failing?** 2 errors in a row count as failing; 1 error is a warning.
+- **Drift?** The live look finds an empty feed, or a listing whose selector finds nothing.
+- **Allowed?** robots.txt still allows it (or a recorded exemption). HTTP 401/403 means blocked, and is never worked around. The terms/legal links are compared with last week's.
+- **Result:** each source gets a status (ok / stale / failing / blocked) with reasons, stored append-only in `source_checks`.
+- **Alerts:** when a status changes, it becomes an alert (rule `source_health`) that goes only to the approvers' "Source health" watch.
+
+```powershell
+docker compose run --rm collector health --probe          # --weekly adds robots + terms; --quiet one line each
+docker compose run --rm --entrypoint python collector -m collector.selftest_health
+```
+
+API: `GET /sources/health`, `GET /sources/{id}/health`, `GET /costs/daily`. Screens: `docs/dashboard-brief-5.md`.
+
 ## Charts in answers (Domen, 2026-12-06: "chart data plus spec, app draws it")
 
 `agent/agent/charts.py`, migration `25_charts.sql`.
