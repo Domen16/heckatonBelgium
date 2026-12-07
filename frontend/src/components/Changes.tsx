@@ -3,11 +3,11 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  Activity, ArrowDownToLine, ArrowUpFromLine, ChevronsDown, ChevronsUp, Clock3, Newspaper, Sparkles, TrendingDown, TrendingUp, Unlink,
+  Activity, ArrowDownToLine, ArrowUpFromLine, ChevronsDown, ChevronsUp, Clock3, Factory, Newspaper, Sparkles, TrendingDown, TrendingUp, Unlink,
   type LucideIcon,
 } from 'lucide-react'
 import type { Alert, DetectorId, Finding, FindingChart, FindingRef, ProfileChartSpec } from '../api'
-import { digitsFor, fmtDate } from '../format'
+import { digitsFor, fmtDate, fmtDayTimeY, fmtNum } from '../format'
 import { cssVar, slotColor, useThemeVersion } from '../theme'
 import { ProfileFig } from './chat/Charts'
 import TimeChart from './TimeChart'
@@ -113,6 +113,7 @@ export function ChangeDetails({ a }: { a: Alert }) {
   const group = (a.group ?? []).filter((g) => g.id !== a.finding_id).sort((x, y) => y.every_days - x.every_days)
   const same = a.context?.same_time ?? []
   const news = a.context?.news ?? []
+  const outages = a.context?.outages ?? []
   return (
     <div className="change-body">
       {a.chart && <div className="change-chart"><FindingChartView chart={a.chart} /></div>}
@@ -126,6 +127,20 @@ export function ChangeDetails({ a }: { a: Alert }) {
       )}
       {same.length > 0 && (
         <div className="change-sec"><h4>At the same time on connected graphs</h4><ul className="ref-list">{same.map((g) => <RefRow key={g.id} f={g} />)}</ul></div>
+      )}
+      {outages.length > 0 && (
+        <div className="change-sec">
+          <h4>Power plants unavailable in those days</h4>
+          <ul className="ref-list">
+            {outages.map((o) => (
+              <li key={o.id}><Factory className="ri" aria-hidden />
+                <span className="rt"><b>{o.unit ?? o.plant}</b> ({o.zone_label}, {o.fuel}): {fmtNum(o.unavailable_mw)} MW, {o.kind === 'forced' ? 'unplanned' : 'planned'}
+                  <span className="muted"> · {fmtDayTimeY(o.start)} to {fmtDayTimeY(o.end)}</span></span>
+              </li>
+            ))}
+          </ul>
+          <Link className="small" to="/outages">All outages</Link>
+        </div>
       )}
       {news.length > 0 && (
         <div className="change-sec">

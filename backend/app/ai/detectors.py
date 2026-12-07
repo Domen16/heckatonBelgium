@@ -62,6 +62,8 @@ FORECAST_ERRORS = [("be.wind.measured", "be.wind.forecast_da", "Wind"), ("be.sol
                    ("be.load.measured", "be.load.forecast_da", "Load")]
 SPREADS = [("be.price.da", "nl.price.da", "the Netherlands"), ("be.price.da", "fr.price.da", "France"),
            ("be.price.da", "de-lu.price.da", "Germany")]
+# Copies of a graph from a second source, kept as a cross-check: watching them too would send every change twice.
+NOT_WATCHED = {"be.price.da_entsoe"}
 DECOUPLE_CATEGORIES = {"Prices", "Imbalance"}   # pairs elsewhere are mostly one quantity from two sources
 SERIES_DETECTORS = ("shift", "volatility", "trend", "shape", "record")
 
@@ -144,6 +146,13 @@ def rarity(every: float, beyond: bool, history: int) -> str:
     if beyond:
         return f"not seen before in the {history} days compared against"
     return f"about once every {nice_days(every)} days"
+
+
+def happens(every: float, beyond: bool, history: int, plural: bool = False) -> str:
+    """End of 'A rise this large ...': 'happens about once every 45 days' or 'was not seen in the 366 days ...'."""
+    if beyond:
+        return f"{'were' if plural else 'was'} not seen in the {history} days compared against"
+    return f"{'happen' if plural else 'happens'} about once every {nice_days(every)} days"
 
 
 def _every(hist: np.ndarray, x: float, up: bool) -> tuple[float, bool, int]:
@@ -238,7 +247,7 @@ def signals(now: datetime) -> list[Signal]:
     rows = _rows("""SELECT s.id, s.name, s.unit, s.category, x.first, x.last FROM series s
                     JOIN LATERAL (SELECT min(ts) AS first, max(ts) AS last FROM observations o WHERE o.series_id = s.id) x ON true""")
     ok = {r["id"]: r for r in rows if r["last"] and r["last"] > now - STALE and r["first"] < now - timedelta(days=60)
-          and not r["id"].endswith(".capacity")}
+          and not r["id"].endswith(".capacity") and r["id"] not in NOT_WATCHED}
     out: list[Signal] = []
     for sid, r in ok.items():
         forecast = ".forecast" in sid
@@ -342,12 +351,12 @@ def shift(c: Ctx) -> list[Hit]:
                      f"{_span(d0, d1)}")
             detail = (f"Measured minus day-ahead forecast averaged {num(A[i], u)} from {_span(d0, d1)}, against a median of "
                       f"{num(B[i], u)} per day over the 4 weeks before (a negative value means the forecast was too high). "
-                      f"A {'rise' if up else 'fall'} in the error this large happens {rarity(every, beyond, n)}.")
+                      f"A {'rise' if up else 'fall'} in the error this large {happens(every, beyond, n)}.")
         else:
             title = f"{sig.name} {'up' if up else 'down'} {num(abs(diff), u)}, {_span(d0, d1)}"
             detail = (f"The daily average was {num(A[i], u)} from {_span(d0, d1)}, against a median of {num(B[i], u)} over the "
                       f"4 weeks before ({'+' if diff > 0 else ''}{num(diff, u)}). A {'rise' if up else 'fall'} this large "
-                      f"happens {rarity(every, beyond, n)}.")
+                      f"{happens(every, beyond, n)}.")
         chart = c.daily_chart(c.m, i, "Daily average", u, [{"value": round(float(B[i]), 3), "label": "4-week median"}],
                               (i - RECENT + 1, i))
         out.append(Hit("shift", sig, 1 if up else -1, d0, d1, d1, float(A[i]), float(B[i]), every, beyond, n, title, detail, chart))
@@ -379,7 +388,7 @@ def volatility(c: Ctx) -> list[Hit]:
         u = c.sig.unit
         title = f"{c.sig.name}: swings {A[i] / B[i]:.1f}× wider than usual, {_span(d0, d1)}"
         detail = (f"Hour-to-hour changes had a standard deviation of {num(A[i], u)} from {_span(d0, d1)}, against a median of "
-                  f"{num(B[i], u)} over the 4 weeks before. Swings this much wider happen {rarity(every, beyond, n)}.")
+                  f"{num(B[i], u)} over the 4 weeks before. Swings this much wider {happens(every, beyond, n, plural=True)}.")
         chart = c.daily_chart(v, i, "Hour-to-hour swing (standard deviation)", u,
                               [{"value": round(float(B[i]), 3), "label": "4-week median"}], (i - RECENT + 1, i))
         out.append(Hit("volatility", c.sig, 1, d0, d1, d1, float(A[i]), float(B[i]), every, beyond, n, title, detail, chart))
@@ -432,7 +441,7 @@ def trend(c: Ctx) -> list[Hit]:
                  f"(daily average)")
         detail = (f"From {_span(d0, d1)} the daily average {'rose' if up else 'fell'} by about {num(abs(SL[i]), u)} a day: "
                   f"{num(first3, u)} over the first 3 days, {num(last3, u)} over the last 3. {pct}% of pairs of days agree on "
-                  f"the direction. A trend this steep happens {rarity(every, beyond, n)}.")
+                  f"the direction. A trend this steep {happens(every, beyond, n)}.")
         fit = {"label": "Trend (Theil-Sen)", "t": [c.ax.ts(i - TREND + 1) + 43200, c.ax.ts(i) + 43200],
                "v": [round(start_v, 3), round(end_v, 3)], "dash": True}
         chart = c.daily_chart(c.m, i, "Daily average", u, [], (i - TREND + 1, i), [fit])
@@ -484,7 +493,7 @@ def shape(c: Ctx) -> list[Hit]:
         title = f"{c.sig.name}: unusual daily pattern on {_d(d)}"
         detail = (f"Compared with the usual pattern of {kind} in the 4 weeks before, at the day's own average level: "
                   f"{h_hi:02d}:00 was {num(abs(dev[h_hi]), u)} higher than usual and {h_lo:02d}:00 {num(abs(dev[h_lo]), u)} lower. "
-                  f"A day this different happens {rarity(every, beyond, n)}.")
+                  f"A day this different {happens(every, beyond, n)}.")
         mean = float(np.nanmean(c.M[i]))
         r3 = lambda a: [None if not np.isfinite(x) else round(float(x), 3) for x in a]  # noqa: E731
         chart = {"type": "profile", "unit": u, "lines": [
@@ -597,7 +606,7 @@ def decouple(sig: Signal, xa: np.ndarray, xb: np.ndarray, ax: Axis, today: int, 
         title = f"{sig.name}: usual link broke, {_span(d0, d1)}"
         detail = (f"Over 90 days their hourly changes {'move together' if sig.r_norm > 0 else 'move in opposite directions'} "
                   f"(r = {sig.r_norm:+.2f}). From {_span(d0, d1)} the correlation was r = {r_now:+.2f}. A break this large "
-                  f"happens {rarity(every, beyond, n)}. Correlation shows co-movement, not cause.")
+                  f"{happens(every, beyond, n)}. Correlation shows co-movement, not cause.")
         lo = max(0, i - 59)
         t = [ax.ts(j) + 43200 for j in range(lo, i + 1) if np.isfinite(S[j])]
         v = [round(float(S[j] * sign), 3) for j in range(lo, i + 1) if np.isfinite(S[j])]

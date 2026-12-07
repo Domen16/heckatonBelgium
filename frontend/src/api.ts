@@ -322,9 +322,29 @@ export type Finding = {
   created_at: string; updated_at: string
 }
 export type FindingRef = { id: number; detector: DetectorId; title: string; every_days: number; beyond: boolean; signal?: string }
+/** A power plant outage reported on the ENTSO-E Transparency Platform (REMIT). kind 'forced' = unplanned. */
+export type Outage = {
+  id: string; unit: string | null; plant: string | null; zone: string; zone_label: string; fuel: string
+  kind: 'planned' | 'forced'; unavailable_mw: number; nominal_mw: number | null; start: string; end: string
+  reason: string | null; published_at: string | null; revision: number; series: string
+}
+export type OutageZone = {
+  zone: string; label: string; total_mw: number; forced_mw: number; long_mw: number; units: number; by_fuel: Record<string, number>
+}
+export type OutageState = 'now' | 'upcoming' | 'recent' | 'all'
+export type OutagesResp = {
+  enabled: boolean; zones: string[]; summary: { at?: string; zones: OutageZone[] }
+  counts: Record<string, Record<'now' | 'upcoming' | 'recent', number>>; fuels: string[]; items: Outage[]
+  last_run: { started_at: string; finished_at: string | null; status: string; n_rows: number | null; message: string | null } | null
+  backfill: { key: string; oldest: string | null; target: string | null; done: boolean; info: string | null }[]
+  long_days: number
+  /** per zone: reports covering today have all loaded (the history loads in the background) */
+  complete: Record<string, boolean>
+}
 export type AlertContext = {
   signal: string; series: string[]; findings: number[]; same_time: FindingRef[]
   news: { id: number; title: string; url: string | null; source: string; published_at: string | null; why: string[] }[]
+  outages?: Outage[]
 }
 export type Alert = {
   id: number; kind: 'watch' | 'news' | 'event' | 'change'; title: string; detail: string | null; why: string | null
@@ -442,6 +462,8 @@ export const api = {
   updateConversation: (profileId: string, id: string, patch: { title?: string; pinned?: boolean }) =>
     send<Conversation>('PATCH', `/api/profiles/${profileId}/conversations/${id}`, patch),
   deleteConversation: (profileId: string, id: string) => send<{ deleted: string }>('DELETE', `/api/profiles/${profileId}/conversations/${id}`),
+  outages: (p: { zone?: string; state?: OutageState; fuel?: string; kind?: 'planned' | 'forced'; q?: string }, signal?: AbortSignal) =>
+    get<OutagesResp>('/api/outages', { zone: p.zone || undefined, state: p.state, fuel: p.fuel || undefined, kind: p.kind, q: p.q || undefined }, signal),
   seriesLinks: (seriesId: string, signal?: AbortSignal) => get<{ series: string; links: SeriesLink[]; method: string }>(`/api/series/${encodeURIComponent(seriesId)}/links`, {}, signal),
 }
 

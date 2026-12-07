@@ -40,6 +40,7 @@ RULE_TOPICS = {
     "solar_forecast_miss": ["renewables", "imbalance", "belgium"],
     "load_forecast_miss": ["supply", "imbalance", "belgium"],
     "fcr_price_jump": ["fcr", "imbalance"],
+    "forced_outage": ["supply", "prices", "belgium"],
 }
 IMPORTANCE_SCORE = {"high": 3.0, "medium": 2.0, "low": 0.5, "none": -4.0}
 

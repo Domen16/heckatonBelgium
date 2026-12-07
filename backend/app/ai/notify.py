@@ -27,7 +27,7 @@ import numpy as np
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .. import config, db
+from .. import config, db, outages as plants
 from . import embed, newsmatch, profile as profiles, thresholds
 from .analysts import BXL
 from .taxonomy import IMPORTANCE
@@ -311,7 +311,15 @@ def context(f: dict, grouped: list[int]) -> dict:
             for n in ranked if n["score"] > 1.0 and any(w.startswith(("products", "keywords")) for w in n["why"])]
     # Every graph in the group, so a later change on any of them (or a spread that includes one) joins this alert.
     series = list(dict.fromkeys(i for r in [f, *members] for i in (r["series_id"], r["other_series"]) if i))
-    return {"signal": f["signal"], "series": series, "findings": grouped, "same_time": same, "news": news}
+    # Power plants reported unavailable in those days (ENTSO-E): unplanned ones, and planned ones that began or ended.
+    try:
+        zones = plants.zones_for(series, f.get("category"))
+        out = [plants.as_dict(o) for o in plants.around(zones, _midnight(f["day_from"]),
+                                                          _midnight(f["day_to"]) + timedelta(days=1), limit=5)]
+    except Exception:
+        log.exception("outages for finding %s failed", f["id"])
+        out = []
+    return {"signal": f["signal"], "series": series, "findings": grouped, "same_time": same, "news": news, "outages": out}
 
 
 def _overlap(a: dict, b: dict) -> bool:

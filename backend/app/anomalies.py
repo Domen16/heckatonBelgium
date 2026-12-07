@@ -100,6 +100,11 @@ def rules() -> list[Rule]:
              flag=lambda r: r >= config.FCR_PRICE_FACTOR,
              severity=lambda r: "serious" if r >= config.FCR_PRICE_FACTOR * 2 else "warning",
              title=lambda r: f"FCR capacity price {r:.1f}× its 30-day median", gap=timedelta(hours=4)),
+        # Needs ENTSOE_TOKEN: hourly capacity that Belgian plants report unavailable through unplanned outages.
+        Rule("forced_outage", "be.outage.forced", "Unplanned outages in Belgium above threshold", config.FORCED_OUTAGE_MW, "MW",
+             flag=lambda v: v >= config.FORCED_OUTAGE_MW,
+             severity=lambda v: _tier(v, config.FORCED_OUTAGE_MW * 2, config.FORCED_OUTAGE_MW * 3.5),
+             title=lambda v: f"Unplanned outages in Belgium: {_mw(v)} unavailable", gap=timedelta(hours=6)),
     ]
 
 

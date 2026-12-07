@@ -19,6 +19,14 @@ export function fmtWhen(d: DateLike | null | undefined): string {
 export const fmtFull = (d: DateLike | null | undefined) => (d == null ? '–' : fFull.format(toDate(d)))
 export const fmtDate = (d: DateLike | null | undefined) => (d == null ? '–' : fDate.format(toDate(d)))
 export const fmtDayTime = (d: DateLike | null | undefined) => (d == null ? '–' : fDayTime.format(toDate(d)))
+const fDayTimeY = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const fYear = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric' })
+/** 4 Dec, 17:45 this year; 1 Dec 2025, 00:00 in another year (outages and plans can span years). */
+export function fmtDayTimeY(d: DateLike | null | undefined): string {
+  if (d == null) return '–'
+  const date = toDate(d)
+  return fYear.format(date) === fYear.format(new Date()) ? fDayTime.format(date) : fDayTimeY.format(date)
+}
 
 export function fmtAgo(d: DateLike | null | undefined, now = Date.now()): string {
   if (d == null) return 'never'

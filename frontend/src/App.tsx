@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import {
-  Activity, Home as HomeIcon, Inbox as InboxIcon, LineChart, Menu, MessageSquareText, Monitor, Moon,
+  Activity, Factory, Home as HomeIcon, Inbox as InboxIcon, LineChart, Menu, MessageSquareText, Monitor, Moon,
   Newspaper, ShieldCheck, SlidersHorizontal, Sun, UserRound, Zap,
 } from 'lucide-react'
 import { api } from './api'
@@ -15,6 +15,7 @@ import Home from './pages/Home'
 import Inbox from './pages/Inbox'
 import Live from './pages/Live'
 import News from './pages/News'
+import Outages from './pages/Outages'
 import Welcome from './pages/Welcome'
 
 const Ask = lazy(() => import('./pages/Ask'))
@@ -72,6 +73,7 @@ function Sidebar({ onNavigate }: { onNavigate: () => void }) {
         {item('/market', <Activity />, 'Live market')}
         {item('/explore', <LineChart />, 'Explorer')}
         {item('/events', <Zap />, 'Events')}
+        {item('/outages', <Factory />, 'Outages')}
         {item('/news', <Newspaper />, 'News')}
       </nav>
       <div className="sb-section">Workspace</div>
@@ -96,7 +98,8 @@ function Footer() {
     <footer>
       Data: <a href="https://opendata.elia.be" target="_blank" rel="noreferrer">Elia Open Data</a> (Elia Open Data Licence) ·{' '}
       <a href="https://api.energy-charts.info" target="_blank" rel="noreferrer">Energy-Charts</a> (CC BY 4.0, Bundesnetzagentur | SMARD.de) ·{' '}
-      <a href="https://www.regelleistung.net" target="_blank" rel="noreferrer">regelleistung.net</a> FCR results · RSS feeds of the publishers named on each item.
+      <a href="https://www.regelleistung.net" target="_blank" rel="noreferrer">regelleistung.net</a> FCR results ·{' '}
+      <a href="https://transparency.entsoe.eu" target="_blank" rel="noreferrer">ENTSO-E Transparency Platform</a> (outages, neighbours' generation) · RSS feeds of the publishers named on each item.
       Times in Brussels time. Hackathon prototype, not an official Elia product.
     </footer>
   )
@@ -131,6 +134,7 @@ function Shell() {
               <Route path="/explore" element={<Explorer />} />
               <Route path="/events" element={<Events />} />
               <Route path="/events/:id" element={<EventDetail />} />
+              <Route path="/outages" element={<Outages />} />
               <Route path="/news" element={<News />} />
               <Route path="/me" element={<ProfilePage />} />
               <Route path="/admin/*" element={<Admin />} />

@@ -289,3 +289,32 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS change_alerts BOOLEAN NOT NULL DEF
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS change_sensitivity TEXT NOT NULL DEFAULT 'normal';   -- rare | normal | more
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS muted_detectors TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS findings_checked_to TIMESTAMPTZ;
+
+-- Power plant outages reported on the ENTSO-E Transparency Platform (REMIT unavailability, A80).
+-- One row per report and generation unit; a newer revision of a report replaces the older one.
+CREATE TABLE IF NOT EXISTS outages (
+    mrid          TEXT NOT NULL,                 -- report id on the platform
+    unit_id       TEXT NOT NULL,                 -- EIC code of the generation unit (or of the plant if none is given)
+    revision      INT NOT NULL,
+    status        TEXT NOT NULL,                 -- active | cancelled | withdrawn
+    kind          TEXT NOT NULL,                 -- planned | forced
+    zone          TEXT NOT NULL,                 -- BE | FR | NL | DE-LU
+    unit_name     TEXT,
+    plant_name    TEXT,
+    location      TEXT,
+    psr_type      TEXT,                          -- ENTSO-E production type (B14 nuclear, B04 gas, ...)
+    fuel          TEXT NOT NULL,
+    nominal_mw    REAL,
+    unavailable_mw REAL NOT NULL,                -- largest gap between nominal and available capacity during the outage
+    ts_start      TIMESTAMPTZ NOT NULL,
+    ts_end        TIMESTAMPTZ NOT NULL,
+    periods       JSONB NOT NULL,                -- [[start, end, available MW], ...]
+    reason_code   TEXT,
+    reason        TEXT,
+    published_at  TIMESTAMPTZ,                   -- createdDateTime of this revision
+    fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (mrid, unit_id)
+);
+CREATE INDEX IF NOT EXISTS outages_zone_time_idx ON outages (zone, ts_start, ts_end);
+CREATE INDEX IF NOT EXISTS outages_end_idx ON outages (ts_end);
+CREATE INDEX IF NOT EXISTS outages_published_idx ON outages (published_at DESC);

@@ -23,7 +23,7 @@ from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from . import anomalies, catalog, config, db
+from . import anomalies, catalog, config, db, outages as plants
 from .ai import (chat, classifier, composer, dataset, detectors, embed, links, llm, newsmatch, notify, options, taxonomy,
                  thresholds)
 from .ai import profile as profiles
@@ -769,6 +769,37 @@ def series_links(series_id: str, min_r: float = Query(0.3, ge=0, le=1)):
 
 
 # ---------------------------------------------------------------- change detectors
+
+@app.get("/api/outages")
+def outages(zone: str | None = None, state: Literal["now", "upcoming", "recent", "all"] = "now", fuel: str | None = None,
+            kind: Literal["planned", "forced"] | None = None, q: str | None = None, min_mw: float = Query(100, ge=0),
+            limit: int = Query(200, ge=1, le=500)):
+    """Power plant outages (ENTSO-E A80) by state, with the capacity unavailable now per zone."""
+    enabled = bool(config.ENTSOE_TOKEN)
+    if zone and zone not in config.OUTAGE_ZONES:
+        raise HTTPException(400, f"zone must be one of {config.OUTAGE_ZONES}")
+    items = [plants.as_dict(o) for o in plants.search(zone, fuel, kind, state, q, min_mw, limit=limit)] if enabled else []
+    with db.pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("""SELECT zone, count(DISTINCT unit_id) FILTER (WHERE ts_start <= now() AND ts_end > now()) AS now,
+                                  count(DISTINCT unit_id) FILTER (WHERE ts_start > now() AND ts_start < now() + interval '30 days') AS upcoming,
+                                  count(DISTINCT unit_id) FILTER (WHERE ts_end <= now() AND ts_end > now() - interval '14 days') AS recent,
+                                  array_agg(DISTINCT fuel) AS fuels, max(fetched_at) AS fetched
+                           FROM outages WHERE status = 'active' AND unavailable_mw >= %s GROUP BY zone""", (min_mw,))
+            per_zone = {r["zone"]: r for r in cur.fetchall()}
+            cur.execute("""SELECT started_at, finished_at, status, n_rows, message FROM collector_runs WHERE job = 'outages.entsoe'
+                           ORDER BY started_at DESC LIMIT 1""")
+            last = cur.fetchone()
+            cur.execute("SELECT key, oldest, target, done, info FROM sync_state WHERE key LIKE 'backfill:entsoe:outages:%'")
+            backfill = cur.fetchall()
+    return {"enabled": enabled, "zones": config.OUTAGE_ZONES, "summary": plants.summary() if enabled else {"zones": []},
+            "counts": {z: {k: per_zone[z][k] for k in ("now", "upcoming", "recent")} for z in per_zone},
+            "fuels": sorted({f for r in per_zone.values() for f in (r["fuels"] or [])}),
+            "items": items, "last_run": last, "backfill": backfill, "long_days": config.OUTAGE_LONG_DAYS,
+            # A zone's figures for today are complete once its backfill has passed the reports overlapping today.
+            "complete": {z: any(b["key"].endswith(":" + z) and (b["done"] or (b["oldest"] and b["oldest"] < datetime.now(timezone.utc)))
+                                for b in backfill) for z in config.OUTAGE_ZONES}}
+
 
 @app.get("/api/findings")
 def findings(days: int = Query(14, ge=1, le=90), detector: str | None = None, min_every: float = Query(7, ge=0),

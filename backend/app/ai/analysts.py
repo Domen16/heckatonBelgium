@@ -306,21 +306,56 @@ def history(ev: dict, w) -> list[Fact]:
     return facts
 
 
+def outages(ev: dict, w) -> list[Fact]:
+    """Power plants reported unavailable (ENTSO-E, REMIT): how much capacity at the peak, and which outages."""
+    from .. import outages as plants   # late import: analysts must load without the outages table
+    facts: list[Fact] = []
+    peak = ev["peak_ts"].replace(minute=0, second=0, microsecond=0)
+    zones = [z for z in ("BE", "FR") if plants.covered(z, w[0])]
+    for zone in zones:
+        z = zone.lower()
+        ids = [f"{z}.outage.total", f"{z}.outage.forced", f"{z}.outage.nuclear"]
+        pts = _points(ids, peak, peak + timedelta(hours=1))
+        if not pts[ids[0]]:
+            continue
+        total, forced = pts[ids[0]][0]["value"], (pts[ids[1]] or [{"value": 0.0}])[0]["value"]
+        text = (f"At {hm(peak)} on {day(peak)}, power plants in {plants.ZONE_LABEL[zone]} reported "
+                f"{num(total, 'MW')} of capacity unavailable, {num(forced, 'MW')} of it through unplanned outages")
+        if zone == "FR" and pts[ids[2]]:
+            text += f"; {num(pts[ids[2]][0]['value'], 'MW')} of it nuclear"
+        facts.append(_fact("Outages analyst", text + ".", ids[:2], peak, peak + timedelta(hours=1)))
+    if not facts:
+        return facts
+    items = plants.around(zones, w[0], w[1], limit=4)
+    if items:
+        facts.append(_fact("Outages analyst", "Outages around the event (unplanned ones active during it, planned ones that "
+                           "began or ended within a day of it): " + "; ".join(plants.describe(o) for o in items) + ".",
+                           list(dict.fromkeys(f"{o['zone'].lower()}.outage.{'forced' if o['kind'] == 'forced' else 'total'}"
+                                              for o in items)), w[0], w[1]))
+    else:
+        names = " or ".join(plants.ZONE_LABEL[z] for z in zones)
+        facts.append(_fact("Outages analyst", f"No unplanned outage of 100 MW or more was reported in {names} "
+                           "during the event, and no planned outage began or ended within a day of it.",
+                           [f"{z.lower()}.outage.forced" for z in zones], w[0], w[1]))
+    return facts
+
+
 def _unit_for(ev: dict) -> str:
     return "×" if ev["rule"].endswith("_jump") else _meta(ev["series_id"])[3]
 
 
 # Which specialists run for which rule, and which products the event concerns (for news matching).
 PLAN = {
-    "imbalance_price_extreme": ([core, balancing, renewables, prices, history], ["imbalance", "aFRR", "mFRR"]),
-    "system_imbalance_large": ([core, balancing, renewables, load, history], ["imbalance", "aFRR", "mFRR"]),
+    "imbalance_price_extreme": ([core, balancing, renewables, prices, outages, history], ["imbalance", "aFRR", "mFRR"]),
+    "system_imbalance_large": ([core, balancing, renewables, load, outages, history], ["imbalance", "aFRR", "mFRR"]),
     "da_price_negative": ([core, prices, renewables, load, generation, history], ["market coupling", "flexibility", "storage"]),
-    "da_price_high": ([core, prices, renewables, load, generation, history], ["market coupling", "CRM"]),
-    "da_price_jump": ([core, prices, renewables, load, generation, history], ["market coupling", "CRM"]),
+    "da_price_high": ([core, prices, renewables, load, generation, outages, history], ["market coupling", "CRM"]),
+    "da_price_jump": ([core, prices, renewables, load, generation, outages, history], ["market coupling", "CRM"]),
     "wind_forecast_miss": ([core, renewables, balancing, history], ["imbalance", "aFRR"]),
     "solar_forecast_miss": ([core, renewables, balancing, history], ["imbalance", "aFRR"]),
     "load_forecast_miss": ([core, load, balancing, history], ["imbalance", "aFRR"]),
     "fcr_price_jump": ([core, reserves, history], ["FCR"]),
+    "forced_outage": ([core, outages, prices, balancing, history], ["CRM", "imbalance"]),
 }
 
 

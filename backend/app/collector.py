@@ -71,6 +71,8 @@ def main() -> None:
     add("news", news.sync, minutes=15, first=15)
     if entsoe.enabled():
         add("prices.entsoe", entsoe.sync_recent, hours=1, first=20)
+        add("outages.entsoe", entsoe.sync_outages, minutes=15, first=25)        # REMIT unavailability, BE and neighbours
+        add("generation.entsoe", entsoe.sync_generation, minutes=30, first=35)  # neighbours' generation per fuel
     # Anomaly rules: a quick pass over the last days and a full pass over all history
     add("anomalies.recent", lambda: anomalies.run(full=False), minutes=5, first=90)
     add("anomalies.full", lambda: anomalies.run(full=True), hours=1, first=600)
@@ -92,6 +94,8 @@ def main() -> None:
         add("backfill.fcr", lambda: regelleistung.backfill(stop), hours=6, first=120)
         if entsoe.enabled():
             add("backfill.entsoe", lambda: entsoe.backfill(stop), hours=6, first=150)
+            add("backfill.entsoe.outages", lambda: entsoe.backfill_outages(stop), hours=6, first=60)
+            add("backfill.entsoe.generation", lambda: entsoe.backfill_generation(stop), hours=6, first=80)
     add("housekeeping", lambda: (db.prune_runs(14), []), hours=24, first=300)
 
     sched.start()

@@ -25,6 +25,11 @@ PRICE_ZONES = [z.strip() for z in _env("PRICE_ZONES", "BE,NL,FR,DE-LU").split(",
 
 # Optional: ENTSO-E Transparency Platform token. Leave empty to skip the ENTSO-E collector.
 ENTSOE_TOKEN = _env("ENTSOE_TOKEN", "").strip()
+# With the token: power plant outages (REMIT unavailability, A80) and neighbours' generation per fuel (A75).
+OUTAGE_ZONES = [z.strip() for z in _env("OUTAGE_ZONES", "BE,FR,NL,DE-LU").split(",") if z.strip()]
+OUTAGE_BACKFILL_DAYS = int(_env("OUTAGE_BACKFILL_DAYS", "400"))   # the change detectors look back 400 days
+OUTAGE_LONG_DAYS = int(_env("OUTAGE_LONG_DAYS", "180"))           # longer outages: construction, mothballing, closure
+GEN_ZONES = [z.strip() for z in _env("GEN_ZONES", "FR,NL,DE-LU").split(",") if z.strip()]
 
 # Rule-based anomaly thresholds (no ML, no LLM).
 IMBALANCE_PRICE_ABS = float(_env("ANOMALY_IMBALANCE_PRICE_ABS", "500"))  # EUR/MWh
@@ -34,7 +39,8 @@ DA_PRICE_FACTOR = float(_env("ANOMALY_DA_PRICE_FACTOR", "2.5"))  # x trailing 30
 WIND_FORECAST_MISS = float(_env("ANOMALY_WIND_FORECAST_MISS", "1000"))  # MW vs day-ahead forecast
 SOLAR_FORECAST_MISS = float(_env("ANOMALY_SOLAR_FORECAST_MISS", "1500"))  # MW vs day-ahead forecast
 LOAD_FORECAST_MISS = float(_env("ANOMALY_LOAD_FORECAST_MISS", "1000"))  # MW vs day-ahead forecast
-FCR_PRICE_FACTOR = float(_env("ANOMALY_FCR_PRICE_FACTOR", "2.5"))  # x trailing 30-day median
+FCR_PRICE_FACTOR = float(_env("ANOMALY_FCR_PRICE_FACTOR", "2.5"))
+FORCED_OUTAGE_MW = float(_env("ANOMALY_FORCED_OUTAGE_MW", "400"))  # MW unavailable in Belgium through unplanned outages  # x trailing 30-day median
 
 # ---------------------------------------------------------------- AI layer
 # Writer + chat LLM. "auto": Gemini if GEMINI_API_KEY is set, else Claude if ANTHROPIC_API_KEY is set, else none.

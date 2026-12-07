@@ -8,7 +8,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from .. import anomalies, catalog, db
+from .. import anomalies, catalog, config, db, outages as plants
 from . import composer, detectors, newsmatch, profile
 from .analysts import BXL, when
 from .llm import ToolSpec
@@ -196,6 +196,38 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
         return {"method": "Statistics calibrated on each graph's own last 13 months; 'about once every N days' is how rare the "
                           "change is in that history. Findings describe what changed, not why.",
                 "detectors": {k: v[1] for k, v in detectors.DETECTORS.items()}, "results": out}
+
+    def outages(zone: str = "", state: str = "now", fuel: str = "", kind: str = "", start: str = "", end: str = "",
+                query: str = "", limit: int = 15) -> dict:
+        if not config.ENTSOE_TOKEN:
+            return {"error": "outages are not collected: ENTSOE_TOKEN is not set"}
+        zone = zone.strip().upper()
+        if zone and zone not in config.OUTAGE_ZONES:
+            return {"error": f"unknown zone; valid: {config.OUTAGE_ZONES}"}
+        if state not in ("now", "upcoming", "recent", "window", "all"):
+            return {"error": "state must be now, upcoming, recent, window or all"}
+        now = datetime.now(UTC)
+        t0, t1 = parse_time(start, now - timedelta(days=1)), parse_time(end, now)
+        if start or end:
+            state = "window"
+        rows = plants.search(zone or None, fuel or None, kind or None, state, query or None, start=t0, end=t1,
+                             limit=max(1, min(int(limit), 40)))
+        out = []
+        for o in rows:
+            d = plants.as_dict(o)
+            d["cite"] = src.add(f"outage:{d['id']}", "data",
+                                f"Outage report: {d['unit']} ({d['zone_label']}), ENTSO-E Transparency Platform A80, revision {d['revision']}",
+                                "https://transparency.entsoe.eu/", (d["published_at"] or "")[:10] or None,
+                                catalog.ENTSOE_LICENCE)
+            out.append(d)
+        totals = plants.summary(now)
+        for z in totals["zones"]:
+            z["cite"] = _series_cite(src, f"{z['zone'].lower()}.outage.total", now - timedelta(hours=1), now)
+        return {"method": "REMIT reports of power plants (100 MW and more) on the ENTSO-E Transparency Platform. 'kind' is "
+                          "planned or forced (unplanned). unavailable_mw is the largest gap between the unit's nominal and "
+                          "available capacity during the outage. Graphs of hourly unavailable capacity per zone are series "
+                          "<zone>.outage.total/forced/nuclear/gas/coal/hydro (use series_stats or make_chart on them).",
+                "state": state, "unavailable_now_by_zone": totals["zones"], "results": out}
 
     def event_briefing(event_id: int) -> dict:
         b = composer.latest(int(event_id))
@@ -522,6 +554,18 @@ def make_tools(src: Sources, prof: dict | None = None) -> list[ToolSpec]:
                                                    "detector": {**s, "enum": sorted(detectors.DETECTORS)},
                                                    "min_every_days": {"type": "number", "description": "only changes at least this rare (default 10)"},
                                                    "limit": {"type": "integer"}}}, what_changed),
+        ToolSpec("outages", "Power plant outages reported on the ENTSO-E Transparency Platform (REMIT) for Belgium, France, "
+                 "the Netherlands and Germany-Luxembourg: unit, fuel, MW unavailable, planned or unplanned (forced), start, end "
+                 "and the stated reason. Also the capacity unavailable now per zone. Use it for 'which plants are down', "
+                 "'is Doel/Tihange running', French nuclear availability, and to explain price or imbalance moves.",
+                 {"type": "object", "properties": {"zone": {**s, "enum": ["BE", "FR", "NL", "DE-LU"]},
+                                                   "state": {**s, "enum": ["now", "upcoming", "recent", "all"],
+                                                             "description": "now (default), upcoming (next 30 days), recent (ended in the last 14 days)"},
+                                                   "fuel": {**s, "description": "nuclear, gas, hard coal, lignite, hydro, oil, biomass, wind, storage, ..."},
+                                                   "kind": {**s, "enum": ["planned", "forced"]},
+                                                   "start": {**s, "description": "with end: outages overlapping this window"},
+                                                   "end": s, "query": {**s, "description": "words in unit, plant or reason"},
+                                                   "limit": {"type": "integer"}}}, outages),
         ToolSpec("event_briefing", "Full analysis of one event: facts from the specialist analysts (balancing, prices, renewables, "
                  "load, history) and the news published around it.",
                  {"type": "object", "properties": {"event_id": {"type": "integer"}}, "required": ["event_id"]}, event_briefing),

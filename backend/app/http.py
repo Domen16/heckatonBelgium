@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -56,8 +57,12 @@ def get(url: str, params: dict | None = None, *, retries: int = 4, backoff: floa
             time.sleep(wait)
             continue
         if r.status_code >= 400:
-            has_secret = any(k.lower() in _SECRET_PARAMS for k in (params or {}))
-            body = "" if has_secret else f": {r.text[:300]}"
+            text = r.text
+            for k, v in (params or {}).items():
+                if k.lower() in _SECRET_PARAMS and v:
+                    text = text.replace(str(v), "***")
+            m = re.search(r"<text>([^<]*)</text>", text)   # ENTSO-E explains errors in an acknowledgement document
+            body = f": {(m.group(1) if m else text)[:300]}"
             raise FetchError(f"HTTP {r.status_code} for {safe}{body}")
         return r
     raise FetchError(f"unreachable for {safe}")

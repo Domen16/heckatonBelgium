@@ -117,6 +117,7 @@ and the rest. Before grouping was transitive, the same evening produced four sep
 
 **Context, computed when the alert is made:**
 - **At the same time on connected graphs:** up to four other changes from the same days, on graphs that share a series, move together (|r| ≥ 0.4) or belong to the same category. This is where "connections between graphs" show up.
+- **Power plants unavailable in those days** (with `ENTSOE_TOKEN`): outage reports from the ENTSO-E Transparency Platform for the graph's country; for Belgian prices, imbalance and flows also France and the Netherlands. Unplanned outages active in those days come first, then planned ones that began or ended then, largest first. Long outages (construction, closure) only when they began in those days. The event briefings get the same from the outages analyst.
 - **News from those days:** ranked by the event news scout, with topics and products chosen for the graph's category. Only items that match a product or a keyword group are kept: being important that week is not enough.
 
 ## 4. Where to see it
@@ -135,6 +136,7 @@ and the rest. Before grouping was transitive, the same evening produced four sep
   - every finding, filterable by detector, rarity, period and text, each with its chart.
 - **Chat:**
   - `what_changed` lists findings with citations;
+  - `outages` lists power plant outages (now, coming up, ended, or in a window) with the report as source;
   - `my_alerts` includes change alerts;
   - rule 13 tells the agent how to explain a change.
 

@@ -42,6 +42,8 @@ CATEGORIES = [
     "Generation by fuel",
     "Cross-border flows",
     "FCR capacity",
+    "Outages",
+    "Neighbour generation",
 ]
 
 IMB_SRC = "Elia Open Data ods134 (history from 22 May 2024) + ods162 (near real-time, today)"
@@ -148,9 +150,38 @@ def _title(slug_text: str) -> str:
     return " ".join(w.capitalize() for w in slug_text.split("-"))
 
 
+ZONE_NAMES = {"be": "Belgium", "fr": "France", "nl": "Netherlands", "de-lu": "Germany-Luxembourg"}
+OUTAGE_FUELS = {"total": "all units", "forced": "unplanned outages", "nuclear": "nuclear", "gas": "gas", "coal": "coal and lignite",
+                "hydro": "hydro"}
+GEN_FUELS = {"total": "total", "nuclear": "nuclear", "gas": "gas", "hard-coal": "hard coal", "lignite": "lignite", "wind": "wind",
+             "solar": "solar", "hydro": "hydro", "biomass": "biomass"}
+ENTSOE_URL = "https://transparency.entsoe.eu/"
+
+
+def _zone_part(series_id: str, kind: str) -> tuple[str, str] | None:
+    """'fr.outage.nuclear' -> ('fr', 'nuclear') for kind 'outage'."""
+    m = re.fullmatch(rf"([a-z]+(?:-[a-z]+)?)\.{kind}\.([a-z-]+)", series_id)
+    return (m.group(1), m.group(2)) if m and m.group(1) in ZONE_NAMES else None
+
+
 def definition(series_id: str) -> SeriesDef | None:
     if series_id in STATIC:
         return STATIC[series_id]
+    if (zp := _zone_part(series_id, "outage")) and zp[1] in OUTAGE_FUELS:
+        zone, fuel = ZONE_NAMES[zp[0]], OUTAGE_FUELS[zp[1]]
+        return SeriesDef(series_id, f"Unavailable capacity, {zone}: {fuel}", "MW", "Outages",
+                         "ENTSO-E Transparency Platform, unavailability of production and generation units (A80, REMIT)",
+                         ENTSOE_URL, ENTSOE_LICENCE, "PT60M",
+                         "Sum of the capacity that power plants report as unavailable, hour by hour, planned and unplanned. "
+                         "Each unit counts once, even when two reports overlap. Future hours show planned outages as reported "
+                         "now. Outages that last more than half a year (construction, mothballing, closure) are included.",
+                         700 + list(OUTAGE_FUELS).index(zp[1]))
+    if (zp := _zone_part(series_id, "gen")) and zp[0] != "be" and zp[1] in GEN_FUELS:
+        zone, fuel = ZONE_NAMES[zp[0]], GEN_FUELS[zp[1]]
+        return SeriesDef(series_id, f"Generation, {zone}: {fuel}", "MW", "Neighbour generation",
+                         "ENTSO-E Transparency Platform, actual generation per production type (A75)", ENTSOE_URL, ENTSOE_LICENCE,
+                         "PT60M", "Hourly average of the published values. Published with about an hour's delay, and the last "
+                         "hours are often revised.", 800 + list(GEN_FUELS).index(zp[1]))
     if series_id.startswith("be.gen."):
         fuel = _title(series_id.removeprefix("be.gen."))
         return SeriesDef(series_id, f"Generation: {fuel}", "MW", "Generation by fuel",

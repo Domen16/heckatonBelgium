@@ -85,9 +85,13 @@ opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the ch
 - **Events**: anomaly episodes with rule, start, end, peak and severity. Each event page shows:
   - the data around the event
   - the briefing: the written text with its verification result (when an LLM is configured), the analysts' facts with sources, and ranked related news with votes
+- **Outages** (`/outages`, needs `ENTSOE_TOKEN`): power plants reported unavailable (REMIT) in Belgium, France, the Netherlands and Germany-Luxembourg.
+  - per country: capacity unavailable now, the unplanned part, long outages (construction, closure) and the largest fuel
+  - hourly unavailable capacity, the last 30 days and the next 60 (planned outages as reported today)
+  - every outage now, coming up (30 days) or ended (14 days): unit, fuel, MW, planned or unplanned, start, end, stated reason
 - **News**: every collected news item, filterable by source and scope, with search, labels per item (importance and products), a "My focus" filter and "Ranked for me" (the last 14 days ranked for the profile, the same story in other languages shown once).
 - **Inbox** (`/inbox`): personal alerts, each with "why you see this" and Useful / Not for me:
-  - changes in the graphs the colleague follows (see `docs/NOTIFICATIONS.md`), with a chart, the rarity ("about 1 in 45 days"), what changed at the same time on connected graphs, news from those days, and "Ask why", which hands the change to the chat agent;
+  - changes in the graphs the colleague follows (see `docs/NOTIFICATIONS.md`), with a chart, the rarity ("about 1 in 45 days"), what changed at the same time on connected graphs, power plants unavailable in those days, news from those days, and "Ask why", which hands the change to the chat agent;
   - graphs crossing the colleague's levels;
   - serious or critical events of the rules they follow;
   - news that fits their setup.
@@ -109,7 +113,10 @@ opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the ch
 | Generation by fuel | `be.gen.<fuel>` | Elia ods201 (published D+1) | 30 min | Elia Open Data Licence |
 | Cross-border physical flows | `be.flow.<country>` | Elia ods026 / ods160 | 3 min | Elia Open Data Licence |
 | Day-ahead prices: BE, NL, FR, DE-LU | `<zone>.price.da` | [Energy-Charts API](https://api.energy-charts.info) | 30 min | CC BY 4.0, Bundesnetzagentur \| SMARD.de |
-| Day-ahead price BE, cross-check | `be.price.da_entsoe` | ENTSO-E Transparency Platform A44 (only if `ENTSOE_TOKEN` is set) | 1 h | ENTSO-E terms |
+| Day-ahead price BE, cross-check | `be.price.da_entsoe` | ENTSO-E Transparency Platform A44 (only if `ENTSOE_TOKEN` is set). Not watched by the change detectors, since it is the same number as `be.price.da`. | 1 h | ENTSO-E terms |
+| Power plant outages (REMIT): unit, fuel, MW unavailable, planned or unplanned, start, end, reason | `outages` table | ENTSO-E A80, unavailability of production and generation units, for `OUTAGE_ZONES` (only with `ENTSOE_TOKEN`). New and changed reports every 15 min; history over the last 400 days and the next 60, loaded in the background | 15 min | ENTSO-E terms |
+| Unavailable capacity per zone (hourly): all units, unplanned, nuclear, gas, coal and lignite, hydro | `<zone>.outage.<kind>` | computed from the outage reports; each unit counts once per hour | 15 min | ENTSO-E terms |
+| Neighbours' generation per fuel (hourly): nuclear, gas, hard coal, lignite, wind, solar, hydro, biomass, total | `<zone>.gen.<fuel>` (`fr`, `nl`, `de-lu`) | ENTSO-E A75, actual generation per production type, for `GEN_ZONES`; history from `BACKFILL_START` | 30 min | ENTSO-E terms |
 | FCR capacity auction: BE price, BE demand, cross-border price | `fcr.*` | [regelleistung.net](https://www.regelleistung.net) tender results | 2 h | public tender results |
 | News | `news_items` table | RSS/Atom: ACER, EC press corner, Energy-Storage.news, pv magazine (EN/DE/FR), Clean Energy Wire, electrive, VRT NWS, tagesschau; plus Elia's `open-data-news` dataset | 15 min | each publisher's terms; we store title, link, date and a short summary |
 
@@ -135,6 +142,7 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `solar_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,500 MW |
 | `load_forecast_miss` | \|measured − day-ahead forecast\| ≥ X | 1,000 MW |
 | `fcr_price_jump` | BE FCR price ≥ k × median of the previous 30 days | 2.5× |
+| `forced_outage` | capacity unavailable in Belgium through unplanned outages ≥ X (needs `ENTSOE_TOKEN`) | 400 MW |
 
 ## Change detectors (no AI)
 
@@ -212,6 +220,7 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `alerts` | the personal inbox; a change alert links to its finding and carries its context (grouped changes, same-time changes, news) |
 | `embeddings` | Gemini text embeddings of news, the options catalogue and profiles |
 | `series_links` | pairs of graphs that move together, recomputed daily |
+| `outages` | power plant outage reports (ENTSO-E A80): one row per report and generation unit, the newest revision kept. Plants only, no personal data. |
 
 Example query: the 20 most expensive quarter-hours of 2026.
 
@@ -228,7 +237,10 @@ ORDER BY value DESC LIMIT 20;
 | `BACKFILL_START` | `2024-01-01` | how far back the history goes (Elia data reaches back to 2015) |
 | `FCR_BACKFILL_DAYS` | `90` | FCR results need one request per day |
 | `PRICE_ZONES` | `BE,NL,FR,DE-LU` | Energy-Charts bidding zones |
-| `ENTSOE_TOKEN` | empty | enables the ENTSO-E collector |
+| `ENTSOE_TOKEN` | empty | enables the ENTSO-E collectors: outages, neighbours' generation, BE price cross-check |
+| `OUTAGE_ZONES`, `GEN_ZONES` | `BE,FR,NL,DE-LU`, `FR,NL,DE-LU` | zones for outages and for generation per fuel |
+| `OUTAGE_BACKFILL_DAYS`, `OUTAGE_LONG_DAYS` | `400`, `180` | how far back outage history goes; outages longer than this are "long" (construction, closure) |
+| `ANOMALY_FORCED_OUTAGE_MW` | `400` | the `forced_outage` rule: serious at 2×, critical at 3.5× |
 | `ANOMALY_*` | see above | rule thresholds |
 | `WEB_PORT`, `DB_PORT` | `8080`, `5433` | host ports |
 | `LLM_PROVIDER` | `auto` | `gemini`, `anthropic` or `none`. `auto` uses Gemini if its key is set, else Claude. |
