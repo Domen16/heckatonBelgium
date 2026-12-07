@@ -7,10 +7,16 @@ Run:  docker compose run --rm --entrypoint python collector -m collector.selftes
 import copy
 import datetime as dt
 
-from . import elia, store
+from psycopg.rows import dict_row
 
+from . import elia, store, web
+
+with store.connect() as c0, c0.cursor(row_factory=dict_row) as cur:   # the approved Elia ods134 source (fence)
+    src = cur.execute("""SELECT * FROM source_registry WHERE config->>'adapter' = 'elia_ods134'
+                         AND status = 'approved' ORDER BY id LIMIT 1""").fetchone()
+web.set_robots_exempt(src["config"].get("robots_exempt_reason"))
 day = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)
-url, records = elia.fetch_day("ods134", day)
+url, records = elia.fetch_day("ods134", day, src)
 revised = copy.deepcopy(records)
 revised[40]["imbalanceprice"] = round(revised[40]["imbalanceprice"] + 10, 2)
 revised[40]["qualitystatus"] = "Validated"

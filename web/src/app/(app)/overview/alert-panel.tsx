@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  CalendarDays, Check, ChevronDown, CircleAlert, ExternalLink, FileText, Gauge, Hash, MapPin, Network, ShieldCheck, TrendingUp, User, X,
+  CalendarDays, Check, ChevronDown, CircleAlert, Clock, ExternalLink, FileText, Gauge, Hash, MapPin, Network, ShieldCheck, TrendingUp, User, X,
   type LucideIcon,
 } from "lucide-react";
 import type { ChangePanel } from "@/lib/api/models";
@@ -155,6 +155,61 @@ function Related({ c, alertHref }: { c: ChangePanel; alertHref: string }) {
   );
 }
 
+/** Published values from the same quarter-hour, outages active then, other alerts that day. Context, not a cause. */
+function SameTime({ c, alertHref }: { c: ChangePanel; alertHref: string }) {
+  const x = c.context;
+  if (!x || (!x.values.length && !x.outages.length && !x.alerts.length)) {
+    return <p className="text-sm text-muted-foreground">No other published values for this moment.</p>;
+  }
+  return (
+    <div className="space-y-3 text-sm">
+      {x.values.length > 0 && (
+        <dl className="divide-y rounded-lg border">
+          {x.values.map((v) => (
+            <div key={v.predicate} className="flex items-baseline gap-2 px-2.5 py-1.5">
+              <dt className="min-w-0 flex-1 truncate text-muted-foreground" title={v.label}>{v.label}</dt>
+              <dd className="font-semibold tabular-nums" title={`claim ${v.claim_id}, source ${v.source_id}`}>
+                {fmtNumber(v.value)} <span className="text-xs font-normal">{fmtUnit(v.unit)}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {x.outages.length > 0 && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-muted-foreground">Outages active then (BE, FR, NL)</p>
+          <ul className="space-y-0.5">
+            {x.outages.map((o) => (
+              <li key={o.id} className="flex gap-2">
+                <span className="min-w-0 flex-1 truncate">
+                  {o.asset_name} <span className="text-muted-foreground">({o.bidding_zone}{o.fuel ? `, ${o.fuel}` : ""}, {o.planned ? "planned" : "forced"})</span>
+                </span>
+                <span className="tabular-nums">{o.unavailable_mw != null ? `${fmtNumber(o.unavailable_mw)} MW` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {x.alerts.length > 0 && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-muted-foreground">Other alerts that day</p>
+          <ul className="space-y-1">
+            {x.alerts.map((a) => (
+              <li key={a.id}>
+                <Link href={alertHref.replace("{id}", String(a.id))} scroll={false} className="flex items-center gap-2 hover:underline">
+                  <SeverityBadge severity={a.severity} />
+                  <span className="min-w-0 flex-1 truncate">{a.title ?? a.summary}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">{x.note}</p>
+    </div>
+  );
+}
+
 /** The selected alert: what happened, the numbers behind it, its sources and every step it went through. */
 export function AlertPanel({ c, closeHref, alertHref, region }: { c: ChangePanel; closeHref: string; alertHref: string; region: string }) {
   const [tab, setTab] = useState<Tab>("overview");
@@ -244,6 +299,11 @@ export function AlertPanel({ c, closeHref, alertHref, region }: { c: ChangePanel
                   );
                 })}
               </div>
+            )}
+            {c.context && (
+              <Section icon={Clock} title={`At the same time${c.context.at ? ` (${fmtDateTime(c.context.at)})` : ""}: context, not a cause`} collapsible>
+                <SameTime c={c} alertHref={alertHref} />
+              </Section>
             )}
             <Section icon={FileText} title={`Supporting evidence (${c.sources.length})`} collapsible>
               <Evidence c={c} />

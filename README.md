@@ -444,7 +444,16 @@ docker compose run --rm agent resolve review reject 2 --as ana --reason "a perso
 docker compose run --rm agent resolve undo 3 --as ana --reason "..."
 docker compose run --rm agent resolve log
 docker compose run --rm --entrypoint python agent -m agent.selftest_resolver   # proves the rules, rolled back
+docker compose run --rm agent graph clean [--dry-run]                   # hide people, places, roles, unnamed rules
+docker compose run --rm --entrypoint python agent -m agent.selftest_quality    # the bubble rules, no database, $0
 ```
+
+What may be a bubble (`agent/agent/quality.py`, code only, used by the extractor before a line is stored and by
+`graph clean` for bubbles already in the graph): a named organisation, regulator, grid operator, product or rule.
+Never a person or job title, a place, a description or role ("market participants"), a web page (privacy, cookies),
+an e-mail address, or a "rule" without a title, number or acronym. A publisher is a regulator only if it is one: the
+trade press and TED are organisations. `graph clean` writes flags (actor `graph-quality`, liftable, every reason kept)
+and puts kind fixes in the review queue, because a merge that is not a certain match needs an approver.
 
 First run (5 Dec):
 - 6 value bubbles flagged.
@@ -1332,3 +1341,37 @@ Every candidate was checked before it was proposed: the feed or API answers, rob
 - **Web:** Wiki → **Consultations** tab. The Markets tab names the providers (Grid Intel, JAO ...).
 - Regenerating the web types on Windows: `npx openapi-typescript http://localhost:8000/openapi.json -o src/lib/api/schema.d.ts` (`npm run gen:api` uses a shell default that cmd does not expand).
 - `scripts\run_daily.ps1` needs no change: `collect all` covers every approved source, and the agents read whatever the lists above allow.
+
+## Balancing data from the publishers themselves (Domen, 2026-12-07)
+
+Rule: every number comes from a real, verifiable publisher; each value keeps the query URL, publisher and licence.
+- **ENTSO-E adapter** `collector/collector/entsoe.py` (`python -m collector entsoe dry-run <id>`), source 74 (approved):
+  aFRR up / down and mFRR balancing energy prices for BE, NL, FR, DE (German common aFRR price, TenneT DE area) and AT,
+  `scripts/propose_balancing_sources.sql`. The token comes from `TRANSPARENCY_ENTSOE_API_KEY` (compose passes it as
+  `ENTSOE_TOKEN`), is sent with each request and never stored: the stored URL is the query without it.
+  - aFRR prices are published every 4 seconds; stored as the time-weighted quarter-hour mean, and each claim says so
+    (`qualifiers.method`).
+  - mFRR: ENTSO-E publishes the same value for up and down, so it is stored once per country.
+  - Germany has no A84 data under the German LFC block or Amprion; the three other German TSOs publish one common price.
+- **Elia ods132 (activated aFRR / mFRR volumes) and ods154 (available balancing volumes)**: source 75, *proposed*.
+  Elia's robots.txt disallows `/api/` for all crawlers; our approved ods134 source reads the same API with a recorded
+  exemption. Whether this source gets the same exemption is Domen's decision (add `robots_exempt_reason` to its config
+  and approve it).
+- **API** `GET /markets/compare?market=day_ahead|afrr_up|afrr_down|mfrr|net_position`: per UTC day, each country's
+  daily mean / min / max of the same published series, and Belgium minus the neighbours' mean (not for net positions).
+  **Web**: Wiki → **BE vs neighbours**.
+- **Alert panel**: "At the same time": published values from the alert's quarter-hour (neighbours' day-ahead prices,
+  BE net position, aFRR / mFRR prices, wind, load), outages active then, other alerts that day, each with its claim id.
+  Labelled as context, not a cause.
+- Ask: the new series are metrics as soon as they are active; the router knows aFRR, mFRR, balancing, PICASSO, MARI.
+
+## Stakeholder matrix (Domen, 2026-12-07)
+- **API** `GET /positions/matrix?include_neutral=false&topic=`: organisation × topic → the stance stated most often
+  (supports / asks for / concerned / opposes), with every position behind it: statement, exact quote, source link, own
+  publication or "reported by". Neutral statements are hidden by default (many are filler such as "does not state a
+  stance").
+- **Web**: Wiki → **Stakeholders**: the matrix (click a cell for its quotes) and the positions list below it.
+- Fed by the Companies agent (`positions extract all --mentions`, daily step 3c) from the organisations' own feeds
+  (`scripts/link_org_sources.sql`) and from regulators / press that report positions. First run: 29 positions, 6
+  organisations (18 non-neutral).
+- `agent/agent/brief.py`: alerts without a source (e.g. `source_health`) no longer crash the digest step.

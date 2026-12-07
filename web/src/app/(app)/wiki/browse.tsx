@@ -320,3 +320,171 @@ export async function BrowseConsultations() {
     </div>
   );
 }
+
+interface CompareCell { mean: number | null; min: number | null; max: number | null; points: number; complete: boolean | null; min_claim_id: number | null; max_claim_id: number | null }
+interface CompareResult {
+  market: string; label: string; unit: string; note: string;
+  markets: Record<string, string>;
+  countries: { country: string; series: string; name: string | null; status: string; provider: string | null }[];
+  days: { day: string; countries: Record<string, CompareCell>; be_minus_neighbours_mean: number | null }[];
+}
+
+const num = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("en-GB", { maximumFractionDigits: 1 }));
+
+/** Belgium vs its neighbours: one market, the same published metric per country, per UTC day (GET /markets/compare). */
+export async function BrowseCompare({ market }: { market?: string }) {
+  const r = await toResult(() =>
+    unwrap<CompareResult>(api().GET("/markets/compare", { params: { query: { market: market ?? "day_ahead", days: 14 } } })),
+  );
+  if (!r.ok) return <ErrorPanel title="Could not load the comparison" message={r.message} />;
+  const d = r.data;
+  const cols = d.countries.map((c) => c.country);
+  const hasGap = d.days.some((x) => x.be_minus_neighbours_mean !== null);
+  return (
+    <div className="space-y-4">
+      <PillTabs
+        label="Market"
+        tabs={Object.entries(d.markets).map(([k, label]) => ({ href: hrefWith("/wiki", { tab: "compare" }, { market: k }), label, active: k === d.market }))}
+      />
+      {!d.days.length ? (
+        <EmptyState icon={Library} title="No data yet">These series fill once their sources are approved and collected.</EmptyState>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border bg-card">
+          <table className="w-full text-sm tabular-nums">
+            <caption className="px-3 pt-3 pb-1 text-left text-xs text-muted-foreground">
+              {d.label}, daily mean ({d.unit}); hover a value for that day&apos;s min and max. {d.note}
+            </caption>
+            <thead>
+              <tr className="border-b text-xs text-muted-foreground">
+                <th scope="col" className="px-3 py-2 text-left font-medium">Day (UTC)</th>
+                {d.countries.map((c) => (
+                  <th key={c.country} scope="col" className={`px-3 py-2 text-right font-medium ${c.country === "BE" ? "text-foreground" : ""}`}>
+                    <Link href={wikiHref.series(c.series)} className="hover:underline" title={c.name ?? c.series}>
+                      {c.country}
+                    </Link>
+                  </th>
+                ))}
+                {hasGap && <th scope="col" className="px-3 py-2 text-right font-medium">BE − neighbours</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {d.days.map((row) => (
+                <tr key={row.day} className="border-b last:border-0">
+                  <th scope="row" className="px-3 py-1.5 text-left font-normal">{fmtDate(row.day)}</th>
+                  {cols.map((c) => {
+                    const v = row.countries[c];
+                    return (
+                      <td key={c} className={`px-3 py-1.5 text-right ${c === "BE" ? "font-semibold" : ""} ${v && v.complete === false ? "text-muted-foreground" : ""}`}
+                          title={v ? `min ${num(v.min)} · max ${num(v.max)} · ${v.points} values${v.complete === false ? " (day not complete)" : ""}` : "no published data"}>
+                        {num(v?.mean)}
+                      </td>
+                    );
+                  })}
+                  {hasGap && (
+                    <td className={`px-3 py-1.5 text-right ${(row.be_minus_neighbours_mean ?? 0) > 0 ? "text-destructive" : ""}`}>
+                      {row.be_minus_neighbours_mean === null ? "–" : `${row.be_minus_neighbours_mean > 0 ? "+" : ""}${num(row.be_minus_neighbours_mean)}`}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface MatrixPosition { id: number; stance: string; statement: string; quote: string | null; publisher: string; title: string | null; url: string | null; published_at: string | null; own_source: boolean }
+interface MatrixCell { company_id: number; company: string; topic: string; stance: string; counts: Record<string, number>; positions: MatrixPosition[] }
+interface MatrixResult { companies: { id: number; name: string }[]; topics: string[]; cells: MatrixCell[]; stances: string[]; positions: number; note: string }
+
+const STANCE: Record<string, { label: string; cls: string }> = {
+  supports: { label: "Supports", cls: "bg-success-soft text-success border-success/30" },
+  asks_for: { label: "Asks for", cls: "bg-brand-soft text-brand-strong border-primary/30" },
+  concerned: { label: "Concerned", cls: "bg-warning-soft text-foreground border-warning/40" },
+  opposes: { label: "Opposes", cls: "bg-danger-soft text-danger border-danger/30" },
+  neutral: { label: "Neutral", cls: "bg-muted text-muted-foreground border-border" },
+};
+const stanceOf = (s: string) => STANCE[s] ?? { label: s, cls: "bg-muted text-muted-foreground border-border" };
+const cellId = (c: { company_id: number; topic: string }) => `pos-${c.company_id}-${c.topic.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+/** Stakeholder matrix: organisation x topic -> stance, each from verified positions with their quotes (GET /positions/matrix). */
+export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
+  const r = await toResult(() => unwrap<MatrixResult>(api().GET("/positions/matrix", { params: { query: { include_neutral: !!neutral } } })));
+  if (!r.ok) return <ErrorPanel title="Could not load the stakeholder matrix" message={r.message} />;
+  const d = r.data;
+  if (!d.cells.length) return <EmptyState icon={Library} title="No positions yet">They appear once the Companies agent has read the organisations&apos; documents.</EmptyState>;
+  const cell = (cid: number, t: string) => d.cells.find((c) => c.company_id === cid && c.topic === t);
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {d.stances.map((s) => (
+          <span key={s} className={`rounded-full border px-2 py-0.5 ${stanceOf(s).cls}`}>{stanceOf(s).label}</span>
+        ))}
+        <span className="text-muted-foreground">· {d.positions} positions</span>
+        <Link href={hrefWith("/wiki", { tab: "stakeholders" }, { neutral: neutral ? undefined : "1" })} className="ml-auto text-brand-strong hover:underline">
+          {neutral ? "Hide neutral statements" : "Show neutral statements"}
+        </Link>
+      </div>
+      <div className="overflow-x-auto rounded-lg border bg-card">
+        <table className="text-sm">
+          <caption className="px-3 pt-3 pb-1 text-left text-xs text-muted-foreground">Organisation × topic: the stance stated most often. Click a cell for its quotes.</caption>
+          <thead>
+            <tr className="border-b text-xs text-muted-foreground">
+              <th scope="col" className="sticky left-0 bg-card px-3 py-2 text-left font-medium">Organisation</th>
+              {d.topics.map((t) => (
+                <th key={t} scope="col" className="min-w-28 px-2 py-2 text-left align-bottom font-medium">{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {d.companies.map((co) => (
+              <tr key={co.id} className="border-b last:border-0">
+                <th scope="row" className="sticky left-0 bg-card px-3 py-2 text-left font-medium whitespace-nowrap">
+                  <Link href={wikiHref.entity(co.id)} className="hover:underline">{co.name}</Link>
+                </th>
+                {d.topics.map((t) => {
+                  const c = cell(co.id, t);
+                  const n = c ? Object.values(c.counts).reduce((a, b) => a + b, 0) : 0;
+                  return (
+                    <td key={t} className="px-2 py-1.5">
+                      {c && (
+                        <a href={`#${cellId(c)}`} className={`inline-block rounded border px-1.5 py-0.5 text-xs whitespace-nowrap ${stanceOf(c.stance).cls}`}
+                           title={Object.entries(c.counts).map(([s, k]) => `${stanceOf(s).label}: ${k}`).join(", ")}>
+                          {stanceOf(c.stance).label}{n > 1 ? ` (${n})` : ""}
+                        </a>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <section aria-labelledby="pos-list" className="space-y-3">
+        <h2 id="pos-list" className="text-sm font-semibold">The positions behind the matrix</h2>
+        {d.cells.map((c) => (
+          <div key={cellId(c)} id={cellId(c)} className="scroll-mt-24 rounded-lg border bg-card p-3">
+            <p className="mb-2 text-sm font-medium">{c.company} · <span className="text-muted-foreground">{c.topic}</span></p>
+            <ul className="space-y-2">
+              {c.positions.map((p) => (
+                <li key={p.id} className="text-sm">
+                  <span className={`mr-1.5 rounded border px-1.5 py-0.5 text-xs ${stanceOf(p.stance).cls}`}>{stanceOf(p.stance).label}</span>
+                  {p.statement}
+                  {p.quote && <blockquote className="mt-1 border-l-2 pl-2 text-xs text-muted-foreground italic">“{p.quote}”</blockquote>}
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {p.own_source ? "Own publication" : `Reported by ${p.publisher}`} · {fmtDate(p.published_at)}
+                    {p.url && (<> · <a href={p.url} target="_blank" rel="noreferrer" className="text-brand-strong hover:underline">{p.title ?? "source"}</a></>)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <p className="text-xs text-muted-foreground">{d.note}</p>
+      </section>
+    </div>
+  );
+}

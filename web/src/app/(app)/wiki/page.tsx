@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { GROUPS } from "@/components/graph/kinds";
 import { TYPE_LABEL } from "@/lib/wiki-links";
-import { BrowseAlerts, BrowseConsultations, BrowseDocuments, BrowseEntities, BrowseMarkets, BrowseSources, BrowseTopics, SearchResults } from "./browse";
+import { BrowseAlerts, BrowseCompare, BrowseStakeholders, BrowseConsultations, BrowseDocuments, BrowseEntities, BrowseMarkets, BrowseSources, BrowseTopics, SearchResults } from "./browse";
 
 export const metadata: Metadata = { title: "Wiki" };
 
@@ -15,6 +15,8 @@ const TABS = [
   { key: "entities", label: "Entities" },
   { key: "topics", label: "Topics" },
   { key: "markets", label: "Markets" },
+  { key: "compare", label: "BE vs neighbours" },
+  { key: "stakeholders", label: "Stakeholders" },
   { key: "consultations", label: "Consultations" },
   { key: "documents", label: "Documents" },
   { key: "alerts", label: "Alerts" },
@@ -59,6 +61,8 @@ export default async function WikiHome({ searchParams }: PageProps<"/wiki">) {
             {tab === "entities" && <BrowseEntities kind={kind} />}
             {tab === "topics" && <BrowseTopics />}
             {tab === "markets" && <BrowseMarkets />}
+            {tab === "compare" && <BrowseCompare market={str(sp.market)} />}
+            {tab === "stakeholders" && <BrowseStakeholders neutral={sp.neutral === "1"} />}
             {tab === "consultations" && <BrowseConsultations />}
             {tab === "documents" && <BrowseDocuments />}
             {tab === "alerts" && <BrowseAlerts />}

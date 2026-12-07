@@ -791,6 +791,56 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
             "note": "Days are UTC. Context items happened on the same day; that does not mean they caused anything."}
 
 
+COMPARE = {   # one market, the same metric per country; every series is a published source (no estimates)
+    "day_ahead": {"label": "Day-ahead price", "unit": "EUR/MWh",
+                  "series": {"BE": "gi_be_price_da", "NL": "gi_nl_price_da", "FR": "gi_fr_price_da",
+                             "DE": "gi_de_lu_price_da"}},
+    "afrr_up": {"label": "aFRR balancing energy price, up", "unit": "EUR/MWh",
+                "series": {c: f"entsoe_{c.lower()}_afrr_price_up" for c in ("BE", "NL", "FR", "DE", "AT")}},
+    "afrr_down": {"label": "aFRR balancing energy price, down", "unit": "EUR/MWh",
+                  "series": {c: f"entsoe_{c.lower()}_afrr_price_down" for c in ("BE", "NL", "FR", "DE", "AT")}},
+    "mfrr": {"label": "mFRR balancing energy price", "unit": "EUR/MWh",
+             "series": {c: f"entsoe_{c.lower()}_mfrr_price" for c in ("BE", "NL", "FR", "AT")}},
+    "net_position": {"label": "Core net position (JAO)", "unit": "MW", "no_gap": True,   # positions net to ~0
+                     "series": {c: f"jao_core_netpos_{c.lower()}" for c in ("BE", "NL", "FR", "DE")}},
+}
+
+
+@app.get("/markets/compare", tags=["markets"],
+         summary="Belgium vs its neighbours, per UTC day: mean, min and max of the same market in each country (day-"
+                 "ahead, aFRR up / down, mFRR, Core net position), Belgium's gap to the neighbours' mean, and the "
+                 "claim ids behind min / max. Only published values; days without data stay empty")
+def market_compare(market: str = "day_ahead", days: int = 14, user=Depends(require("read")), conn=Depends(db)):
+    if market not in COMPARE:
+        raise HTTPException(404, f"market must be one of: {', '.join(COMPARE)}")
+    spec = COMPARE[market]
+    keys = {k: c for c, k in spec["series"].items()}
+    meta = {r["key"]: r for r in conn.execute("""SELECT key, name, status, provider FROM market_series
+                                                  WHERE key = ANY(%s)""", (list(keys),)).fetchall()}
+    rows = conn.execute("""
+        SELECT series, day, points, complete, round(mean, 2) AS mean, min, max, min_claim_id, max_claim_id, source_ids
+        FROM market_daily_stats WHERE series = ANY(%(k)s) AND day > current_date - %(n)s::int
+        ORDER BY day DESC""", {"k": list(keys), "n": max(1, min(days, 90))}).fetchall()
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r["day"], {})[keys[r["series"]]] = {k: r[k] for k in r if k not in ("series", "day")}
+    out = []
+    for day in sorted(by_day, reverse=True):
+        c = by_day[day]
+        others = [v["mean"] for k, v in c.items() if k != "BE" and v["mean"] is not None]
+        gap = (round(float(c["BE"]["mean"]) - sum(map(float, others)) / len(others), 2)
+               if "BE" in c and c["BE"]["mean"] is not None and others and not spec.get("no_gap") else None)
+        out.append({"day": day, "countries": c, "be_minus_neighbours_mean": gap})
+    return {"market": market, "label": spec["label"], "unit": spec["unit"],
+            "countries": [{"country": c, "series": k, "name": meta.get(k, {}).get("name"),
+                           "status": meta.get(k, {}).get("status", "missing"), "provider": meta.get(k, {}).get("provider")}
+                          for c, k in spec["series"].items()],
+            "days": out, "markets": {k: v["label"] for k, v in COMPARE.items()},
+            "note": "Days are UTC. Each country's figure is that day's statistic of its own published series "
+                    "(ENTSO-E, Grid Intel <- Energy-Charts / Elia, JAO); aFRR is the quarter-hour mean of ENTSO-E's "
+                    "4-second prices. A gap is a difference, not a cause."}
+
+
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
          summary="Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | "
@@ -1558,6 +1608,41 @@ class CompanyWatchIn(BaseModel):
     timing: Literal["instant", "daily", "weekly"] = "instant"
 
 
+STANCE_ORDER = ("supports", "asks_for", "concerned", "opposes", "neutral")
+
+
+@app.get("/positions/matrix", tags=["companies"],
+         summary="Stakeholder matrix: organisation x topic -> stance, from verified positions (each with its exact "
+                 "quote and source). Neutral statements are left out unless include_neutral=true")
+def positions_matrix(include_neutral: bool = False, topic: str | None = None,
+                     user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute("""
+        SELECT id, company_id, company, coalesce(topic, 'Other') AS topic, stance, statement, quote, publisher, title,
+               url, published_at, chunk_id, source_id, lower(publisher) = lower(company) AS own_source
+        FROM approved_positions
+        WHERE (%(n)s OR stance <> 'neutral') AND (%(t)s::text IS NULL OR topic ILIKE '%%' || %(t)s || '%%')
+        ORDER BY published_at DESC NULLS LAST, id DESC""", {"n": include_neutral, "t": topic}).fetchall()
+    cells: dict = {}
+    for r in rows:
+        cell = cells.setdefault((r["company_id"], r["topic"]), {"company_id": r["company_id"], "company": r["company"],
+                                                               "topic": r["topic"], "counts": {}, "positions": []})
+        cell["counts"][r["stance"]] = cell["counts"].get(r["stance"], 0) + 1
+        cell["positions"].append(r)
+    for cell in cells.values():   # the stance said most often; ties go to the most recent statement's stance
+        top = max(cell["counts"].values())
+        cell["stance"] = next(p["stance"] for p in cell["positions"] if cell["counts"][p["stance"]] == top)
+    companies = sorted({(c["company_id"], c["company"]) for c in cells.values()}, key=lambda x: x[1].lower())
+    topic_n: dict = {}
+    for c in cells.values():
+        topic_n[c["topic"]] = topic_n.get(c["topic"], 0) + 1
+    topics = sorted(topic_n, key=lambda t: (-topic_n[t], t.lower()))
+    return {"companies": [{"id": i, "name": n} for i, n in companies], "topics": topics,
+            "cells": list(cells.values()), "stances": [s for s in STANCE_ORDER if include_neutral or s != "neutral"],
+            "positions": len(rows),
+            "note": "Each position was extracted from a document and checked against its exact quote. own_source: "
+                    "the organisation's own publication; otherwise reported by the publisher."}
+
+
 @app.get("/companies", tags=["companies"],
          summary="Tracked companies and public bodies (never people), with how many verified facts each has")
 def companies_list(user=Depends(require("read"))):
@@ -2260,6 +2345,53 @@ def overview(range: Literal["24h", "7d", "30d", "90d"] = "24h", day: str | None 
             if (majors or spikes or ranked) else None}
 
 
+# What else was true when an alert happened: published values and other alerts only, never a cause.
+CONTEXT_SERIES = (("gi_be_price_da", "Day-ahead price, Belgium"), ("gi_fr_price_da", "Day-ahead price, France"),
+                  ("gi_nl_price_da", "Day-ahead price, Netherlands"), ("gi_de_lu_price_da", "Day-ahead price, Germany-Luxembourg"),
+                  ("jao_core_netpos_be", "Core net position, Belgium (JAO)"),
+                  ("entsoe_be_afrr_price_up", "aFRR price up, Belgium (ENTSO-E, quarter-hour mean)"),
+                  ("entsoe_be_afrr_price_down", "aFRR price down, Belgium (ENTSO-E, quarter-hour mean)"),
+                  ("entsoe_be_mfrr_price", "mFRR price, Belgium (ENTSO-E)"),
+                  ("imbalance_price", "Imbalance price, Belgium (Elia)"),
+                  ("gi_be_wind_measured", "Wind generation measured, Belgium (Elia)"),
+                  ("gi_be_wind_forecast_da", "Wind forecast day-ahead, Belgium (Elia)"),
+                  ("gi_be_load_measured", "Load measured, Belgium (Elia)"))
+
+
+def _same_time_context(conn, c: dict) -> dict:
+    t = c.get("happened_from")
+    if not t:
+        return {"at": None, "values": [], "outages": [], "alerts": []}
+    q = datetime.fromtimestamp(t.timestamp() // 900 * 900, tz=timezone.utc)      # the quarter-hour of the alert
+    keys = [k for k, _ in CONTEXT_SERIES if k != c.get("predicate")]
+    vals = conn.execute("""
+        SELECT DISTINCT ON (predicate) id AS claim_id, source_id, predicate, value_num AS value, unit, happened_at
+        FROM approved_claims WHERE predicate = ANY(%(k)s) AND happened_at = %(q)s
+        ORDER BY predicate, learned_at DESC, id DESC""", {"k": keys, "q": q}).fetchall()
+    label = dict(CONTEXT_SERIES)
+    order = {k: i for i, (k, _) in enumerate(CONTEXT_SERIES)}
+    values = sorted([{**v, "label": label[v["predicate"]], "value": float(v["value"])} for v in vals],
+                    key=lambda v: order[v["predicate"]])
+    try:
+        outages = conn.execute("""
+            SELECT id, asset_name, fuel, bidding_zone, unavailable_mw, planned, starts_at, ends_at, publisher, url, source_id
+            FROM current_outages WHERE state <> 'cancelled' AND bidding_zone IN ('BE', 'FR', 'NL')
+              AND starts_at <= %(q)s AND (ends_at IS NULL OR ends_at > %(q)s)
+            ORDER BY planned, unavailable_mw DESC NULLS LAST LIMIT 6""", {"q": q}).fetchall()
+    except psycopg.Error:
+        conn.rollback()
+        outages = []
+    alerts = conn.execute("""
+        SELECT id, rule, severity, happened_from, title, summary FROM approved_changes
+        WHERE id <> %(id)s AND rule <> %(rule)s AND happened_from::date = %(d)s::date
+          AND rule NOT IN ('consultation_deadline', 'consultation_open')
+        ORDER BY CASE severity WHEN 'major' THEN 0 WHEN 'notable' THEN 1 ELSE 2 END, happened_from LIMIT 6""",
+                          {"id": c["id"], "rule": c["rule"], "d": q}).fetchall()
+    return {"at": q, "values": values, "outages": outages, "alerts": alerts,
+            "note": "What else was true in the same quarter-hour (values) and on the same UTC day (alerts), from "
+                    "approved sources. Context, not a cause: nothing here says why the alert happened."}
+
+
 @app.get("/changes/{cid}/panel", tags=["overview"],
          summary="One change for the detail panel: the change, numbers recomputed from its data, validation trail, related")
 def change_panel(cid: int, user=Depends(require("read")), conn=Depends(db)):
@@ -2311,4 +2443,5 @@ def change_panel(cid: int, user=Depends(require("read")), conn=Depends(db)):
           AND (subject = %(subject)s OR rule = %(rule)s)
         ORDER BY happened_from DESC LIMIT 6""",
         {"id": c["id"], "start": c["happened_from"], "end": end, "subject": c["subject"], "rule": c["rule"]}).fetchall()
+    c["context"] = _same_time_context(conn, c)
     return c

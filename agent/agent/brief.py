@@ -105,6 +105,8 @@ def _evidence(conn, row, seen: tools.Seen) -> str:
                 seen.claims.update(claim_ids)
                 return f"data | {summary} | cite old value as [claim:{claim_ids[0]}], new value as [claim:{peak[0]}]"
             return f"data | {summary} | cite {new:g} as [claim:{peak[0]}]"
+    if not source_ids:      # e.g. source_health alerts: about a source, not from one
+        return f"{summary} (no source document; do not cite it)"
     # averages (daily_move): the whole fetch is the source; the two averages are known values
     seen.sources.update(source_ids)
     seen.values.update(float(v) for v in (new, old) if v is not None)

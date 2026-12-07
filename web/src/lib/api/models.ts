@@ -568,6 +568,14 @@ export interface ChangePanel extends AlertRow {
   related: AlertRow[];
   /** the alert's bubble in the knowledge graph, if it has one */
   graph_entity: number | null;
+  /** what else was true in the same quarter-hour / UTC day, from approved sources: context, never a cause */
+  context?: {
+    at: string | null;
+    note?: string;
+    values: { claim_id: number; source_id: number; predicate: string; label: string; value: number; unit: string | null; happened_at: string }[];
+    outages: { id: number; asset_name: string; fuel: string | null; bidding_zone: string; unavailable_mw: number | null; planned: boolean; url: string | null }[];
+    alerts: { id: number; rule: string; severity: Severity; happened_from: string; title: string | null; summary: string | null }[];
+  };
 }
 
 // ------------------------------------------------------------------ companies (GET /companies/{cid}, /positions, /timeline)

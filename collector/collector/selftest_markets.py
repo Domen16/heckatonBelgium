@@ -47,8 +47,9 @@ r = conn.execute("""SELECT points, min, max, p50, p95, complete FROM market_dail
                     WHERE series = 'imbalance_price' AND day = '2026-12-04'""").fetchone()
 check("stats 4 Dec: 96 points, min -1000, max 500, median 311.1, p95 447.52",
       r and (r[0], float(r[1]), float(r[2]), float(r[3]), float(r[4]), r[5]) == (96, -1000, 500, 311.1, 447.52, True), r)
-bad = conn.execute("""SELECT count(*) FROM market_daily_stats WHERE NOT (min <= p05 AND p05 <= p25 AND p25 <= p50
-                      AND p50 <= p75 AND p75 <= p95 AND p95 <= max AND min <= mean AND mean <= max)""").fetchone()[0]
+# percentiles and mean are rounded to cents, min / max are not (Grid Intel capacities have 3+ decimals): 0.01 slack
+bad = conn.execute("""SELECT count(*) FROM market_daily_stats WHERE NOT (min - 0.01 <= p05 AND p05 <= p25 AND p25 <= p50
+                      AND p50 <= p75 AND p75 <= p95 AND p95 <= max + 0.01 AND min - 0.01 <= mean AND mean <= max + 0.01)""").fetchone()[0]
 check("every day: min <= p05 <= ... <= p95 <= max, mean in range", bad == 0, bad)
 f = conn.execute("""SELECT f.value, c.value_num FROM current_market_flags f JOIN claims c ON c.id = f.claim_ids[1]
                     WHERE f.flag IN ('high_anomaly', 'low_anomaly')""").fetchall()

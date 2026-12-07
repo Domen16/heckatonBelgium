@@ -483,6 +483,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The week's top energy news for Elia: stories (articles about the same event grouped), ranked by rules with their reasons, each with a verified one-line brief and its quote when one was written */
+        get: operations["news_list_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/grid-mix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Belgium per UTC day (ENTSO-E): demand, peak, day-ahead load forecast error, renewable / low-carbon / fossil shares, residual load, and each fuel's energy and share. Newest first. gen_minus_load_mwh is an estimate of the net position, not a measured flow */
+        get: operations["grid_mix_grid_mix_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/financials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verified company financial facts (results, guidance, investment plans, capital increases, bonds, dividends, ratings), newest first; each with its exact quote, value and period as written */
+        get: operations["financials_list_financials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/technology": {
         parameters: {
             query?: never;
@@ -551,6 +602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/markets/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Belgium vs its neighbours, per UTC day: mean, min and max of the same market in each country (day-ahead, aFRR up / down, mFRR, Core net position), Belgium's gap to the neighbours' mean, and the claim ids behind min / max. Only published values; days without data stay empty */
+        get: operations["market_compare_markets_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/intel/cards": {
         parameters: {
             query?: never;
@@ -558,7 +626,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Simple cards in one format: market | regulatory | companies | infrastructure | technology | outages | summary. Each has a title, a headline number or trend, short text, sources with dates, a status (verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, companies and products */
+        /** Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | technology | outages | summary. Each has a title, a headline number or trend, short text, sources with dates, a status (verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, companies and products */
         get: operations["intel_cards_intel_cards_get"];
         put?: never;
         post?: never;
@@ -772,6 +840,51 @@ export interface paths {
          *     products: comma list (aFRR,mFRR,...): keep lines that touch a bubble linked to one of those products.
          */
         get: operations["graph_neighbourhood_graph_neighbourhood_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole graph as topic clusters: entities (not documents) with their topics, and the links worth drawing
+         * @description Documents are folded away: they become the evidence of links, not bubbles. An entity's topics are the topics
+         *     of the documents its verified lines came from (child topics rolled up to their parent); its cluster is the most
+         *     frequent one. Links: every direct verified line between two entities (kind 'fact'), plus pairs named together in
+         *     at least MAP_MIN_SHARED_DOCS documents (kind 'shared_documents'). No model is used.
+         */
+        get: operations["graph_map_graph_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Why two entities are connected: the shortest chain between them and every verified line on it, oldest first
+         * @description Breadth-first over every verified line (documents included, so 'both named in the same CREG decision' counts
+         *     as a step). Each hop lists all lines between its two ends, with quote, date and source. `timeline` is the same
+         *     lines in date order: the connected events. No model is used; the Ask screen can tell the story from these.
+         */
+        get: operations["graph_path_graph_path_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -995,6 +1108,23 @@ export interface paths {
         put?: never;
         /** Create (or update) a user from a role pack, with the pack's watches (admins) */
         post: operations["onboard_user_users_onboard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stakeholder matrix: organisation x topic -> stance, from verified positions (each with its exact quote and source). Neutral statements are left out unless include_neutral=true */
+        get: operations["positions_matrix_positions_matrix_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2620,6 +2750,113 @@ export interface operations {
             };
         };
     };
+    news_list_news_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                verified_only?: boolean;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grid_mix_grid_mix_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                day?: string | null;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    financials_list_financials_get: {
+        parameters: {
+            query?: {
+                company?: string | null;
+                metric?: ("revenue" | "ebitda" | "ebit" | "net_profit" | "capex" | "investment_programme" | "rab" | "net_debt" | "dividend" | "capital_increase" | "bond_issue" | "loan" | "credit_rating" | "acquisition" | "regulated_return") | null;
+                status?: ("reported" | "guidance" | "plan" | "transaction") | null;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     technology_list_technology_get: {
         parameters: {
             query?: never;
@@ -2760,10 +2997,45 @@ export interface operations {
             };
         };
     };
+    market_compare_markets_compare_get: {
+        parameters: {
+            query?: {
+                market?: string;
+                days?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     intel_cards_intel_cards_get: {
         parameters: {
             query?: {
-                category?: ("market" | "regulatory" | "companies" | "infrastructure" | "technology" | "outages" | "summary") | null;
+                category?: ("market" | "gridmix" | "news" | "regulatory" | "companies" | "financial" | "infrastructure" | "technology" | "outages" | "summary") | null;
                 mine?: boolean;
                 limit?: number;
             };
@@ -3176,6 +3448,74 @@ export interface operations {
                 as_of?: string | null;
                 products?: string | null;
                 limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_map_graph_map_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_path_graph_path_get: {
+        parameters: {
+            query: {
+                a: number;
+                b: number;
+                max_hops?: number;
             };
             header?: {
                 /** @description Bearer <token from POST /login> */
@@ -3636,6 +3976,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    positions_matrix_positions_matrix_get: {
+        parameters: {
+            query?: {
+                include_neutral?: boolean;
+                topic?: string | null;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
