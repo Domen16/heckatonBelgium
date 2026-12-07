@@ -393,6 +393,46 @@ def topic_decision(conn, p: dict) -> list[Change]:
                           "decision") for r in rows]
 
 
+# ------------------------------------------------------------------ Grid mix agent
+def grid_mix(conn, p: dict) -> list[Change]:
+    """Per complete UTC day of the last N days (Belgium, ENTSO-E; computed in the grid_day view):
+    the renewable share at its highest / lowest of the trailing window (notable; needs 7 earlier complete days),
+    and a day-ahead load forecast that missed by forecast_notable_pct or more on average (notable; major from
+    forecast_major_pct)."""
+    rows = conn.execute("""SELECT day, renewable_share_pct, forecast_mape_pct, forecast_bias_mw, load_peak_mw,
+                                  low_carbon_share_pct, source_ids FROM grid_day WHERE complete ORDER BY day""").fetchall()
+    since = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=p.get("days", 7))
+    win, out = p.get("window_days", 30), []
+    for i, (day, ren, mape, bias, peak, lowc, sids) in enumerate(rows):
+        if day < since:
+            continue
+        at = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
+        before = [float(r[1]) for r in rows[max(0, i - win):i] if r[1] is not None and (day - r[0]).days <= win]
+        if ren is not None and len(before) >= 7 and (float(ren) > max(before) or float(ren) < min(before)):
+            hi = float(ren) > max(before)
+            out.append(Change(
+                "grid_mix", "notable", "Belgium generation mix", "renewable_share", at,
+                f"Belgium {day}: renewable share {float(ren):g}% of generation, the {'highest' if hi else 'lowest'} "
+                f"of the last {len(before) + 1} complete days (previous range {min(before):g}% to {max(before):g}%; "
+                f"low-carbon {float(lowc):g}%). Computed from ENTSO-E values.",
+                f"grid_mix:{day}:renewable_{'high' if hi else 'low'}", happened_to=at + dt.timedelta(days=1),
+                new_value=float(ren), unit="%", source_ids=list(sids or []), publisher="ENTSO-E",
+                title=f"Renewable share {'high' if hi else 'low'}: {float(ren):g}%",
+                baseline={"window_min": min(before), "window_max": max(before), "days": len(before),
+                          "topics": ["generation"]}))
+        if mape is not None and float(mape) >= p.get("forecast_notable_pct", 5):
+            sev = "major" if float(mape) >= p.get("forecast_major_pct", 10) else "notable"
+            out.append(Change(
+                "grid_mix", sev, "Belgium load forecast", "load_forecast_error", at,
+                f"Belgium {day}: the day-ahead load forecast was off by {float(mape):g}% on average (bias "
+                f"{float(bias):+g} MW, positive = forecast too high); load peaked at {float(peak):,.0f} MW. "
+                "Computed from ENTSO-E values.",
+                f"grid_mix:{day}:forecast_error", happened_to=at + dt.timedelta(days=1), new_value=float(mape),
+                unit="%", source_ids=list(sids or []), publisher="ENTSO-E",
+                title=f"Load forecast off by {float(mape):g}%", baseline={"bias_mw": float(bias), "topics": ["demand"]}))
+    return out
+
+
 # ------------------------------------------------------------------ Financial agent
 FIN_MAJOR = {"capital_increase", "bond_issue", "credit_rating"}
 
@@ -814,6 +854,7 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
          "outage_new": outage_new, "outage_update": outage_update, "gridintel_event": gridintel_event,
          "tech_signal": tech_signal, "financial_fact": financial_fact,
+         "grid_mix": grid_mix,
          "consultation_open": consultation_open, "consultation_deadline": consultation_deadline}
 
 

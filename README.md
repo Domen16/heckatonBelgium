@@ -29,6 +29,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Outages agent (REMIT unavailability): `outage_events` (every message version), `GET /outages`, Outages tab, alerts, Ask tool, market context, company timeline | built (2026-12-06), $0; Elia source 46 PROPOSED (waits for Domen); ENTSO-E slot waits for the token; Nord Pool UMM and EEX not used (terms) |
 | Technology agent: storage, hydrogen, offshore wind / HVDC, solar, electrification, grid tech, nuclear; verified signals (milestone, capacity, cost, policy, innovation), Technology tab, `tech_signal` alerts, Ask tool, `GET /technology*` | built (2026-12-07); first run: 95 documents, 69 verified signals, about $0.0005 per document; self-test 47/47 |
 | Financial agent: company results, guidance, capex and investment programmes, RAB, net debt, dividends, capital increases, bonds, ratings, deals; Financial tab, `financial_fact` alerts, Ask tool `company_financials`, `GET /financials`; collector reads a release's PDF (`follow_pdf`) | built (2026-12-07); waits for the Elia Group investor newsroom (source 72, proposed). Dry run on 2 real Elia releases: 5 facts verified, 0 wrong facts passed; self-test 31/31 |
+| Grid mix agent: Belgium's generation per fuel and demand from ENTSO-E; per day energy and share per fuel, renewable / low-carbon / fossil shares, load peak, day-ahead forecast error, residual load; `grid_mix` alerts, Generation & demand cards, Ask tool `generation_mix`, `GET /grid-mix` | built (2026-12-07); waits for source 76 (proposed). Dry run: 458 values per day; self-test 36/36 on 3 real days, every number checked against an independent computation; $0 |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank), 42 (TED), 46 (Elia outages), 30 (regelleistung.net) and 32 (smartEn) |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2) |
 
@@ -963,8 +964,8 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Knowledge Graph | graph + resolver | built |
 | Reporting | briefer (digests) + intel cards | built |
 | Energy: outages | Outages agent (Elia ods202/ods203; ENTSO-E slot) | built; waits for approval of source 46 |
-| Energy: generation mix | needs ENTSO-E (token in the vault) | future |
-| Demand | needs ENTSO-E load / Elia load datasets | future |
+| Energy: generation mix | Grid mix agent (ENTSO-E A75 per fuel; shares, low-carbon, residual load) | built (2026-12-07); waits for approval of source 76 |
+| Demand | Grid mix agent (ENTSO-E A65 actual load and day-ahead forecast; peak, forecast error) | built (2026-12-07); waits for approval of source 76 |
 | Technology (storage, hydrogen, HVDC) | Technology agent (7 technologies as topics; verified signals from news and regulator documents) | built (2026-12-07) |
 | Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source is proposed |
 | Geopolitical | needs approved news / policy sources | future |
@@ -1060,6 +1061,68 @@ docker compose run --rm agent technology overview
 docker compose run --rm agent technology list hydrogen --region BE
 docker compose run --rm --entrypoint python agent -m agent.selftest_technology   # 47 checks, $0
 ```
+
+## Grid mix agent: what produced Belgium's power, and how much was used (Domen, 2026-12-07)
+
+**Why:** what Belgium's power comes from changes Elia's day. Low wind with high gas means a different grid from a
+sunny, windy day. How well demand was forecast shows up in balancing. The Markets agent already flags unusual days
+per series; this agent adds the **mix** and **demand** across series.
+
+**Source:** `scripts/propose_generation_sources.sql`, source 76, **proposed**; Domen approves it, four-eyes. It
+reuses the ENTSO-E adapter (`collector/collector/entsoe.py`), and the token is never stored.
+- A75/A16: actual generation per fuel for Belgium. **Hourly** for BE.
+- A65/A16: actual total load, quarter-hourly.
+- A65/A01: day-ahead load forecast, quarter-hourly.
+- Pumping and battery charging arrive as consumption (`outBiddingZone`) and are kept apart, never counted as
+  generation. For this the adapter now also reads the bidding-zone fields (an additive change).
+- Pumped storage only has points in the hours it ran.
+
+**What is computed** (migration 41, SQL views, so alerts, cards, Ask and the API show the same numbers; plain code,
+no model, $0):
+- `grid_mix_daily`: per UTC day and fuel, energy (mean MW × hours covered) and mean / max MW.
+- `grid_day`: per UTC day:
+  - load (MWh, peak and when, minimum)
+  - day-ahead forecast error: the mean absolute % and the bias
+  - renewable share: wind, solar, biomass, hydro run-of-river
+  - low-carbon share: renewable + nuclear
+  - fossil share: gas, coal, oil
+  - residual load: hourly load − wind − solar
+  - `gen_minus_load_mwh`: an **estimate** of the net position, never presented as a measured flow
+  - `complete`: at least 90 quarter-hours of load and 22 hours of nuclear
+- Waste, "other", pumped storage and batteries count in total generation, but in none of the three groups.
+
+**Where it shows:**
+- `GET /grid-mix?days=7`
+- `GET /intel/cards?category=gridmix`: one card per complete day. Notable when the forecast missed by 5% or more,
+  major from 10%.
+- The `grid_mix` change rule:
+  - the renewable share at its highest or lowest of the last 30 complete days (needs 7 earlier days);
+  - a forecast miss of 5% or more.
+- The watch template `grid_mix`, which also includes the Markets agent's `market_anomaly` for these series. An
+  unusual nuclear or wind day is flagged there for free.
+- The Ask tool `generation_mix` (router intent "gridmix").
+- `python -m agent gridmix [DAY] [--days N]`.
+- **No new daily step:** the collect step fetches the source, the Markets agent judges the series, and detect raises
+  the alerts.
+
+**Tested before approval, nothing stored:**
+- The dry run gives 458 values for 6 Dec.
+- `agent/agent/fixtures/entsoe_be_3days.json` holds 3 real days (4–6 Dec, 1,372 values), fetched by the adapter's
+  own code.
+- `selftest_gridmix` (36 checks) rebuilds the views as temporary views over that fixture. It checks every number
+  against an independent Python computation: energy per fuel, shares adding up to 100%, renewable / low-carbon, load
+  and peak, forecast error, residual peak, pumping not counted, incomplete days, the Ask tool, routing and cards.
+- On 6 Dec Belgium was 30.1% low-carbon: gas 61.8%, nuclear 26%. The load peaked at 10,937 MW, and the day-ahead
+  forecast was off by 2.69% on average.
+- The alert rule was run on the same fixture. At 5% it gives no alert (the forecast was 2.5–2.7% off); with a test
+  threshold of 2%, it gave the two expected alerts.
+
+**Known limits:**
+- Days are UTC days, like the rest of the Markets data, not Belgian local days.
+- Cross-border flows are not collected yet, so the net position is only an estimate.
+- No installed capacity yet (A68), so there are no "% of capacity" figures.
+- It is not on the Agents page yet; the Markets agent is not either. Its work shows as the collector and detector
+  runs.
 
 ## Financial agent: company results, guidance and capital moves (Domen, 2026-12-07)
 

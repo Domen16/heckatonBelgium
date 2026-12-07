@@ -25,6 +25,9 @@ INTENTS = {
     "why":      (["search_documents", "graph_lookup"], "why something happened; causes; explanations"),
     "documents": (["search_documents"], "what a regulator or document says"),
     "outage":   (["outages_active", "market_stats"], "outages, unavailable units or grid elements, forced / planned"),
+    "gridmix":  (["generation_mix", "market_stats"],
+                 "Belgium's generation mix per fuel (nuclear, gas, wind, solar ...), demand / load, load forecast "
+                 "error, residual load, renewable and low-carbon shares"),
     "financial": (["company_financials", "company_positions"],
                   "company results, revenue, EBITDA, profit, capex, investment plans, dividends, capital increases, "
                   "bonds, ratings, guidance"),
@@ -53,6 +56,10 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
     ("why", W(r"why", r"cause\w*", r"reason\w*", r"explain\w*", r"because", r"due to", r"what changed")),
     ("outage", W(r"outages?", r"unavailab\w*", r"forced", r"tripp?ed", r"UMMs?", r"urgent market messages?",
                  r"maintenance", r"offline", r"down for")),
+    ("gridmix", W(r"generation mix", r"(?:energy|electricity|power|production|fuel) mix", r"mix",
+                  r"generat(?:ed|ion|ing)", r"produc(?:ed|tion)", r"output", r"demand", r"(?:total |grid |peak )?load",
+                  r"consumption", r"consumed", r"load forecast", r"residual load", r"low-carbon", r"renewable share",
+                  r"share of (?:wind|solar|nuclear|gas|renewables?)", r"how much (?:wind|solar|nuclear|gas)")),
     ("financial", W(r"revenues?", r"turnover", r"EBITDA", r"EBIT", r"net (?:profit|income|result)", r"profits?",
                     r"earnings", r"capex", r"capital expenditure", r"investment (?:programme|program|plan)",
                     r"regulated asset base", r"RAB", r"net debt", r"dividends?", r"capital increase", r"rights issue",
@@ -68,11 +75,13 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
                     r"study", r"paper", r"news")),
 ]
 DATA_WORDS = W(r"price\w*", r"imbalance", r"EUR/MWh", r"MW", r"system imbalance", r"activation", r"load",
-               r"wind", r"solar", r"generation", r"nuclear", r"gas", r"flows?", r"day-ahead", r"FCR")
+               r"wind", r"solar", r"generation", r"nuclear", r"gas", r"flows?", r"day-ahead", r"FCR",
+               r"aFRR", r"mFRR", r"balancing", r"net position", r"PICASSO", r"MARI")
 ELSEWHERE = W(r"German\w*", r"Germany", r"Netherlands", r"Dutch", r"France", r"French", r"NL", r"DE", r"FR",
               r"Austria\w*", r"Spain", r"Spanish", r"Ital\w+", r"UK", r"British", r"Nordic")
 NOTE_ELSEWHERE = ("The market data covers Belgium, plus (via Grid Intel, gi_* metrics) day-ahead prices for NL, FR and "
-                  "DE-LU and their generation and unavailable capacity per fuel. This question is about another "
+                  "DE-LU and their generation and unavailable capacity per fuel, (entsoe_* metrics) aFRR and mFRR "
+                  "balancing energy prices for BE, NL, FR, DE and AT, and (jao_* metrics) Core net positions. This question is about another "
                   "country or market: use only metrics for that country; if no tool returns data for it, say you do "
                   "not have that data; never give Belgian values instead.")
 

@@ -17,9 +17,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-CATEGORIES = ("market", "regulatory", "companies", "financial", "infrastructure", "technology", "outages", "summary")
+CATEGORIES = ("market", "gridmix", "regulatory", "companies", "financial", "infrastructure", "technology", "outages",
+              "summary")
 LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
-          "financial": "Financial",
+          "financial": "Financial", "gridmix": "Generation & demand",
           "technology": "Technology",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
 NOTES = {"infrastructure": "Empty until the TED source is approved. Only grid tenders are shown (grid operators, or grid equipment as the main CPV); corrected notices are merged.",
@@ -283,6 +284,32 @@ def outages(conn, limit: int = 50) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- generation mix and demand
+def gridmix(conn, limit: int = 7) -> list[dict]:
+    """One card per recent complete UTC day: the mix, demand and how good the load forecast was (ENTSO-E).
+    Notable when the forecast missed by 5% or more on average (major from 10%); info otherwise."""
+    from . import gridmix as gm
+    out = []
+    for d in gm.days(conn, limit, complete_only=True):
+        fs = gm.fuels(conn, d["day"])
+        mape = d["forecast_mape_pct"] or 0
+        sev = "major" if mape >= 10 else "notable" if mape >= 5 else "info"
+        top = ", ".join(f"{f['name']} {f['share_pct']:g}%" for f in fs if f["share_pct"])
+        out.append({"id": f"gridmix:day:{d['day']}", "category": "gridmix", "kind": "grid_day",
+                    "title": f"Belgium's electricity on {d['day']:%a %d %b} (UTC day)",
+                    "headline": f"{d['low_carbon_share_pct']:g}% low-carbon", "trend": None,
+                    "text": (f"Generation: {top}. Load peaked at {d['load_peak_mw']:,.0f} MW; the day-ahead forecast "
+                             f"was off by {mape:g}% on average. Generation minus load: "
+                             f"{d['gen_minus_load_mwh']:,.0f} MWh (estimate, not a measured flow)."),
+                    "sources": _sources(conn, d["source_ids"]),
+                    "happened_at": d["load_peak_at"], "status": "verified", "severity": sev,
+                    "tags": {"topics": ["generation", "demand"], "companies": [], "products": []},
+                    "ask_prompt": f"What was Belgium's generation mix and demand on {d['day']}?",
+                    "ref": {"day": str(d["day"]), "fuels": {f["fuel"]: f["share_pct"] for f in fs},
+                            "renewable_share_pct": d["renewable_share_pct"], "forecast_mape_pct": mape}})
+    return out
+
+
 # ---------------------------------------------------------------- financial
 FIN_WORDS = {"revenue": "Revenue", "ebitda": "EBITDA", "ebit": "EBIT", "net_profit": "Net profit", "capex": "Capex",
              "investment_programme": "Investment programme", "rab": "Regulated asset base", "net_debt": "Net debt",
@@ -354,7 +381,8 @@ def technology(conn, limit: int = 50) -> list[dict]:
 def summary(conn, limit: int = 12) -> list[dict]:
     """The most important cards of the 4 categories, then the latest estimates (clearly labelled)."""
     picks = []
-    for cat in ("market", "regulatory", "companies", "financial", "infrastructure", "technology", "outages"):
+    for cat in ("market", "gridmix", "regulatory", "companies", "financial", "infrastructure", "technology",
+                "outages"):
         cs = BUILDERS[cat](conn, 30)
         cs.sort(key=lambda c: (SEV.get(c["severity"], 3), -(c["happened_at"].timestamp() if c["happened_at"] else 0)))
         picks += cs[:3]
@@ -379,7 +407,8 @@ def summary(conn, limit: int = 12) -> list[dict]:
 
 
 BUILDERS = {"market": market, "regulatory": regulatory, "companies": companies, "infrastructure": infrastructure,
-            "technology": technology, "financial": financial, "outages": outages, "summary": summary}
+            "technology": technology, "financial": financial, "gridmix": gridmix, "outages": outages,
+            "summary": summary}
 
 
 def cards(conn, category: str | None = None, limit: int = 50, tags: dict | None = None) -> list[dict]:

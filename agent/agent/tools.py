@@ -299,6 +299,24 @@ def outages_active(cur, a: dict):
     return cur
 
 
+def generation_mix(cur, a: dict):
+    """Belgium per UTC day (ENTSO-E): demand, forecast error, each fuel's energy and share, residual load."""
+    cur.execute("""
+      SELECT d.day, d.complete, d.load_mwh, d.load_peak_mw, d.load_peak_at, d.load_min_mw, d.forecast_mape_pct,
+             d.forecast_bias_mw, d.gen_mwh, d.renewable_share_pct, d.low_carbon_share_pct, d.fossil_share_pct,
+             d.residual_peak_mw, d.residual_min_mw, d.gen_minus_load_mwh, d.source_ids,
+             (SELECT string_agg(m.fuel || ' ' || round(m.energy_mwh) || ' MWh (' ||
+                                round(100 * m.energy_mwh / nullif(d.gen_mwh, 0), 1) || '%%), mean ' ||
+                                round(m.mean_mw) || ' MW, max ' || round(m.max_mw) || ' MW', '; '
+                                ORDER BY m.energy_mwh DESC)
+              FROM grid_mix_daily m WHERE m.day = d.day) AS fuels
+      FROM grid_day d
+      WHERE d.day BETWEEN coalesce(%(f)s::date, (SELECT max(day) FROM grid_day WHERE complete) - 6)
+                      AND coalesce(%(t)s::date, %(f)s::date, (SELECT max(day) FROM grid_day))
+      ORDER BY d.day LIMIT 14""", {"f": a.get("date_from") or a.get("day"), "t": a.get("date_to") or a.get("day")})
+    return cur
+
+
 def company_financials(cur, a: dict):
     """Verified company financial facts (results, guidance, plans, capital increases, bonds, ratings), newest first."""
     cur.execute("""
@@ -366,7 +384,8 @@ RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
            "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
            "outages_active": outages_active, "technology_signals": technology_signals,
-           "consultations": consultations, "company_financials": company_financials}
+           "consultations": consultations, "company_financials": company_financials,
+           "generation_mix": generation_mix}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES, "description": PREDICATE_HELP},
@@ -479,6 +498,18 @@ SCHEMAS = [
             "company": {"type": "string", "description": "company name, e.g. Eustream, Elia, Fluxys Belgium"},
             "topic": {"type": "string", "description": "optional: tariffs, aFRR, balancing, REMIT, flexibility ..."}},
             "required": ["company"]}}},
+    {"type": "function", "function": {
+        "name": "generation_mix",
+        "description": ("Belgium's electricity per UTC day, from ENTSO-E: what produced it (energy in MWh and share "
+                        "of each fuel: nuclear, gas, wind onshore / offshore, solar, biomass, ...), the renewable, "
+                        "low-carbon and fossil shares, total load (energy, peak and when), the day-ahead load "
+                        "forecast error (mean absolute % and bias), residual load (load - wind - solar). "
+                        "gen_minus_load_mwh is an ESTIMATE of the net position, not a measured flow: say so. "
+                        "Cite each day as its [source:ID]. Default: the last 7 days."),
+        "parameters": {"type": "object", "properties": {
+            "day": {"type": "string", "description": "one UTC day, YYYY-MM-DD"},
+            "date_from": {"type": "string", "description": "YYYY-MM-DD"},
+            "date_to": {"type": "string", "description": "YYYY-MM-DD"}}, "required": []}}},
     {"type": "function", "function": {
         "name": "company_financials",
         "description": ("Verified company financial facts from approved company releases and news: revenue, EBITDA, "
@@ -605,6 +636,16 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "topic_timeline":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
                                          f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "generation_mix":
+        txt = (f"Belgium UTC day {r['day']} ({'complete' if r['complete'] else 'INCOMPLETE data'}), ENTSO-E: "
+               f"total load {r['load_mwh']} MWh, peak {r['load_peak_mw']} MW at {_hm(r['load_peak_at'])}, "
+               f"minimum {r['load_min_mw']} MW; day-ahead forecast mean absolute error {r['forecast_mape_pct']}%, "
+               f"bias {r['forecast_bias_mw']} MW (positive = forecast too high); generation {r['gen_mwh']} MWh: "
+               f"renewable {r['renewable_share_pct']}%, low-carbon {r['low_carbon_share_pct']}%, fossil "
+               f"{r['fossil_share_pct']}%; per fuel: {r['fuels']}; residual load (load - wind - solar) "
+               f"{r['residual_min_mw']} to {r['residual_peak_mw']} MW; generation minus load "
+               f"{r['gen_minus_load_mwh']} MWh (ESTIMATE of the net position, not a measured flow)")
+        return [(f"source:{s}", txt) for s in (r["source_ids"] or [])[:3]]
     if name == "company_financials":
         val = r.get("value") or r.get("value_text") or ""
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "

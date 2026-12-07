@@ -36,8 +36,9 @@ LICENCE = "ENTSO-E Transparency Platform terms (attribution required: 'Source: E
 STEP = {"PT4S": dt.timedelta(seconds=4), "PT1M": dt.timedelta(minutes=1), "PT15M": dt.timedelta(minutes=15),
         "PT30M": dt.timedelta(minutes=30), "PT60M": dt.timedelta(hours=1), "P1D": dt.timedelta(days=1)}
 FIELDS = ("businessType", "flowDirection.direction", "MktPSRType/psrType", "in_Domain.mRID", "out_Domain.mRID",
-          "controlArea_Domain.mRID", "area_Domain.mRID")
-MATCH_ALIAS = {"flowDirection": "flowDirection.direction", "psrType": "MktPSRType/psrType"}
+          "controlArea_Domain.mRID", "area_Domain.mRID", "inBiddingZone_Domain.mRID", "outBiddingZone_Domain.mRID")
+MATCH_ALIAS = {"flowDirection": "flowDirection.direction", "psrType": "MktPSRType/psrType",
+               "inBiddingZone": "inBiddingZone_Domain.mRID", "outBiddingZone": "outBiddingZone_Domain.mRID"}
 
 
 class NoData(Exception):

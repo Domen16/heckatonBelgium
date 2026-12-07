@@ -10,6 +10,7 @@
   python -m agent topics classify|events|run|timeline|upcoming|list   the Topics agent
   python -m agent technology classify|signals|run|list|overview       the Technology agent
   python -m agent financials extract|run|list|dry-run                 the Financial agent
+  python -m agent gridmix [DAY] [--days N]                            the Grid mix agent (generation, demand)
   python -m agent chat --channel whatsapp --from +32470000001 "question"   as if asked in a chat app
 
 Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
@@ -71,6 +72,8 @@ Rules:
 - For technology developments (storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, grid technology,
   nuclear: projects, capacities, costs, targets, pilots), use technology_signals (cite each as its [doc:ID]; copy
   value, unit and date as in the row; say which publisher reported it).
+- For Belgium's generation mix, demand, load forecast error or residual load, use generation_mix (cite each day as
+  its [source:ID]; copy numbers exactly; generation minus load is an estimate, never a measured flow).
 - For company financials (revenue, EBITDA, net profit, capex, investment programme, RAB, net debt, dividend,
   capital increase, bonds, ratings, guidance), use company_financials (cite each as its [doc:ID]; copy value, unit
   and period exactly as in the row; say whether it is reported or guidance).
@@ -266,7 +269,7 @@ def usage(conn) -> int:
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
                                                    "resolve", "chat", "companies", "positions", "topics",
-                                                   "technology", "financials"):
+                                                   "technology", "financials", "gridmix"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -278,6 +281,9 @@ def main() -> int:
     if sys.argv[1] == "topics":                   # the Topics agent: topics per document, dated events
         from . import topics
         return topics.main(sys.argv[2:])
+    if sys.argv[1] == "gridmix":                  # the Grid mix agent: generation per fuel and demand ($0)
+        from . import gridmix
+        return gridmix.main(sys.argv[2:])
     if sys.argv[1] == "financials":               # the Financial agent: company financial facts
         from . import financials
         return financials.main(sys.argv[2:])

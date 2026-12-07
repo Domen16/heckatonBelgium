@@ -23,7 +23,7 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from argparse import Namespace
 from typing import Literal
 
@@ -617,6 +617,26 @@ def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), co
                         {"k": k, "n": max(1, min(limit, 500))}).fetchall()
 
 
+# ------------------------------------------------------------------ Grid mix agent (migration 41, read-only)
+@app.get("/grid-mix", tags=["grid-mix"],
+         summary="Belgium per UTC day (ENTSO-E): demand, peak, day-ahead load forecast error, renewable / low-carbon / "
+                 "fossil shares, residual load, and each fuel's energy and share. Newest first. gen_minus_load_mwh is "
+                 "an estimate of the net position, not a measured flow")
+def grid_mix(days: int = 7, day: date | None = None, user=Depends(require("read")), conn=Depends(db)):
+    from agent import gridmix as gm
+    with _llm_conn() as c:
+        out = gm.days(c, max(1, min(days, 90)), day=day)
+        for d in out:
+            d["fuels"] = gm.fuels(c, d["day"])
+        feed = c.execute("""SELECT count(*) FROM market_series WHERE provider = 'entsoe'
+                            AND key LIKE 'entsoe\_be\_gen\_%%'""").fetchone()[0]
+    return {"count": len(out), "days": out,
+            "note": None if out else ("No data yet: the source 'ENTSO-E generation per fuel and total load (BE)' is "
+                                      "proposed; it is collected once Domen approves it." if not feed else
+                                      "No complete day collected yet."),
+            "licence": "Source: ENTSO-E Transparency Platform"}
+
+
 # ------------------------------------------------------------------ Financial agent (migration 40, read-only)
 FIN_COLS = """id, company, company_id, metric, status, value, unit, value_text, period, title, quote, source_id, chunk_id,
               publisher, document, url, published_at, learned_at"""
@@ -700,16 +720,19 @@ def markets(user=Depends(require("read")), conn=Depends(db)):
     rows = conn.execute("""SELECT key, name, description, provider, dataset, unit, registry_id, status, status_note,
                                   products, topic_key, frequency FROM market_series
                            ORDER BY status = 'active' DESC, provider, key""").fetchall()
+    # One query per kind, not two per series: the stats views aggregate on every read (was ~13 s, now well under 1 s).
+    # World Bank Pink Sheet series are monthly (one value per month); the rest are summarised per UTC day.
+    daily = {r.pop("series"): r for r in conn.execute("""
+        SELECT DISTINCT ON (series) series, day, points, min, max, mean, p50, complete FROM market_daily_stats
+        ORDER BY series, day DESC""").fetchall()}
+    monthly = {r.pop("series"): r for r in conn.execute("""
+        SELECT DISTINCT ON (series) series, month, value, change_pct, yoy_pct, min_12m, max_12m
+        FROM market_monthly_stats ORDER BY series, month DESC""").fetchall()}
+    flags = {r["series"]: r["n"] for r in conn.execute("""
+        SELECT series, count(*) AS n FROM current_market_flags WHERE day >= current_date - 30 GROUP BY 1""")}
     for r in rows:
-        if r["frequency"] == "month":       # World Bank Pink Sheet: one value per month
-            r["latest"] = conn.execute("""SELECT month, value, change_pct, yoy_pct, min_12m, max_12m
-                                          FROM market_monthly_stats WHERE series = %s ORDER BY month DESC LIMIT 1""",
-                                       (r["key"],)).fetchone()
-        else:
-            r["latest"] = conn.execute("""SELECT day, points, min, max, mean, p50, complete FROM market_daily_stats
-                                          WHERE series = %s ORDER BY day DESC LIMIT 1""", (r["key"],)).fetchone()
-        r["flags_30d"] = conn.execute("""SELECT count(*) AS n FROM current_market_flags
-                                         WHERE series = %s AND day >= current_date - 30""", (r["key"],)).fetchone()["n"]
+        r["latest"] = (monthly if r["frequency"] == "month" else daily).get(r["key"])
+        r["flags_30d"] = flags.get(r["key"], 0)
     return rows
 
 
@@ -756,13 +779,14 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
 
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
-         summary="Simple cards in one format: market | regulatory | companies | financial | infrastructure | "
+         summary="Simple cards in one format: market | gridmix | regulatory | companies | financial | infrastructure | "
                  "technology | "
                  "outages | summary. "
                  "Each has a title, a headline number or trend, short text, sources with dates, a status "
                  "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
                  "companies and products")
-def intel_cards(category: Literal["market", "regulatory", "companies", "financial", "infrastructure", "technology",
+def intel_cards(category: Literal["market", "gridmix", "regulatory", "companies", "financial", "infrastructure",
+                                  "technology",
                                   "outages", "summary"]
                 | None = None,
                 mine: bool = False, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
