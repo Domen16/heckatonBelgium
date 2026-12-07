@@ -393,6 +393,28 @@ def topic_decision(conn, p: dict) -> list[Change]:
                           "decision") for r in rows]
 
 
+# ------------------------------------------------------------------ News agent
+def news_story(conn, p: dict) -> list[Change]:
+    """A top news story with a verified brief (the current ranking, score >= min_score, lead article published in the
+    last N days); once per lead article. Notable when it names Belgium or a tracked company; info otherwise."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 7))
+    out = []
+    for (sid, rank, score, reasons, regions, cids, tps, pubs, head, what, quote, pub, published, members) in conn.execute("""
+            SELECT lead_source_id, rank, score, reasons, regions, company_ids, topics, publishers, headline, what,
+                   quote, lead_publisher, lead_published, member_ids
+            FROM approved_news WHERE brief_id IS NOT NULL AND score >= %s AND lead_published >= %s
+            ORDER BY rank""", (p.get("min_score", 6), since)):
+        sev = "notable" if ("BE" in regions or cids) else "info"
+        out.append(Change(
+            "news_story", sev, pub, "news", published,
+            f"{head}: {what} (\"{' '.join(quote.split()[:30])}\", {pub}, {published:%Y-%m-%d}). "
+            f"Ranked #{rank} for Elia: {'; '.join(reasons)}.",
+            f"news_story:{sid}", title=head, source_ids=list(members), publisher=pub,
+            regions=[r for r in regions if r != "EU"],
+            baseline={"rank": rank, "score": score, "company_ids": list(cids), "topics": list(tps)}))
+    return out
+
+
 # ------------------------------------------------------------------ Grid mix agent
 def grid_mix(conn, p: dict) -> list[Change]:
     """Per complete UTC day of the last N days (Belgium, ENTSO-E; computed in the grid_day view):
@@ -854,7 +876,7 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
          "outage_new": outage_new, "outage_update": outage_update, "gridintel_event": gridintel_event,
          "tech_signal": tech_signal, "financial_fact": financial_fact,
-         "grid_mix": grid_mix,
+         "grid_mix": grid_mix, "news_story": news_story,
          "consultation_open": consultation_open, "consultation_deadline": consultation_deadline}
 
 

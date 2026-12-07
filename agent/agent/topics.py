@@ -90,13 +90,14 @@ def rule_topics(pats, title: str, text: str) -> list[tuple[str, float, str]]:
 
 def _docs(conn, publishers=PUBLISHERS):
     """Current approved documents with their full text (chunks joined)."""
-    return conn.execute("""
+    rows = conn.execute("""
         SELECT s.id, s.publisher, s.title, s.url, s.published_at,
-               string_agg(c.text, E'\n' ORDER BY c.chunk_index) AS text
+               array_agg(c.text ORDER BY c.chunk_index) AS text   -- joined by citations.join_chunks (overlap removed)
         FROM approved_sources s JOIN approved_chunks c ON c.source_id = s.id
         WHERE s.publisher = ANY(%s)            -- approved_chunks holds only current document versions
         GROUP BY s.id, s.publisher, s.title, s.url, s.published_at
         ORDER BY s.published_at DESC NULLS LAST""", (list(publishers),)).fetchall()
+    return [(*r[:-1], citations.join_chunks(r[-1])) for r in rows]
 
 
 def classify(conn, use_llm: bool = True) -> int:

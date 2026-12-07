@@ -30,6 +30,7 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Technology agent: storage, hydrogen, offshore wind / HVDC, solar, electrification, grid tech, nuclear; verified signals (milestone, capacity, cost, policy, innovation), Technology tab, `tech_signal` alerts, Ask tool, `GET /technology*` | built (2026-12-07); first run: 95 documents, 69 verified signals, about $0.0005 per document; self-test 47/47 |
 | Financial agent: company results, guidance, capex and investment programmes, RAB, net debt, dividends, capital increases, bonds, ratings, deals; Financial tab, `financial_fact` alerts, Ask tool `company_financials`, `GET /financials`; collector reads a release's PDF (`follow_pdf`) | built (2026-12-07); waits for the Elia Group investor newsroom (source 72, proposed). Dry run on 2 real Elia releases: 5 facts verified, 0 wrong facts passed; self-test 31/31 |
 | Grid mix agent: Belgium's generation per fuel and demand from ENTSO-E; per day energy and share per fuel, renewable / low-carbon / fossil shares, load peak, day-ahead forecast error, residual load; `grid_mix` alerts, Generation & demand cards, Ask tool `generation_mix`, `GET /grid-mix` | built (2026-12-07); waits for source 76 (proposed). Dry run: 458 values per day; self-test 36/36 on 3 real days, every number checked against an independent computation; $0 |
+| News agent: the week's articles grouped into stories (local embeddings), ranked for Elia by readable rules, one checked headline + sentence per top-10 story; Top news cards, `news_story` alerts, Ask tool `news_stories`, `GET /news` | built (2026-12-07); first run: 78 articles → 75 stories, 8 of the top 10 with a verified brief; about $0.0007 per story; self-test 31/31 |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank), 42 (TED), 46 (Elia outages), 30 (regelleistung.net) and 32 (smartEn) |
 | Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2) |
 
@@ -969,7 +970,7 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Technology (storage, hydrogen, HVDC) | Technology agent (7 technologies as topics; verified signals from news and regulator documents) | built (2026-12-07) |
 | Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source is proposed |
 | Geopolitical | needs approved news / policy sources | future |
-| News | onboarding of news feeds exists; a news agent is not built | future |
+| News | News agent (stories, rule-based ranking for Elia with reasons, verified one-line briefs) | built (2026-12-07) |
 | Business impact & risk | today only the labelled "what this may mean for Elia" estimate | future |
 
 
@@ -1061,6 +1062,69 @@ docker compose run --rm agent technology overview
 docker compose run --rm agent technology list hydrogen --region BE
 docker compose run --rm --entrypoint python agent -m agent.selftest_technology   # 47 checks, $0
 ```
+
+## News agent: the week's top stories for Elia (Domen, 2026-12-07)
+
+**Why:** 17 approved feeds give about 80 articles a week. Most are not about Elia's world (car launches, foreign
+solar parks), and one event often arrives several times, from several outlets and in several languages. A colleague
+wants the 10 that matter, each said once, in one line they can trust.
+
+**How** (`agent/agent/news.py`, migration 42):
+1. **Articles:** approved documents of the last 7 days (TED and data excluded), read without the site template.
+2. **Stories ($0):** the local embedding model reads the title + the first 120 words. Two articles are one story at
+   similarity ≥ 0.93, or ≥ 0.89 when the publishers differ. Measured on real articles:
+   - The same event across outlets and languages scored 0.94–0.95 (LG Energy Solution's cyberattack: electrive,
+     pv magazine, pv magazine Deutschland).
+   - Different stories from one outlet scored up to 0.91 (National Grid's two announcements).
+   - Averaging whole-article chunks did **not** work: site menus made every pv magazine article 98% alike.
+3. **Ranking ($0, rules, each point with its reason, stored and shown):**
+   - +4 names Belgium / Elia / CREG; +2 a neighbour; +1 an EU institution (not the word "Europe").
+   - +2 per tracked company (never the publisher itself).
+   - +1 per grid topic tagged by the Topics agent.
+   - +1 grid terms in the title (EV charging alone does not count).
+   - +1 regulator or EU publisher; +1 per extra publisher.
+   - −3 consumer product news.
+   - Regions and companies count only in the title and the first 150 words, because footers and "also read" lists
+     name countries the story is not about.
+4. **Brief (LLM, top 10 by rank, once per lead article and agent version):** gpt-5-nano writes a headline and one
+   "what happened" sentence with an exact quote. It names roles, never people ("the EU Energy Commissioner").
+   - **Code checks:**
+     - the quote is in the article (one retry when it is not);
+     - every number is written in the article;
+     - every oddly cased word (a name such as "TenneT") is in the article. This caught "OF GEm" for Ofgem, which
+       the verifier had let through.
+   - **Then the verifier.** It refused, for example, a claim that a Zeevonk financing package included Vattenfall.
+   - A story shows its brief only when the **newest** brief for its lead article was verified; otherwise it shows
+     its title only.
+
+**Where it shows:**
+- `GET /news`
+- `GET /intel/cards?category=news` (Top news): notable when Belgium or a tracked company is named.
+- The `news_story` change rule (score ≥ 6, once per lead article) and the watch template `news`.
+- The Ask tool `news_stories` (router intent "news").
+- The Agents page ("News agent").
+- Daily step `1g news`.
+- Self-test: `selftest_news` (31 checks, $0).
+
+**First run (7 Dec):**
+- 78 articles became 75 stories (the LG cyberattack, and the JRC agrivoltaics study with pv magazine's report of
+  it, were merged).
+- Top: the EU Energy Commissioner in Belgium; the CREG consultation on the interconnection tariff methodology;
+  German grid-connection value for storage; Ofgem's 16 long-duration storage projects (7.65 GW); Statkraft's PPA for
+  Norfolk Vanguard East.
+- 8 of the top 10 have a verified brief.
+- About $0.0007 per story. All tuning runs together cost $0.03.
+
+**Found and fixed along the way, for all agents:**
+- Chunks overlap by up to 150 characters. The Topics, Technology, Financial and News agents glued them back
+  together with the overlap repeated, so a quote copied across a seam carried the repeat.
+- `citations.join_chunks` now removes the overlap. The audit found one visible Technology signal with such a quote
+  (document 250). It was withdrawn with a correction row; nothing was deleted.
+
+**Known limits:**
+- "tariffs" in a trade story (Brexit and EVs) counts as a grid term.
+- Ranks are rules, not judgement: a Belgian minister's visit can outrank a 7.65 GW storage decision in Britain.
+- Only 17 feeds, and none from Elia itself yet.
 
 ## Grid mix agent: what produced Belgium's power, and how much was used (Domen, 2026-12-07)
 

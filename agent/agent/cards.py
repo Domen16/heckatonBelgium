@@ -17,10 +17,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-CATEGORIES = ("market", "gridmix", "regulatory", "companies", "financial", "infrastructure", "technology", "outages",
+CATEGORIES = ("market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure", "technology", "outages",
               "summary")
 LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
-          "financial": "Financial", "gridmix": "Generation & demand",
+          "financial": "Financial", "gridmix": "Generation & demand", "news": "Top news",
           "technology": "Technology",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
 NOTES = {"infrastructure": "Empty until the TED source is approved. Only grid tenders are shown (grid operators, or grid equipment as the main CPV); corrected notices are merged.",
@@ -284,6 +284,28 @@ def outages(conn, limit: int = 50) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- news
+def news(conn, limit: int = 10) -> list[dict]:
+    """The top stories with a verified brief, in rank order. Notable when the story names Belgium or a tracked
+    company; info otherwise. The reasons (rules) are shown with each card."""
+    from . import news as nw
+    out = []
+    for s in nw.listing(conn, limit, verified_only=True):
+        sev = "notable" if ("BE" in s["regions"] or s["company_ids"]) else "info"
+        more = [p for p in s["publishers"] if p != s["lead_publisher"]]
+        out.append({"id": f"news:story:{s['lead_source_id']}", "category": "news", "kind": "news_story",
+                    "title": s["headline"], "headline": f"#{s['rank']}", "trend": None,
+                    "text": f"{s['what']} Why here: {'; '.join(s['reasons'])}."
+                            + (f" Also reported by {', '.join(more)}." if more else ""),
+                    "sources": _sources(conn, s["member_ids"]), "happened_at": s["lead_published"],
+                    "status": "verified", "severity": sev,
+                    "tags": {"topics": s["topics"], "companies": s["company_ids"], "products": []},
+                    "ask_prompt": f"What happened: {s['headline']}?",
+                    "ref": {"lead_source_id": s["lead_source_id"], "chunk_id": s["chunk_id"], "score": s["score"],
+                            "reasons": s["reasons"], "quote": s["quote"]}})
+    return out
+
+
 # ---------------------------------------------------------------- generation mix and demand
 def gridmix(conn, limit: int = 7) -> list[dict]:
     """One card per recent complete UTC day: the mix, demand and how good the load forecast was (ENTSO-E).
@@ -381,7 +403,7 @@ def technology(conn, limit: int = 50) -> list[dict]:
 def summary(conn, limit: int = 12) -> list[dict]:
     """The most important cards of the 4 categories, then the latest estimates (clearly labelled)."""
     picks = []
-    for cat in ("market", "gridmix", "regulatory", "companies", "financial", "infrastructure", "technology",
+    for cat in ("market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure", "technology",
                 "outages"):
         cs = BUILDERS[cat](conn, 30)
         cs.sort(key=lambda c: (SEV.get(c["severity"], 3), -(c["happened_at"].timestamp() if c["happened_at"] else 0)))
@@ -407,7 +429,7 @@ def summary(conn, limit: int = 12) -> list[dict]:
 
 
 BUILDERS = {"market": market, "regulatory": regulatory, "companies": companies, "infrastructure": infrastructure,
-            "technology": technology, "financial": financial, "gridmix": gridmix, "outages": outages,
+            "technology": technology, "financial": financial, "gridmix": gridmix, "news": news, "outages": outages,
             "summary": summary}
 
 

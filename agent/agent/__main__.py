@@ -11,6 +11,7 @@
   python -m agent technology classify|signals|run|list|overview       the Technology agent
   python -m agent financials extract|run|list|dry-run                 the Financial agent
   python -m agent gridmix [DAY] [--days N]                            the Grid mix agent (generation, demand)
+  python -m agent news rank|brief|run|list                            the News agent (top stories for Elia)
   python -m agent chat --channel whatsapp --from +32470000001 "question"   as if asked in a chat app
 
 Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
@@ -269,7 +270,7 @@ def usage(conn) -> int:
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
                                                    "resolve", "chat", "companies", "positions", "topics",
-                                                   "technology", "financials", "gridmix"):
+                                                   "technology", "financials", "gridmix", "news"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -281,6 +282,9 @@ def main() -> int:
     if sys.argv[1] == "topics":                   # the Topics agent: topics per document, dated events
         from . import topics
         return topics.main(sys.argv[2:])
+    if sys.argv[1] == "news":                     # the News agent: stories ranked for Elia, checked briefs
+        from . import news
+        return news.main(sys.argv[2:])
     if sys.argv[1] == "gridmix":                  # the Grid mix agent: generation per fuel and demand ($0)
         from . import gridmix
         return gridmix.main(sys.argv[2:])

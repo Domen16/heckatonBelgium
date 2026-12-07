@@ -617,6 +617,20 @@ def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), co
                         {"k": k, "n": max(1, min(limit, 500))}).fetchall()
 
 
+# ------------------------------------------------------------------ News agent (migration 42, read-only)
+@app.get("/news", tags=["news"],
+         summary="The week's top energy news for Elia: stories (articles about the same event grouped), ranked by "
+                 "rules with their reasons, each with a verified one-line brief and its quote when one was written")
+def news_list(limit: int = 10, verified_only: bool = False, user=Depends(require("read")), conn=Depends(db)):
+    from agent import news as nw
+    with _llm_conn() as c:
+        rows = nw.listing(c, max(1, min(limit, 50)), min_score=nw.MIN_SCORE, verified_only=verified_only)
+    return {"count": len(rows), "stories": rows,
+            "note": "Rank and reasons are rules (Belgium / neighbours named, tracked companies, grid topics, regulator "
+                    "publisher, number of publishers). headline / what / quote are written by a model and verified; "
+                    "a story without them has not been verified (yet)."}
+
+
 # ------------------------------------------------------------------ Grid mix agent (migration 41, read-only)
 @app.get("/grid-mix", tags=["grid-mix"],
          summary="Belgium per UTC day (ENTSO-E): demand, peak, day-ahead load forecast error, renewable / low-carbon / "
@@ -779,13 +793,13 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
 
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
-         summary="Simple cards in one format: market | gridmix | regulatory | companies | financial | infrastructure | "
+         summary="Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | "
                  "technology | "
                  "outages | summary. "
                  "Each has a title, a headline number or trend, short text, sources with dates, a status "
                  "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
                  "companies and products")
-def intel_cards(category: Literal["market", "gridmix", "regulatory", "companies", "financial", "infrastructure",
+def intel_cards(category: Literal["market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure",
                                   "technology",
                                   "outages", "summary"]
                 | None = None,
@@ -1523,13 +1537,14 @@ def meeting_brief(bid: int, user=Depends(current_user), conn=Depends(db)):
 #   collector_runs, changes, delivery_log, eval_runs, source_registry.onboarding_report
 # Admins only (manage_users), like /chat/messages: the trail holds every user's questions.
 AGENTS = ("onboarding", "collector", "detector", "graph", "positions", "companies", "resolver", "technology", "financial",
+          "news",
           "ask", "digest", "briefer", "verifier", "evals", "delivery")
-LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "ask", "digest", "briefer", "verifier"}
+LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "news", "ask", "digest", "briefer", "verifier"}
 
 # Which agent made a model call, from the label it logged. Anchored patterns, so a user question that
 # happens to start with "verify" or "positions" stays with the Q&A agent.
 AGENT_OF_CALL = r"""CASE
-    WHEN question ~ '^verify (ask|digest|trap|graph|position|meeting|topic|technology|financial) ' THEN 'verifier'
+    WHEN question ~ '^verify (ask|digest|trap|graph|position|meeting|topic|technology|financial|news) ' THEN 'verifier'
     WHEN question ~ '^digest watch \d+ for '                         THEN 'digest'
     WHEN question ~ '^graph extract chunk \d+'                       THEN 'graph'
     WHEN question ~ '^resolver suggestions for \d+ pairs'            THEN 'resolver'
@@ -1538,12 +1553,14 @@ AGENT_OF_CALL = r"""CASE
     WHEN question ~ '^company types for \d+ names'                   THEN 'companies'
     WHEN question ~ '^technology signals (v\d+ )?doc \d+'          THEN 'technology'
     WHEN question ~ '^financials (v\d+ doc \d+|dry-run )'           THEN 'financial'
+    WHEN question ~ '^news v\d+ doc \d+'                             THEN 'news'
     ELSE 'ask' END"""
 
 CHECK_TITLE = {"ask": "Checked an answer", "digest": "Checked a digest", "trap": "Trap test",
                "graph": "Checked extracted facts", "position": "Checked a position",
                "meeting": "Checked a meeting brief", "topic": "Checked dated events",
-               "technology": "Checked technology signals", "financial": "Checked financial facts"}
+               "technology": "Checked technology signals", "financial": "Checked financial facts",
+               "news": "Checked a news brief"}
 
 
 def _verdicts(rows) -> dict:
@@ -1650,6 +1667,8 @@ def _llm_events(conn, since, until) -> list[dict]:
             title = "Classified " + q.removeprefix("company types for ")
         elif a == "technology":
             title = f"Read technology signals in document {q.rsplit(' ', 1)[-1]}"
+        elif a == "news":
+            title = f"Wrote the brief for news story {q.split(' doc ', 1)[-1]}"
         elif a == "financial":
             title = (f"Read financial facts in document {q.rsplit(' ', 1)[-1]}" if " doc " in q
                      else "Dry run: " + q.removeprefix("financials dry-run "))

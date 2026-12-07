@@ -126,13 +126,14 @@ def tech_keys(conn) -> list[str]:
 
 def _docs(conn):
     """Current approved documents (all publishers but TED) with their full text."""
-    return conn.execute("""
+    rows = conn.execute("""
         SELECT s.id, s.publisher, s.title, s.url, s.published_at,
-               string_agg(c.text, E'\n' ORDER BY c.chunk_index) AS text
+               array_agg(c.text ORDER BY c.chunk_index) AS text   -- joined by citations.join_chunks (overlap removed)
         FROM approved_sources s JOIN approved_chunks c ON c.source_id = s.id
         WHERE NOT (s.publisher = ANY(%s))
         GROUP BY s.id, s.publisher, s.title, s.url, s.published_at
         ORDER BY s.published_at DESC NULLS LAST""", (list(EXCLUDE_PUBLISHERS),)).fetchall()
+    return [(*r[:-1], citations.join_chunks(r[-1])) for r in rows]
 
 
 SHINGLE = 8              # words per shingle

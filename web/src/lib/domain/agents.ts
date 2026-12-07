@@ -24,6 +24,7 @@ export const AGENT_INFO: Record<AgentKey, AgentInfo> = {
   positions: { name: "Positions reader", does: "Finds what each company has said about a topic", stage: "understand", llm: true },
   companies: { name: "Company classifier", does: "Sorts new organisation names into types (TSO, regulator, …)", stage: "understand", llm: true },
   resolver: { name: "Entity resolver", does: "Suggests which graph bubbles are the same thing", stage: "understand", llm: true },
+  news: { name: "News agent", does: "Groups the week's news into stories, ranks them for Elia by clear rules and writes one checked line per top story", stage: "understand", llm: true },
   financial: { name: "Financial agent", does: "Reads company releases and news for verified results, guidance, capital increases, bonds and ratings", stage: "understand", llm: true },
   technology: { name: "Technology agent", does: "Reads storage, hydrogen, offshore/HVDC, solar, EV and grid-tech news for verified milestones, capacities and costs", stage: "understand", llm: true },
   ask: { name: "Q&A agent", does: "Answers questions from approved sources, citing each sentence", stage: "write", llm: true },

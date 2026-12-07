@@ -17,6 +17,8 @@
 #               numbers + date checked by code, then the verifier                       LLM (rules only at the cap)
 #   1f financials Financial agent: company releases and financial news read once each for results, guidance,
 #               capital increases, bonds, ratings; quote + value + period checked by code, then the verifier  LLM
+#   1g news       News agent: the week's articles grouped into stories (local embeddings), ranked for Elia by
+#               rules, one checked line per top-10 story (written once per lead article)  LLM
 #   2 graph     read NEW document parts into the knowledge graph (verified lines)       LLM
 #   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
 #   3b companies type new organisation bubbles (company / public body / group ...); roles are flagged,
@@ -83,6 +85,7 @@ Invoke-Step "1c topics" "agent"     ("topics run" + $(if ($capped) { " --no-llm"
 Invoke-Step "1d markets" "collector" "markets run --quiet" $false
 Invoke-Step "1e technology" "agent" ("technology run" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "1f financials" "agent" "financials run" $true
+Invoke-Step "1g news" "agent" "news run" $true
 Invoke-Step "2 graph"   "agent"     "graph build" $true
 if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }

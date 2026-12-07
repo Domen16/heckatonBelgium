@@ -299,6 +299,19 @@ def outages_active(cur, a: dict):
     return cur
 
 
+def news_stories(cur, a: dict):
+    """The week's top news stories for Elia with their verified one-line brief (stories without one are left out)."""
+    cur.execute("""
+      SELECT n.rank, n.score, n.reasons, n.publishers, n.headline, n.what, n.quote, n.chunk_id, n.lead_source_id,
+             n.lead_publisher, n.lead_title, n.lead_url, n.lead_published, n.topics, n.regions
+      FROM approved_news n
+      WHERE n.brief_id IS NOT NULL AND n.chunk_id IS NOT NULL
+        AND (%(t)s::text IS NULL OR %(t)s = ANY(n.topics)) AND (%(r)s::text IS NULL OR %(r)s = ANY(n.regions))
+      ORDER BY n.rank LIMIT %(n)s""", {"t": a.get("topic"), "r": a.get("region"),
+                                       "n": max(1, min(int(a.get("limit") or 10), 20))})
+    return cur
+
+
 def generation_mix(cur, a: dict):
     """Belgium per UTC day (ENTSO-E): demand, forecast error, each fuel's energy and share, residual load."""
     cur.execute("""
@@ -385,7 +398,7 @@ RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
            "outages_active": outages_active, "technology_signals": technology_signals,
            "consultations": consultations, "company_financials": company_financials,
-           "generation_mix": generation_mix}
+           "generation_mix": generation_mix, "news_stories": news_stories}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES, "description": PREDICATE_HELP},
@@ -498,6 +511,17 @@ SCHEMAS = [
             "company": {"type": "string", "description": "company name, e.g. Eustream, Elia, Fluxys Belgium"},
             "topic": {"type": "string", "description": "optional: tariffs, aFRR, balancing, REMIT, flexibility ..."}},
             "required": ["company"]}}},
+    {"type": "function", "function": {
+        "name": "news_stories",
+        "description": ("This week's top energy news for Elia, from approved news feeds: stories ranked by rules "
+                        "(Belgium / neighbours named, tracked companies, grid topics, regulator publisher, number of "
+                        "publishers), each with a verified headline, one 'what happened' sentence and its quote. "
+                        "Cite each story as its [doc:ID]. The 'reasons' say why a story ranks high; they are rules, "
+                        "not analysis."),
+        "parameters": {"type": "object", "properties": {
+            "topic": {"type": "string", "description": "optional topic key, e.g. storage, offshore_hvdc, tariffs"},
+            "region": {"type": "string", "enum": ["BE", "NL", "FR", "DE", "LU", "GB", "EU"]},
+            "limit": {"type": "integer", "description": "default 10"}}, "required": []}}},
     {"type": "function", "function": {
         "name": "generation_mix",
         "description": ("Belgium's electricity per UTC day, from ENTSO-E: what produced it (energy in MWh and share "
@@ -636,6 +660,11 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "topic_timeline":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
                                          f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "news_stories":
+        return [(f"doc:{r['chunk_id']}", f"Top story #{r['rank']} (score {r['score']}: {'; '.join(r['reasons'])}); "
+                                         f"{r['lead_publisher']} '{r['lead_title']}', published {r['lead_published']}"
+                                         f"{'; also carried by ' + ', '.join(p for p in r['publishers'] if p != r['lead_publisher']) if len(r['publishers']) > 1 else ''}"
+                                         f". {r['headline']}: {r['what']} Quote: {r['quote']}")]
     if name == "generation_mix":
         txt = (f"Belgium UTC day {r['day']} ({'complete' if r['complete'] else 'INCOMPLETE data'}), ENTSO-E: "
                f"total load {r['load_mwh']} MWh, peak {r['load_peak_mw']} MW at {_hm(r['load_peak_at'])}, "

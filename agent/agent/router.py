@@ -25,6 +25,8 @@ INTENTS = {
     "why":      (["search_documents", "graph_lookup"], "why something happened; causes; explanations"),
     "documents": (["search_documents"], "what a regulator or document says"),
     "outage":   (["outages_active", "market_stats"], "outages, unavailable units or grid elements, forced / planned"),
+    "news":     (["news_stories", "search_documents"],
+                 "the week's news, headlines, top stories, what happened in the energy sector"),
     "gridmix":  (["generation_mix", "market_stats"],
                  "Belgium's generation mix per fuel (nuclear, gas, wind, solar ...), demand / load, load forecast "
                  "error, residual load, renewable and low-carbon shares"),
@@ -56,6 +58,8 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
     ("why", W(r"why", r"cause\w*", r"reason\w*", r"explain\w*", r"because", r"due to", r"what changed")),
     ("outage", W(r"outages?", r"unavailab\w*", r"forced", r"tripp?ed", r"UMMs?", r"urgent market messages?",
                  r"maintenance", r"offline", r"down for")),
+    ("news", W(r"news", r"headlines?", r"top stories", r"stories", r"this week in", r"what happened (?:this|last) week",
+               r"what(?:'s| is) new", r"latest developments", r"nieuws", r"actualités", r"Nachrichten")),
     ("gridmix", W(r"generation mix", r"(?:energy|electricity|power|production|fuel) mix", r"mix",
                   r"generat(?:ed|ion|ing)", r"produc(?:ed|tion)", r"output", r"demand", r"(?:total |grid |peak )?load",
                   r"consumption", r"consumed", r"load forecast", r"residual load", r"low-carbon", r"renewable share",

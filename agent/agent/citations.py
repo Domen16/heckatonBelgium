@@ -72,6 +72,18 @@ def _lookups(conn, seen):
     return claim_vals, doc_nums, doc_text
 
 
+def join_chunks(texts) -> str:
+    """A document's chunks back as one text. Chunks overlap by up to ~150 characters (collector/chunking.py: the next
+    chunk starts with the tail of the one before), so a plain join repeats every seam and a quote copied across a seam
+    would carry the repeat. Each chunk loses the longest start that the text so far already ends with."""
+    out = ""
+    for t in texts or []:
+        t = t or ""
+        k = next((k for k in range(min(len(out), len(t), 400), 19, -1) if out.endswith(t[:k])), 0)
+        out = (out + ("" if k else "\n") + t[k:]) if out else t
+    return out
+
+
 def _lend_citations(sents: list[str], asked: set) -> list[str]:
     """The model sometimes puts the citation in the NEXT sentence:
          "The highest price was 780.8 EUR/MWh at 14:15."  "The value is cited from the data [claim:617]."

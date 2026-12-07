@@ -370,7 +370,7 @@ export interface RejectedLine {
 
 // ---------------------------------------------------------------- agent operations (GET /agents*, admins)
 export type AgentKey =
-  | "onboarding" | "collector" | "detector" | "graph" | "positions" | "companies" | "resolver" | "technology" | "financial"
+  | "onboarding" | "collector" | "detector" | "graph" | "positions" | "companies" | "resolver" | "technology" | "financial" | "news"
   | "ask" | "digest" | "briefer" | "verifier" | "evals" | "delivery";
 export type HealthState = "healthy" | "attention" | "degraded" | "failing" | "idle";
 /** ok | warning | error drive health; neutral = simulated, stub, trap test, not checked */

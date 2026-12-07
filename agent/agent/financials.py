@@ -86,13 +86,14 @@ def fin_hits(text: str) -> int:
 
 
 def _docs(conn):
-    return conn.execute("""
+    rows = conn.execute("""
         SELECT s.id, s.publisher, s.title, s.url, s.published_at, s.kind,
-               string_agg(c.text, E'\n' ORDER BY c.chunk_index) AS text
+               array_agg(c.text ORDER BY c.chunk_index) AS text   -- joined by citations.join_chunks (overlap removed)
         FROM approved_sources s JOIN approved_chunks c ON c.source_id = s.id
         WHERE NOT (s.publisher = ANY(%s))
         GROUP BY s.id, s.publisher, s.title, s.url, s.published_at, s.kind
         ORDER BY s.published_at DESC NULLS LAST""", (list(EXCLUDE_PUBLISHERS),)).fetchall()
+    return [(*r[:-1], citations.join_chunks(r[-1])) for r in rows]
 
 
 def candidates(conn) -> tuple[list, dict]:
