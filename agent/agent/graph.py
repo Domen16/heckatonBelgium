@@ -31,6 +31,8 @@ import litellm
 from . import citations, llm, verify
 
 KINDS = ("regulator", "tso", "organisation", "product", "regulation")
+# documents the graph is built from: regulators, EU bodies and industry associations (not trade press)
+PUBLISHERS = ("CREG", "ACER", "European Commission", "CWaPE", "EU DSO Entity", "Energy Storage Europe", "WindEurope", "smartEn", "Coreso")
 PREDICATES = ("decides_on", "approves", "consults_on", "fines", "applies_to", "concerns", "publishes", "mentions")
 DATA_RULES = ("price_spike", "negative_price", "daily_move", "imbalance_extreme", "revision", "validation")
 SAFETY_USD = 0.02          # stop this far below the daily cap, so answers keep working
@@ -288,7 +290,7 @@ def build(conn, limit: int | None = None, code_only: bool = False) -> int:
     chunks = [c for c in conn.execute(
         """SELECT c.id, s.id, s.publisher, s.title, s.published_at, c.text
            FROM approved_chunks c JOIN approved_sources s ON s.id = c.source_id
-           WHERE s.publisher IN ('CREG', 'ACER') ORDER BY s.published_at DESC NULLS LAST, c.chunk_index""")
+           WHERE s.publisher = ANY(%s) ORDER BY s.published_at DESC NULLS LAST, c.chunk_index""", (list(PUBLISHERS),))
               if c[0] not in done][: limit or None]
     run_id = uuid.uuid4()
     total: dict = {}

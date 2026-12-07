@@ -1,0 +1,96 @@
+import type { Metadata } from "next";
+import { api, toResult, unwrap } from "@/lib/api/server";
+import type { AgentActivity, AgentKey, AgentsOverview } from "@/lib/api/models";
+import { AGENT_KEYS, isAgentKey } from "@/lib/domain/agents";
+import { PageHeader } from "@/components/page-header";
+import { ErrorPanel } from "@/components/error-panel";
+import { PillTabs, hrefWith } from "@/components/pill-tabs";
+import { KpiTiles } from "./kpi-tiles";
+import { PipelineMap } from "./pipeline-map";
+import { ActivityHeatmap } from "./activity-heatmap";
+import { AgentRoster } from "./agent-roster";
+import { ActivityLog } from "./activity-log";
+import { AgentFilter } from "./agent-filter";
+
+export const metadata: Metadata = { title: "Agents" };
+
+const WINDOWS = [
+  { days: 1, label: "24 hours" },
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+] as const;
+
+export default async function AgentsPage({ searchParams }: PageProps<"/agents">) {
+  const sp = await searchParams;
+  const days = WINDOWS.find((w) => String(w.days) === sp.days)?.days ?? 7;
+  const agent = isAgentKey(sp.agent) ? sp.agent : undefined;
+  const problems = sp.problems === "1";
+  const before = typeof sp.before === "string" && !Number.isNaN(Date.parse(sp.before)) ? sp.before : undefined;
+
+  const [o, act] = await Promise.all([
+    toResult(() => unwrap<AgentsOverview>(api().GET("/agents", { params: { query: { days } } }))),
+    toResult(() =>
+      unwrap<AgentActivity>(
+        api().GET("/agents/activity", { params: { query: { days, agent, problems, before, limit: 50 } } }),
+      ),
+    ),
+  ]);
+  if (!o.ok) {
+    return (
+      <ErrorPanel
+        title={o.status === 403 ? "Agent operations are for administrators" : "Could not load agent operations"}
+        message={o.message}
+      />
+    );
+  }
+  if (!act.ok) return <ErrorPanel title="Could not load agent activity" message={act.message} />;
+
+  // Filters live in the URL, so a view can be reloaded or shared.
+  const current = { days: days === 7 ? undefined : String(days), agent, problems: problems ? "1" : undefined };
+  const href = (patch: Record<string, string | undefined>, anchor = "") => hrefWith("/agents", current, { before: undefined, ...patch }) + anchor;
+  const hrefs = Object.fromEntries(AGENT_KEYS.map((k) => [k, href({ agent: k }, "#activity")])) as Record<AgentKey, string>;
+  const counts = Object.fromEntries(o.data.agents.map((a) => [a.key, a.actions])) as Record<AgentKey, number>;
+  const windowLabel = WINDOWS.find((w) => w.days === days)!.label;
+  const now = Date.parse(o.data.now);
+
+  return (
+    <div data-wide>
+      <PageHeader
+        title="Agents"
+        description="What each agent did, whether it is well, and what it cost. Read-only: built from the logs the agents already write."
+        actions={
+          <PillTabs
+            label="Time window"
+            tabs={WINDOWS.map((w) => ({ href: href({ days: w.days === 7 ? undefined : String(w.days) }), active: w.days === days, label: w.label }))}
+          />
+        }
+      />
+
+      <KpiTiles o={o.data} windowLabel={`last ${windowLabel}`} />
+
+      <div className="space-y-4">
+        <PipelineMap agents={o.data.agents} hrefs={hrefs} selected={agent} />
+        <ActivityHeatmap heat={o.data.heat} order={AGENT_KEYS} hrefs={hrefs} />
+        <AgentRoster agents={o.data.agents} hrefs={hrefs} selected={agent} now={now} />
+        <ActivityLog
+          activity={act.data}
+          agent={agent}
+          olderHref={act.data.next_before ? hrefWith("/agents", current, { before: act.data.next_before }) + "#activity" : null}
+          newestHref={before ? href({}, "#activity") : null}
+          filters={
+            <>
+              <AgentFilter value={agent} hrefs={hrefs} allHref={href({ agent: undefined }, "#activity")} counts={counts} />
+              <PillTabs
+                label="Outcome"
+                tabs={[
+                  { href: href({ problems: undefined }, "#activity"), active: !problems, label: "All actions" },
+                  { href: href({ problems: "1" }, "#activity"), active: problems, label: "Warnings and errors" },
+                ]}
+              />
+            </>
+          }
+        />
+      </div>
+    </div>
+  );
+}

@@ -17,12 +17,20 @@ INTENTS = {
     "average":  (["daily_stats", "market_stats"], "daily averages"),
     "stats":    (["market_stats", "daily_stats"], "percentiles, median, spread, unusual / volatile days"),
     "chart":    (["make_chart", "daily_stats"], "a chart, plot, trend or distribution"),
+    "consultation": (["consultations", "topic_timeline"], "public consultations (CREG, ACER): open ones, deadlines, "
+                                                          "what was consulted on"),
     "topic":    (["topic_timeline", "graph_lookup"], "deadlines, consultations, decisions, dates of effect"),
     "company":  (["company_positions", "graph_lookup"], "what a company wants, proposes, supports or opposes"),
     "facts":    (["graph_lookup", "topic_timeline"], "who fined / decided / approved what, and when"),
     "why":      (["search_documents", "graph_lookup"], "why something happened; causes; explanations"),
     "documents": (["search_documents"], "what a regulator or document says"),
     "outage":   (["outages_active", "market_stats"], "outages, unavailable units or grid elements, forced / planned"),
+    "financial": (["company_financials", "company_positions"],
+                  "company results, revenue, EBITDA, profit, capex, investment plans, dividends, capital increases, "
+                  "bonds, ratings, guidance"),
+    "technology": (["technology_signals", "topic_timeline"],
+                   "technology developments: storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, "
+                   "grid technology, nuclear; projects, capacities, costs, targets"),
 }
 FALLBACK = "search_documents"
 MAX_INTENTS = 3
@@ -36,6 +44,7 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
                   r"spike\w*", r"extreme\w*")),
     ("average", W(r"average", r"mean", r"daily avg")),
     ("value_at", W(r"at \d{1,2}[:h]\d{2}", r"current\w*", r"latest", r"right now", r"now", r"yesterday", r"today")),
+    ("consultation", W(r"consultations?", r"consult\w*", r"raadpleging\w*", r"open for comments?")),
     ("topic", W(r"deadline\w*", r"consultation\w*", r"coming up", r"upcoming", r"due", r"closes?", r"until when",
                 r"appl(?:y|ies) from", r"effective", r"date of effect", r"transposition", r"timeline")),
     ("company", W(r"compan(?:y|ies)", r"propos\w*", r"position\w*", r"stance", r"lobby\w*", r"statement\w*")),
@@ -44,14 +53,28 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
     ("why", W(r"why", r"cause\w*", r"reason\w*", r"explain\w*", r"because", r"due to", r"what changed")),
     ("outage", W(r"outages?", r"unavailab\w*", r"forced", r"tripp?ed", r"UMMs?", r"urgent market messages?",
                  r"maintenance", r"offline", r"down for")),
+    ("financial", W(r"revenues?", r"turnover", r"EBITDA", r"EBIT", r"net (?:profit|income|result)", r"profits?",
+                    r"earnings", r"capex", r"capital expenditure", r"investment (?:programme|program|plan)",
+                    r"regulated asset base", r"RAB", r"net debt", r"dividends?", r"capital increase", r"rights issue",
+                    r"bonds?", r"green bonds?", r"credit rating", r"Moody's", r"Fitch", r"guidance",
+                    r"financial results?", r"financials?")),
+    ("technology", W(r"technolog\w*", r"innovation\w*", r"hydrogen", r"electroly[sz]\w*", r"batter(?:y|ies)",
+                     r"BESS", r"energy storage", r"storage projects?", r"HVDC", r"offshore wind", r"energy islands?",
+                     r"Princess Elisabeth", r"heat pumps?", r"electric vehicles?", r"EVs?", r"V2G",
+                     r"vehicle-to-grid", r"SMRs?", r"small modular", r"dynamic line rating", r"digital twins?",
+                     r"grid-forming", r"photovoltaics?", r"solar (?:parks?|farms?|PV|projects?)", r"pilot projects?",
+                     r"electrolysers?", r"electrolyzers?")),
     ("documents", W(r"report\w*", r"publication\w*", r"document\w*", r"said", r"says?", r"note", r"according",
                     r"study", r"paper", r"news")),
 ]
-DATA_WORDS = W(r"price\w*", r"imbalance", r"EUR/MWh", r"MW", r"system imbalance", r"activation")
+DATA_WORDS = W(r"price\w*", r"imbalance", r"EUR/MWh", r"MW", r"system imbalance", r"activation", r"load",
+               r"wind", r"solar", r"generation", r"nuclear", r"gas", r"flows?", r"day-ahead", r"FCR")
 ELSEWHERE = W(r"German\w*", r"Germany", r"Netherlands", r"Dutch", r"France", r"French", r"NL", r"DE", r"FR",
               r"Austria\w*", r"Spain", r"Spanish", r"Ital\w+", r"UK", r"British", r"Nordic")
-NOTE_ELSEWHERE = ("The market data covers Belgium (Elia) only. This question is about another country or market: "
-                  "if no tool returns data for it, say you do not have that data; never give Belgian values instead.")
+NOTE_ELSEWHERE = ("The market data covers Belgium, plus (via Grid Intel, gi_* metrics) day-ahead prices for NL, FR and "
+                  "DE-LU and their generation and unavailable capacity per fuel. This question is about another "
+                  "country or market: use only metrics for that country; if no tool returns data for it, say you do "
+                  "not have that data; never give Belgian values instead.")
 
 PROMPT = """Classify an energy-market question into 1-3 intents from this list (JSON only):
 {intents}

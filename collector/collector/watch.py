@@ -26,7 +26,8 @@ from . import store
 SEVERITY = {"info": 0, "notable": 1, "major": 2}
 DOC_RULES = ("new_document", "document_version")
 TOPIC_RULES = (*DOC_RULES, "graph_fact", "topic_deadline", "topic_decision", "position_change", "company_statement",
-               "procurement_deadline", "procurement_award", "outage_new", "outage_update")          # rules whose text is checked against a watch's topics
+               "procurement_deadline", "procurement_award", "outage_new", "outage_update",
+               "tech_signal", "financial_fact")          # rules whose text is checked against a watch's topics
 FIELDS = ("topics", "publishers", "products", "regions", "rules")
 
 

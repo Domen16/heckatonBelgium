@@ -57,7 +57,9 @@ A regulator's own finding, study or decision ABOUT {company} is NOT {company}'s 
 Never write a quote that says what {company} did NOT say; if there is nothing, return an empty list.
 Always name the organisation, never a person: if a person speaks for it, write "{company}".
 Job ads, event notices and housekeeping are not positions. Nothing found: {{"positions":[]}}."""
-MENTION_PUBLISHERS = ("CREG", "ACER", "European Commission")
+MENTION_PUBLISHERS = ("CREG", "ACER", "European Commission", "CWaPE", "EU DSO Entity", "Energy Storage Europe", "WindEurope", "smartEn", "Coreso",
+                      "Energy Monitor", "Clean Energy Wire", "pv magazine", "pv magazine Deutschland",
+                      "pv magazine France", "electrive", "JRC")   # trade press reports positions: own_source false
 
 # In someone else's document, a company's own view shows as the company DOING something with words.
 ACTS = (r"(?:had |has |have |also |further |then |now )?"            # verbs only: "the Eustream proposal" is not

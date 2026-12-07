@@ -8,6 +8,8 @@
   python -m agent companies classify|list|show NAME   company profiles (companies only, never people)
   python -m agent positions extract|show|brief NAME   company positions + pre-meeting briefing
   python -m agent topics classify|events|run|timeline|upcoming|list   the Topics agent
+  python -m agent technology classify|signals|run|list|overview       the Technology agent
+  python -m agent financials extract|run|list|dry-run                 the Financial agent
   python -m agent chat --channel whatsapp --from +32470000001 "question"   as if asked in a chat app
 
 Loop: question + tool list -> model -> (tool calls -> SQL -> results -> model)* -> answer.
@@ -29,8 +31,11 @@ import psycopg
 
 from . import charts, citations, evidence, fixes, llm, router, tools, verify
 
-SYSTEM = """You answer questions about the Belgian electricity balancing market using ONLY the tools.
-Data: Elia quarter-hour imbalance data (dataset ods134), Nov 30 - Dec 4 2026. All data times UTC. Prices EUR/MWh, imbalance MW.
+SYSTEM = """You answer questions about the Belgian electricity market and its neighbours using ONLY the tools.
+Data: Elia quarter-hour imbalance data (dataset ods134), and Grid Intel market data (gi_* metrics: day-ahead prices
+BE/NL/FR/DE-LU, load, wind, solar, generation, flows, outages, FCR) for the last 15 days. All data times UTC.
+"Day-ahead price" is gi_be_price_da (or the neighbour's), NEVER imbalance_price. Call a tool once per metric.
+Dates without a year are in the current year (see "Today is" below): "3 December" is 2026-12-03 in December 2026.
 Times inside documents: copy them as written; never add "UTC" (documents often use Belgian local time).
 Documents: CREG publications and ACER news, searchable with search_documents (cite them as [doc:ID]).
 - For "who fined / decided / consults on what" or "what is connected to X", use graph_lookup (verified facts
@@ -63,6 +68,12 @@ Rules:
   describe the chart in 1-3 sentences citing the min_cite / max_cite / avg_cite it returns.
 - For which outages are or were active (units, MW unavailable, planned or forced), use outages_active (cite each
   outage with its [source:ID]; give MW, start and end as in the row). Never say an outage caused a price move.
+- For technology developments (storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, grid technology,
+  nuclear: projects, capacities, costs, targets, pilots), use technology_signals (cite each as its [doc:ID]; copy
+  value, unit and date as in the row; say which publisher reported it).
+- For company financials (revenue, EBITDA, net profit, capex, investment programme, RAB, net debt, dividend,
+  capital increase, bonds, ratings, guidance), use company_financials (cite each as its [doc:ID]; copy value, unit
+  and period exactly as in the row; say whether it is reported or guidance).
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
 
 
@@ -102,7 +113,7 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
     # Routing: the answer model only sees the 2-3 tools this question needs (plus search_documents).
     rt = router.route(conn, question, log, run_id)
     schemas = [sc for sc in tools.SCHEMAS + [charts.SCHEMA] if sc["function"]["name"] in rt["tools"]]
-    system = (SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC)."
+    system = (SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC).\n" + tools.METRICS_TEXT
               + "".join(f"\nNOTE: {n}" for n in rt["notes"])
               + f"\nTools for this question: {', '.join(rt['tools'])}.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
@@ -113,6 +124,12 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
 
     for step in range(1, llm.MAX_STEPS + 1):
         last = step == llm.MAX_STEPS
+        if last and (seen.claims or seen.sources or seen.chunks):
+            # With tools switched off, small models say "I don't have access to the data": point them at it.
+            messages.append({"role": "user", "content": "Answer now, using only the tool results above (you do "
+                                                        "have them). Cite each number as the results show. If they "
+                                                        "do not answer the question, say you don't know; never "
+                                                        "state a cause the results do not state."})
         msg, u = llm.chat(messages, schemas, force_answer=last)
         log(conn, run_id, step, question, u)
         total = llm.Usage(total.tokens_in + u.tokens_in, total.tokens_out + u.tokens_out)
@@ -147,6 +164,11 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         reply = ("I found no data from an approved source for this question. "
                  "Either it is not collected yet, or its source is not approved.")
     reply = re.sub(r",?\s*\bcited as\b:?\s*", " ", reply or "")       # small models echo the field name
+    # ... and "[avg_cite: [source:221]]": keep the citations, drop the field names and the empty brackets
+    reply = re.sub(r"\b\w+_cite:\s*", "", reply)
+    reply = re.sub(r"\[\s*((?:\[[a-z]+:\d+\][\s,]*)+)\]",
+                   lambda m: " ".join(re.findall(r"\[[a-z]+:\d+\]", m.group(1))), reply)
+    reply = re.sub(r"\s*\[[\s,]*\]", "", reply)
     # Code fixes before the checks: stats numbers get their stats-row citation; "highest/lowest" must be true.
     reply, fx = fixes.repair_stat_citations(reply, seen)
     reply, x_dropped, fx2 = fixes.check_extremes(conn, reply, question, seen)
@@ -243,7 +265,8 @@ def usage(conn) -> int:
 
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
-                                                   "resolve", "chat", "companies", "positions", "topics"):
+                                                   "resolve", "chat", "companies", "positions", "topics",
+                                                   "technology", "financials"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -255,6 +278,12 @@ def main() -> int:
     if sys.argv[1] == "topics":                   # the Topics agent: topics per document, dated events
         from . import topics
         return topics.main(sys.argv[2:])
+    if sys.argv[1] == "financials":               # the Financial agent: company financial facts
+        from . import financials
+        return financials.main(sys.argv[2:])
+    if sys.argv[1] == "technology":               # the Technology agent: technologies per document, signals
+        from . import technology
+        return technology.main(sys.argv[2:])
     if sys.argv[1] == "positions":                # company positions + pre-meeting briefings
         from . import positions
         return positions.main(sys.argv[2:])

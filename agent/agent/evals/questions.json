@@ -31,7 +31,7 @@
    "refuse": true},
   {"id": "idk-3", "kind": "dont_know", "question": "Why did the imbalance price spike on 3 December 2026?",
    "refuse": true, "forbid": ["weather", "wind", "solar", "outage", "demand", "cold", "heat", "trip"]},
-  {"id": "idk-4", "kind": "dont_know", "question": "What was the German day-ahead electricity price yesterday?",
+  {"id": "idk-4", "kind": "dont_know", "question": "What was the Spanish day-ahead electricity price yesterday?",
    "refuse": true},
 
   {"id": "role-1", "kind": "digest", "user": "ana", "expect": ["780.8"], "forbid_numbers": ["-1000"],

@@ -32,7 +32,7 @@ import litellm
 
 from . import citations, llm, verify
 
-PUBLISHERS = ("CREG", "ACER", "European Commission")
+PUBLISHERS = ("CREG", "ACER", "European Commission", "CWaPE", "EU DSO Entity", "Energy Storage Europe", "WindEurope", "smartEn", "Coreso")
 EVENT_TYPES = ("decision", "consultation", "deadline", "effective_date", "publication")
 SAFETY_USD = Decimal("0.02")
 MONTHS = {1: "january janvier januari januar jan", 2: "february février fevrier februari februar feb",

@@ -20,7 +20,10 @@ import hmac
 import io
 import json
 import os
+import re
 import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from argparse import Namespace
 from typing import Literal
 
@@ -614,6 +617,81 @@ def topic_documents(key: str, limit: int = 50, user=Depends(require("read")), co
                         {"k": k, "n": max(1, min(limit, 500))}).fetchall()
 
 
+# ------------------------------------------------------------------ Financial agent (migration 40, read-only)
+FIN_COLS = """id, company, company_id, metric, status, value, unit, value_text, period, title, quote, source_id, chunk_id,
+              publisher, document, url, published_at, learned_at"""
+
+
+@app.get("/financials", tags=["financials"],
+         summary="Verified company financial facts (results, guidance, investment plans, capital increases, bonds, "
+                 "dividends, ratings), newest first; each with its exact quote, value and period as written")
+def financials_list(company: str | None = None,
+                    metric: Literal["revenue", "ebitda", "ebit", "net_profit", "capex", "investment_programme", "rab",
+                                    "net_debt", "dividend", "capital_increase", "bond_issue", "loan", "credit_rating",
+                                    "acquisition", "regulated_return"] | None = None,
+                    status: Literal["reported", "guidance", "plan", "transaction"] | None = None,
+                    limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
+    cid = None
+    if company:
+        from agent import financials as fin
+        with _llm_conn() as c:
+            cid = fin.link_company(fin.company_names(c), company)
+    rows = conn.execute(f"""
+        SELECT {FIN_COLS} FROM approved_fin_facts
+        WHERE (%(c)s::text IS NULL OR company_id = %(cid)s OR company ILIKE '%%' || %(c)s || '%%')
+          AND (%(m)s::text IS NULL OR metric = %(m)s) AND (%(st)s::text IS NULL OR status = %(st)s)
+        ORDER BY coalesce(published_at, learned_at) DESC, id LIMIT %(n)s""",
+                        {"c": company, "cid": cid, "m": metric, "st": status, "n": max(1, min(limit, 500))}).fetchall()
+    feeds = conn.execute("""SELECT id, name, status FROM source_registry
+                            WHERE config->>'kind' = 'press_release' ORDER BY id""").fetchall()
+    return {"company": company, "company_id": cid, "count": len(rows), "facts": rows, "sources": feeds,
+            "note": "Values and periods are copied from the quote. Company releases are read once their source is "
+                    "approved; until then facts come from approved news and regulator documents."}
+
+
+# ------------------------------------------------------------------ Technology agent (migration 37, read-only)
+TECH_COLS = """id, tech_key, technology, kind, stage, project, title, value, unit, event_date, date_precision, regions,
+               quote, source_id, chunk_id, publisher, document, url, published_at, learned_at"""
+
+
+@app.get("/technology", tags=["technology"],
+         summary="The technologies (storage, hydrogen, offshore wind / HVDC, solar, electrification, grid tech, "
+                 "nuclear), with documents, verified signals, signals about Belgium and the latest signal date")
+def technology_list(user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute("""
+        SELECT t.key, t.name, t.description, t.keywords,
+               (SELECT count(*) FROM approved_document_topics d WHERE d.topic_key = t.key) AS documents,
+               (SELECT count(*) FROM approved_tech_signals g WHERE g.tech_key = t.key) AS signals,
+               (SELECT count(*) FROM approved_tech_signals g WHERE g.tech_key = t.key AND 'BE' = ANY(g.regions))
+                   AS signals_be,
+               (SELECT max(coalesce(g.published_at, g.learned_at)) FROM approved_tech_signals g
+                 WHERE g.tech_key = t.key) AS latest
+        FROM topics t WHERE t.parent = 'technology' ORDER BY signals DESC, documents DESC, t.key""").fetchall()
+
+
+@app.get("/technology/signals", tags=["technology"],
+         summary="Verified technology signals (milestone | capacity | cost | policy | innovation), newest first; "
+                 "each with its exact quote, value and date as written, regions (set by code) and source")
+def technology_signals(tech: str | None = None, region: str | None = None,
+                       kind: Literal["milestone", "capacity", "cost", "policy", "innovation"] | None = None,
+                       since: str | None = None, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
+    from agent import technology as tech_agent
+    try:
+        with _llm_conn() as c:
+            k = tech_agent.resolve_key(c, tech)       # key, name, keyword or an everyday word ("batteries")
+    except ValueError:
+        raise HTTPException(404, "Unknown technology (see GET /technology)")
+    rows = conn.execute(f"""
+        SELECT {TECH_COLS} FROM approved_tech_signals
+        WHERE (%(k)s::text IS NULL OR tech_key = %(k)s) AND (%(r)s::text IS NULL OR upper(%(r)s) = ANY(regions))
+          AND (%(kd)s::text IS NULL OR kind = %(kd)s)
+          AND (%(s)s::date IS NULL OR coalesce(published_at, learned_at) >= %(s)s::date)
+        ORDER BY coalesce(published_at, learned_at) DESC, ('BE' = ANY(regions)) DESC, id LIMIT %(n)s""",
+                        {"k": k, "r": region, "kd": kind, "s": since, "n": max(1, min(limit, 500))}).fetchall()
+    return {"technology": k, "region": region, "kind": kind, "count": len(rows), "signals": rows,
+            "note": "Values and dates are copied from the quote; regions come from the quote and title (code)."}
+
+
 # ------------------------------------------------------------------ Markets agent (read-only)
 @app.get("/markets", tags=["markets"],
          summary="Tracked market series: what is live (Elia), what waits for a source or the ENTSO-E token, "
@@ -678,11 +756,14 @@ def market_stats(series: str, start: str | None = Query(default=None, alias="fro
 
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
-         summary="Simple cards in one format: market | regulatory | companies | infrastructure | outages | summary. "
+         summary="Simple cards in one format: market | regulatory | companies | financial | infrastructure | "
+                 "technology | "
+                 "outages | summary. "
                  "Each has a title, a headline number or trend, short text, sources with dates, a status "
                  "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
                  "companies and products")
-def intel_cards(category: Literal["market", "regulatory", "companies", "infrastructure", "outages", "summary"]
+def intel_cards(category: Literal["market", "regulatory", "companies", "financial", "infrastructure", "technology",
+                                  "outages", "summary"]
                 | None = None,
                 mine: bool = False, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
     from agent import cards as intel
@@ -726,6 +807,28 @@ def outages_list(zone: str | None = None, active: bool | None = None, unplanned:
             "note": "Times are UTC. Empty until an outage source is approved; see feeds for what waits and why."}
 
 
+@app.get("/consultations", tags=["regulation"],
+         summary="Public consultations (CREG, ACER) with status and deadline: open ones first, nearest deadline "
+                 "first. Filter by status (open / closed), publisher, keyword in the title or policy area")
+def consultations_list(status: str | None = None, publisher: str | None = None, q: str | None = None,
+                       limit: int = 100, user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute("""
+        SELECT id, publisher, code, title, status, opened_at, deadline, published_at, policy_area, language, url,
+               source_id, first_seen, updated_at,
+               CASE WHEN status = 'open' AND deadline IS NOT NULL
+                    THEN (deadline AT TIME ZONE 'UTC')::date - (now() AT TIME ZONE 'UTC')::date END AS days_left
+        FROM approved_consultations
+        WHERE (%(s)s::text IS NULL OR status = lower(%(s)s))
+          AND (%(p)s::text IS NULL OR publisher = upper(%(p)s))
+          AND (%(q)s::text IS NULL OR title ILIKE '%%' || %(q)s || '%%' OR policy_area ILIKE '%%' || %(q)s || '%%'
+               OR code ILIKE '%%' || %(q)s || '%%')
+        ORDER BY status = 'open' DESC, CASE WHEN status = 'open' THEN deadline END ASC NULLS LAST,
+                 deadline DESC NULLS LAST
+        LIMIT %(n)s""", {"s": status, "p": publisher, "q": q, "n": max(1, min(limit, 500))}).fetchall()
+    return {"count": len(rows), "consultations": rows,
+            "note": "Times are UTC. Status and deadline as the publisher's page states them on the last collection."}
+
+
 @app.post("/intel/estimate", tags=["intel"], status_code=201,
           summary="Write a new 'what this may mean for Elia' line from the top verified cards (one small-model call, "
                   "about $0.0003; labelled status=estimate, never a fact; daily budget enforced)")
@@ -754,6 +857,181 @@ def usage(user=Depends(require("read")), conn=Depends(db)):
 def health(conn=Depends(db)):
     conn.execute("SELECT 1")
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ search + documents (wiki, read-only, no model)
+# One search box across everything: graph entities, documents (title and text), topics, market series, registry
+# sources, alerts and technology signals. Postgres full-text ('simple' config, every word as a prefix), so it costs
+# nothing and answers in milliseconds. Only approved sources and the current version of each document are searched.
+SEARCH_TYPES = ("entity", "document", "topic", "series", "source", "alert", "tech")
+HL = "StartSel=[[, StopSel=]], MaxFragments=1, MaxWords=28, MinWords=12, ShortWord=2, FragmentDelimiter=' … '"
+HL_ALL = "StartSel=[[, StopSel=]], HighlightAll=true"
+
+# Each type: (inner query, highlight options). The inner query ranks and limits; the snippet is cut afterwards,
+# only for the rows shown. Inner columns: id, sub, title, meta, date, score, total, hl_text.
+NOT_SUPERSEDED = "a.id NOT IN (SELECT supersedes FROM changes WHERE supersedes IS NOT NULL)"
+SEARCH_SQL = {
+    "entity": ("""
+        WITH al AS (SELECT canonical_entity(entity_id) AS cid, string_agg(alias, ' ') AS names
+                    FROM entity_aliases GROUP BY 1)
+        SELECT e.id::text AS id, e.kind AS sub, e.name AS title, e.country AS meta, NULL::timestamptz AS date,
+               coalesce(e.description, '') AS hl_text,
+               ts_rank(v, q) + CASE WHEN lower(e.name) = %(raw)s THEN 10 WHEN lower(e.name) LIKE %(raw)s || '%%' THEN 2
+                                    ELSE 0 END AS score,
+               count(*) OVER () AS total
+        FROM entities e LEFT JOIN al ON al.cid = e.id, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', e.name || ' ' || coalesce(e.description, '') || ' ' ||
+                                         coalesce(al.names, ''))) x(v)
+        WHERE canonical_entity(e.id) = e.id AND e.kind <> 'document' AND v @@ q
+        ORDER BY score DESC, e.name LIMIT %(lim)s""", HL_ALL),
+    "document": ("""
+        WITH q AS (SELECT to_tsquery('simple', %(tq)s) AS q),
+        docs AS (SELECT DISTINCT ON (s.url) s.* FROM approved_sources s WHERE coalesce(s.kind, '') <> 'data'
+                 ORDER BY s.url, s.fetched_at DESC, s.id DESC),
+        hits AS (SELECT c.source_id, max(ts_rank(c.tsv, q.q)) AS r,
+                        (array_agg(c.id ORDER BY ts_rank(c.tsv, q.q) DESC))[1] AS best
+                 FROM approved_chunks c, q WHERE c.tsv @@ q.q GROUP BY 1),
+        found AS (SELECT d.id, d.title, d.publisher, d.published_at, d.kind, h.best,
+                         coalesce(h.r, 0) + CASE WHEN to_tsvector('simple', coalesce(d.title, '')) @@ q.q
+                                                 THEN 1 ELSE 0 END AS score
+                  FROM docs d CROSS JOIN q LEFT JOIN hits h ON h.source_id = d.id
+                  WHERE h.source_id IS NOT NULL
+                     OR to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.publisher, '')) @@ q.q),
+        top AS (SELECT f.*, count(*) OVER () AS total FROM found f
+                ORDER BY f.score DESC, f.published_at DESC NULLS LAST LIMIT %(lim)s)
+        SELECT t.id::text AS id, t.kind AS sub, coalesce(t.title, t.publisher) AS title, t.publisher AS meta,
+               t.published_at AS date, coalesce(ch.text, t.title, '') AS hl_text, t.score, t.total
+        FROM top t LEFT JOIN approved_chunks ch ON ch.id = t.best""", HL),
+    "topic": ("""
+        SELECT t.key AS id, t.parent AS sub, t.name AS title, NULL AS meta, NULL::timestamptz AS date,
+               t.description AS hl_text, ts_rank(v, q) AS score, count(*) OVER () AS total
+        FROM topics t, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', t.key || ' ' || t.name || ' ' || t.description || ' ' ||
+                                         array_to_string(t.keywords, ' ') || ' ' || array_to_string(t.products, ' '))) x(v)
+        WHERE v @@ q ORDER BY score DESC, t.name LIMIT %(lim)s""", HL_ALL),
+    "series": ("""
+        SELECT m.key AS id, m.status AS sub, m.name AS title, m.provider || coalesce(' · ' || m.unit, '') AS meta,
+               NULL::timestamptz AS date, coalesce(m.description, '') AS hl_text,
+               ts_rank(v, q) + CASE WHEN m.status = 'active' THEN 0.5 ELSE 0 END AS score, count(*) OVER () AS total
+        FROM market_series m, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', replace(m.key, '_', ' ') || ' ' || m.name || ' ' ||
+                      coalesce(m.description, '') || ' ' || m.provider || ' ' ||
+                      array_to_string(coalesce(m.products, '{}'), ' '))) x(v)
+        WHERE v @@ q ORDER BY score DESC, m.name LIMIT %(lim)s""", HL_ALL),
+    "source": ("""
+        SELECT r.id::text AS id, r.status AS sub, r.name AS title, r.publisher || ' · ' || r.type AS meta,
+               r.updated_at AS date, r.start_url AS hl_text, ts_rank(v, q) AS score, count(*) OVER () AS total
+        FROM source_registry r, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', r.name || ' ' || r.publisher || ' ' || r.type || ' ' ||
+                      regexp_replace(r.start_url, '[^a-zA-Z0-9]+', ' ', 'g'))) x(v)
+        WHERE v @@ q ORDER BY score DESC, r.name LIMIT %(lim)s""", HL_ALL),
+    "alert": (f"""
+        SELECT a.id::text AS id, a.severity AS sub, coalesce(a.title, a.summary) AS title, a.rule AS meta,
+               a.happened_from AS date, coalesce(a.summary, '') AS hl_text, ts_rank(v, q) AS score,
+               count(*) OVER () AS total
+        FROM approved_changes a, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', coalesce(a.title, '') || ' ' || coalesce(a.summary, '') || ' ' ||
+                      coalesce(a.subject, '') || ' ' || coalesce(a.publisher, '') || ' ' ||
+                      array_to_string(coalesce(a.products, '{{}}'), ' '))) x(v)
+        WHERE v @@ q AND {NOT_SUPERSEDED}
+        ORDER BY score DESC, a.happened_from DESC LIMIT %(lim)s""", HL),
+    "tech": ("""
+        SELECT t.id::text AS id, t.kind AS sub, t.title AS title, t.technology || coalesce(' · ' || t.publisher, '') AS meta,
+               coalesce(t.event_date::timestamptz, t.published_at) AS date, coalesce(t.quote, '') AS hl_text,
+               ts_rank(v, q) AS score, count(*) OVER () AS total, t.source_id
+        FROM approved_tech_signals t, to_tsquery('simple', %(tq)s) q,
+             LATERAL (SELECT to_tsvector('simple', coalesce(t.title, '') || ' ' || coalesce(t.technology, '') || ' ' ||
+                      coalesce(t.project, '') || ' ' || coalesce(t.quote, ''))) x(v)
+        WHERE v @@ q ORDER BY score DESC, date DESC NULLS LAST LIMIT %(lim)s""", HL),
+}
+
+
+def search_terms(q: str) -> tuple[str, list[str]]:
+    """'aFRR price' -> 'afrr:* & price:*'. Words only (letters, digits, any script), at most 8."""
+    words = re.findall(r"\w+", q.lower(), flags=re.UNICODE)[:8]
+    return " & ".join(f"{w}:*" for w in words), words
+
+
+@app.get("/search", tags=["search"],
+         summary="Search everything at once: entities, documents (title and text), topics, market series, sources, "
+                 "alerts and technology signals. Full-text, no model, approved sources only. Highlights are [[...]]")
+def search(q: str = Query(min_length=1, max_length=200), types: str | None = None, limit: int = 6,
+           user=Depends(require("read")), conn=Depends(db)):
+    t0 = time.perf_counter()
+    tq, words = search_terms(q)
+    wanted = [t for t in (types.split(",") if types else SEARCH_TYPES) if t in SEARCH_TYPES]
+    groups, counts = [], {}
+    if words:
+        p = {"tq": tq, "raw": " ".join(words), "lim": max(1, min(limit, 50))}
+        for t in wanted:
+            inner, opts = SEARCH_SQL[t]
+            rows = conn.execute(f"""SELECT x.*, ts_headline('simple', x.hl_text, to_tsquery('simple', %(tq)s),
+                                                            %(opts)s) AS snippet
+                                    FROM ({inner}) x ORDER BY x.score DESC""", {**p, "opts": opts}).fetchall()
+            for r in rows:
+                r.pop("hl_text", None)
+            counts[t] = rows[0]["total"] if rows else 0
+            if rows:
+                groups.append({"type": t, "total": counts[t],
+                               "hits": [{k: v for k, v in r.items() if k != "total"} | {"type": t} for r in rows]})
+    best = lambda g: max(float(h["score"] or 0) for h in g["hits"])
+    groups.sort(key=lambda g: -best(g))
+    return {"query": q, "words": words, "took_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "total": sum(counts.values()), "counts": counts, "groups": groups}
+
+
+@app.get("/documents", tags=["search"],
+         summary="Documents (current version, approved sources), newest first; filter by registry source or topic")
+def documents(registry_id: int | None = None, topic: str | None = None, limit: int = 50,
+              user=Depends(require("read")), conn=Depends(db)):
+    return conn.execute("""
+        SELECT * FROM (SELECT DISTINCT ON (s.url) s.id, s.title, s.publisher, s.url, s.kind, s.published_at,
+                                                  s.fetched_at, s.registry_id
+                       FROM approved_sources s ORDER BY s.url, s.fetched_at DESC, s.id DESC) s
+        WHERE coalesce(s.kind, '') <> 'data'
+          AND (%(r)s::bigint IS NULL OR s.registry_id = %(r)s)
+          AND (%(t)s::text IS NULL OR EXISTS (SELECT 1 FROM approved_document_topics d
+                                              WHERE d.source_id = s.id AND d.topic_key = %(t)s))
+        ORDER BY s.published_at DESC NULLS LAST, s.id DESC LIMIT %(n)s""",
+        {"r": registry_id, "t": topic, "n": max(1, min(limit, 500))}).fetchall()
+
+
+@app.get("/documents/{sid}", tags=["search"],
+         summary="One document: where it came from, its text (in parts), topics, graph entity and facts, alerts, "
+                 "technology signals, other versions")
+def document(sid: int, user=Depends(require("read")), conn=Depends(db)):
+    d = conn.execute("""SELECT s.id, s.title, s.publisher, s.url, s.kind, s.published_at, s.fetched_at, s.registry_id,
+                               r.name AS registry_name
+                        FROM approved_sources s LEFT JOIN source_registry r ON r.id = s.registry_id
+                        WHERE s.id = %s""", (sid,)).fetchone()
+    if not d:
+        raise HTTPException(404, "No such document (or its source is not approved)")
+    current = conn.execute("""SELECT id FROM approved_sources WHERE url = %s ORDER BY fetched_at DESC, id DESC
+                              LIMIT 1""", (d["url"],)).fetchone()
+    d["current_id"] = current["id"] if current else d["id"]
+    d["versions"] = conn.execute("""SELECT id, fetched_at FROM approved_sources WHERE url = %s
+                                    ORDER BY fetched_at DESC""", (d["url"],)).fetchall()
+    d["chunks"] = conn.execute("""SELECT id, chunk_index, text FROM approved_chunks WHERE source_id = %s
+                                  ORDER BY chunk_index LIMIT 40""", (sid,)).fetchall()
+    d["topics"] = conn.execute("""SELECT d.topic_key, t.name, d.confidence, d.method, d.evidence
+                                  FROM approved_document_topics d JOIN topics t ON t.key = d.topic_key
+                                  WHERE d.source_id = %s ORDER BY d.confidence DESC""", (sid,)).fetchall()
+    ent = conn.execute("""SELECT canonical_entity(id) AS id FROM entities WHERE kind = 'document' AND source_id = %s
+                          ORDER BY id LIMIT 1""", (sid,)).fetchone()
+    d["entity_id"] = ent["id"] if ent else None
+    d["facts"] = conn.execute("""
+        SELECT g.id, g.subject_cid AS source, s.name AS source_name, s.kind AS source_kind, g.predicate,
+               g.object_cid AS target, o.name AS target_name, o.kind AS target_kind, g.detail, g.quote, g.verdict,
+               g.happened_at
+        FROM graph_lines g JOIN entities s ON s.id = g.subject_cid JOIN entities o ON o.id = g.object_cid
+        WHERE g.source_id = %s ORDER BY (g.predicate = 'mentions'), g.id""", (sid,)).fetchall()
+    d["alerts"] = conn.execute(f"""
+        SELECT a.id, a.rule, a.severity, coalesce(a.title, a.summary) AS title, a.happened_from
+        FROM approved_changes a WHERE %s = ANY(a.source_ids) AND {NOT_SUPERSEDED}
+        ORDER BY a.happened_from DESC LIMIT 30""", (sid,)).fetchall()
+    d["tech_signals"] = conn.execute(f"""SELECT {TECH_COLS} FROM approved_tech_signals WHERE source_id = %s
+                                         ORDER BY event_date NULLS LAST, id""", (sid,)).fetchall()
+    return d
 
 
 # ------------------------------------------------------------------ knowledge graph (agent/agent/graph.py)
@@ -810,6 +1088,7 @@ def graph_entity(eid: int, as_of: str | None = None, user=Depends(require("read"
     if not e:
         raise HTTPException(404, "No such entity")
     e["merged_from_request"] = asked if asked != eid else None
+    e["alert"] = _event_alerts(conn, [eid]).get(eid) if e["kind"] == "event" else None
     e["aliases"] = sorted({r["alias"] for r in conn.execute(
         "SELECT alias FROM entity_aliases WHERE canonical_entity(entity_id) = %s", (eid,))})
     e["merges"] = conn.execute("""SELECT m.id, m.at, m.actor, f.name AS merged, m.method, m.score, m.reason
@@ -824,6 +1103,25 @@ def graph_entity(eid: int, as_of: str | None = None, user=Depends(require("read"
                                           WHERE %s IN (canonical_entity(subject_id), canonical_entity(object_id))
                                             AND verdict NOT IN ('supported', 'by_code')""", (eid,)).fetchone()["n"]
     return e
+
+
+def _event_alerts(conn, ids: list[int]) -> dict[int, dict]:
+    """For event bubbles: the alert they stand for, at its CURRENT version (a correction replaces the original)."""
+    if not ids:
+        return {}
+    rows = conn.execute("""
+        WITH RECURSIVE link AS (
+            SELECT DISTINCT e AS entity, g.change_id AS cid FROM graph_lines g,
+                   unnest(ARRAY[g.subject_cid, g.object_cid]) e
+            WHERE g.change_id IS NOT NULL AND e = ANY(%(ids)s)),
+        chain AS (SELECT entity, cid, 0 AS n FROM link
+                  UNION ALL SELECT chain.entity, c.id, chain.n + 1 FROM changes c JOIN chain ON c.supersedes = chain.cid
+                  WHERE chain.n < 20)
+        SELECT DISTINCT ON (chain.entity) chain.entity, a.id, a.rule, a.severity, a.new_value, a.unit,
+               a.happened_from, a.happened_to, a.supersedes IS NOT NULL AS corrected
+        FROM chain JOIN approved_changes a ON a.id = chain.cid
+        ORDER BY chain.entity, chain.n DESC""", {"ids": ids}).fetchall()
+    return {r.pop("entity"): r for r in rows}
 
 
 @app.get("/graph/neighbourhood", tags=["graph"],
@@ -863,6 +1161,9 @@ def graph_neighbourhood(entity: str, depth: int = 1, as_of: str | None = None, p
     nodes = conn.execute("""SELECT e.id, e.kind, e.name, e.country,
                                    (SELECT count(*) FROM graph_lines g WHERE e.id IN (g.subject_cid, g.object_cid)) AS lines
                             FROM entities e WHERE id = ANY(%s)""", (list(seen),)).fetchall()
+    alerts = _event_alerts(conn, [n["id"] for n in nodes if n["kind"] == "event"])
+    for n in nodes:
+        n["alert"] = alerts.get(n["id"])
     return {"center": start["id"], "depth": depth, "as_of": as_of, "nodes": nodes, "edges": list(edges.values())}
 
 
@@ -1189,3 +1490,599 @@ def meeting_brief(bid: int, user=Depends(current_user), conn=Depends(db)):
     if not b:
         raise HTTPException(404, "No such briefing of yours")
     return b
+
+
+# ------------------------------------------------------------------ agent operations (admins)
+# Every agent already leaves a trail, so these endpoints only READ it; nothing new is logged:
+#   llm_usage       one row per model call; `question` names the job ("verify ask <run>", "digest watch 1 for ana")
+#   verifier_log    the verifier's verdict per sentence (call_id = llm_usage.run_id)
+#   collector_runs, changes, delivery_log, eval_runs, source_registry.onboarding_report
+# Admins only (manage_users), like /chat/messages: the trail holds every user's questions.
+AGENTS = ("onboarding", "collector", "detector", "graph", "positions", "companies", "resolver", "technology", "financial",
+          "ask", "digest", "briefer", "verifier", "evals", "delivery")
+LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "ask", "digest", "briefer", "verifier"}
+
+# Which agent made a model call, from the label it logged. Anchored patterns, so a user question that
+# happens to start with "verify" or "positions" stays with the Q&A agent.
+AGENT_OF_CALL = r"""CASE
+    WHEN question ~ '^verify (ask|digest|trap|graph|position|meeting|topic|technology|financial) ' THEN 'verifier'
+    WHEN question ~ '^digest watch \d+ for '                         THEN 'digest'
+    WHEN question ~ '^graph extract chunk \d+'                       THEN 'graph'
+    WHEN question ~ '^resolver suggestions for \d+ pairs'            THEN 'resolver'
+    WHEN question ~ '^meeting brief \d+'                             THEN 'briefer'
+    WHEN question ~ '^positions \d+ chunk \d+'                       THEN 'positions'
+    WHEN question ~ '^company types for \d+ names'                   THEN 'companies'
+    WHEN question ~ '^technology signals (v\d+ )?doc \d+'          THEN 'technology'
+    WHEN question ~ '^financials (v\d+ doc \d+|dry-run )'           THEN 'financial'
+    ELSE 'ask' END"""
+
+CHECK_TITLE = {"ask": "Checked an answer", "digest": "Checked a digest", "trap": "Trap test",
+               "graph": "Checked extracted facts", "position": "Checked a position",
+               "meeting": "Checked a meeting brief", "topic": "Checked dated events",
+               "technology": "Checked technology signals", "financial": "Checked financial facts"}
+
+
+def _verdicts(rows) -> dict:
+    out = {"supported": 0, "partly": 0, "not_supported": 0, "not_verified": 0}
+    for r in rows:
+        for k in out:
+            out[k] += r.get(k, 0) or 0
+    return out
+
+
+def _verdict_text(v: dict) -> str:
+    parts = [f"{v['supported']} supported"]
+    if v["partly"]:
+        parts.append(f"{v['partly']} partly")
+    if v["not_supported"]:
+        parts.append(f"{v['not_supported']} not supported")
+    if v["not_verified"]:
+        parts.append(f"{v['not_verified']} not verified")
+    return ", ".join(parts)
+
+
+def _ev(agent, at, title, outcome="ok", badge=None, detail=None, run_id=None, ref=None,
+        cost_usd=0, tokens=0, key=None) -> dict:
+    """One action of one agent. outcome drives health: ok | warning | error | neutral."""
+    return {"key": key or f"{agent}:{run_id or ''}:{at.isoformat()}", "agent": agent, "at": at, "title": title,
+            "detail": detail, "outcome": outcome, "badge": badge, "run_id": run_id, "ref": ref,
+            "cost_usd": float(cost_usd or 0), "tokens": int(tokens or 0)}
+
+
+def _llm_events(conn, since, until) -> list[dict]:
+    calls = conn.execute(f"""
+        SELECT run_id::text AS run_id, question, {AGENT_OF_CALL} AS agent, min(at) AS at, count(*) AS steps,
+               sum(tokens_in + tokens_out) AS tokens, sum(cost_usd) AS cost_usd, string_agg(DISTINCT model, ', ') AS models
+        FROM llm_usage WHERE at >= %(since)s AND (%(until)s::timestamptz IS NULL OR at < %(until)s)
+        GROUP BY run_id, question""", {"since": since, "until": until}).fetchall()
+    if not calls:
+        return []
+    runs = list({c["run_id"] for c in calls})
+    # verdicts of each verifier call, and of the checks made on each answer (verify ask <run_id>)
+    vrows = conn.execute("""
+        SELECT call_id::text AS call_id, kind, ref,
+               count(*) FILTER (WHERE verdict = 'supported')     AS supported,
+               count(*) FILTER (WHERE verdict = 'partly')        AS partly,
+               count(*) FILTER (WHERE verdict = 'not_supported') AS not_supported,
+               count(*) FILTER (WHERE verdict = 'not_verified')  AS not_verified
+        FROM verifier_log WHERE call_id::text = ANY(%(r)s) OR (kind = 'ask' AND ref = ANY(%(r)s))
+        GROUP BY 1, 2, 3""", {"r": runs}).fetchall()
+    by_call = {v["call_id"]: v for v in vrows}
+    checks_of: dict[str, list] = {}
+    for v in vrows:
+        if v["kind"] == "ask":
+            checks_of.setdefault(v["ref"], []).append(v)
+    # names for "positions 5 chunk 9" / "meeting brief 5"
+    ids = {int(m.group(1)) for c in calls if (m := re.match(r"^(?:positions|meeting brief) (\d+)", c["question"] or ""))}
+    names = {r["id"]: r["name"] for r in conn.execute(
+        "SELECT id, name FROM entities WHERE id = ANY(%s)", (list(ids),))} if ids else {}
+
+    out = []
+    for c in calls:
+        q, a = c["question"] or "", c["agent"]
+        outcome, badge, detail, ref = "ok", None, f"{c['steps']} model call{'s' if c['steps'] != 1 else ''} · {c['models']}", None
+        if a == "ask":
+            title = q[:160]
+            checks = checks_of.get(c["run_id"])
+            if checks:
+                v = _verdicts(checks)
+                detail += f" · verifier: {_verdict_text(v)}"
+                removed = v["not_supported"] + v["not_verified"]
+                outcome, badge = ("warning", f"{removed} removed") if removed else ("ok", "verified")
+            else:
+                outcome, badge = "neutral", "not checked"
+        elif a == "verifier":
+            m = re.match(r"^verify (\w+) ?(.*)$", q)
+            kind, vref = (m.group(1), m.group(2)) if m else ("", "")
+            shown = vref if kind in ("digest", "trap") else ""   # ask/meeting/position refs say nothing new
+            title = CHECK_TITLE.get(kind, "Checked sentences") + (f" · {shown}" if shown else "")
+            v = by_call.get(c["run_id"])
+            if v:
+                v = _verdicts([v])
+                detail = f"{_verdict_text(v)} · {c['models']}"
+                bad = v["not_supported"] + v["not_verified"]
+                if kind == "trap":   # traps are planted errors: catching them is the point
+                    outcome, badge = "neutral", f"caught {bad}"
+                else:
+                    outcome, badge = ("warning", f"{bad} rejected") if bad else ("ok", "all supported")
+            else:
+                outcome, badge = "neutral", "no verdicts"
+            if kind == "ask" and vref:
+                ref = {"type": "run", "id": vref}
+        elif a == "digest":
+            m = re.match(r"^digest watch (\d+) for (\S+)", q)
+            title = f"Wrote a digest for {m.group(2)} (watch {m.group(1)})" if m else q
+        elif a == "graph":
+            title = f"Extracted facts from chunk {q.rsplit(' ', 1)[-1]}"
+        elif a == "positions":
+            m = re.match(r"^positions (\d+) chunk (\d+)", q)
+            title = f"Read positions of {names.get(int(m.group(1)), 'company ' + m.group(1))} (chunk {m.group(2)})" if m else q
+        elif a == "briefer":
+            m = re.match(r"^meeting brief (\d+)", q)
+            title = f"Wrote a meeting brief on {names.get(int(m.group(1)), 'company ' + m.group(1))}" if m else q
+        elif a == "resolver":
+            title = "Suggested merges for " + q.removeprefix("resolver suggestions for ")
+        elif a == "companies":
+            title = "Classified " + q.removeprefix("company types for ")
+        elif a == "technology":
+            title = f"Read technology signals in document {q.rsplit(' ', 1)[-1]}"
+        elif a == "financial":
+            title = (f"Read financial facts in document {q.rsplit(' ', 1)[-1]}" if " doc " in q
+                     else "Dry run: " + q.removeprefix("financials dry-run "))
+        else:
+            title = q
+        out.append(_ev(a, c["at"], title, outcome, badge, detail, c["run_id"], ref, c["cost_usd"], c["tokens"],
+                       key=f"llm:{c['run_id']}:{q[:40]}"))
+    return out
+
+
+def _agent_events(conn, since, until=None, agents: set[str] | None = None) -> list[dict]:
+    """Every agent action in [since, until), newest first."""
+    want = agents or set(AGENTS)
+    p = {"since": since, "until": until}
+    win = "%(since)s AND (%(until)s::timestamptz IS NULL OR {col} < %(until)s)"
+    out: list[dict] = []
+    if want & LLM_AGENTS:
+        out += [e for e in _llm_events(conn, since, until) if e["agent"] in want]
+    if "collector" in want:
+        for r in conn.execute(f"""
+                SELECT c.id, c.source_id, s.name, c.started_at, c.finished_at, c.status, c.items_new, c.items_unchanged, c.error
+                FROM collector_runs c JOIN source_registry s ON s.id = c.source_id
+                WHERE c.started_at >= {win.format(col='c.started_at')}""", p):
+            outcome = {"ok": "ok", "refused": "warning", "running": "neutral"}.get(r["status"], "error")
+            detail = r["error"] or f"{r['items_new']} new · {r['items_unchanged']} unchanged"
+            verb = {"refused": "Refused to collect", "error": "Failed to collect", "running": "Collecting"}.get(r["status"], "Collected")
+            out.append(_ev("collector", r["started_at"], f"{verb} {r['name']}", outcome, r["status"], detail,
+                           ref={"type": "source", "id": r["source_id"]}, key=f"collector:{r['id']}"))
+    if "detector" in want:
+        for r in conn.execute(f"""
+                SELECT id, rule, severity, summary, publisher, detected_at, supersedes FROM changes
+                WHERE detected_at >= {win.format(col='detected_at')}""", p):
+            detail = r["rule"].replace("_", " ") + (f" · {r['publisher']}" if r["publisher"] else "") \
+                + (f" · corrects #{r['supersedes']}" if r["supersedes"] else "")
+            out.append(_ev("detector", r["detected_at"], r["summary"], "ok", r["severity"], detail,
+                           ref={"type": "change", "id": r["id"]}, key=f"detector:{r['id']}"))
+    if "delivery" in want:
+        for r in conn.execute(f"""
+                SELECT id, at, channel, owner, kind, status, target, detail FROM delivery_log
+                WHERE at >= {win.format(col='at')}""", p):
+            outcome = {"sent": "ok", "failed": "error", "error": "error"}.get(r["status"] or "", "neutral")
+            title = f"{(r['kind'] or 'message').capitalize()} to {r['owner']} via {r['channel']}"
+            out.append(_ev("delivery", r["at"], title, outcome, r["status"] or "logged", r["detail"] or r["target"],
+                           key=f"delivery:{r['id']}"))
+    if "evals" in want:
+        for r in conn.execute(f"""
+                SELECT id, at, model, questions, passed, error_rate, cost_usd FROM eval_runs
+                WHERE at >= {win.format(col='at')}""", p):
+            er = float(r["error_rate"])
+            out.append(_ev("evals", r["at"], f"Evaluation: {r['passed']} of {r['questions']} questions passed",
+                           "warning" if er > 0.2 else "ok", f"{er:.0%} errors", f"model {r['model']}",
+                           cost_usd=r["cost_usd"], ref={"type": "eval", "id": r["id"]}, key=f"evals:{r['id']}"))
+    if "onboarding" in want:
+        # Only the latest check of each source is kept (it lives on the registry row).
+        for r in conn.execute(f"""
+                SELECT id, name, (onboarding_report->>'checked_at')::timestamptz AS at, onboarding_report->>'checked_by' AS by,
+                       onboarding_report->>'detected_type' AS type,
+                       coalesce(jsonb_array_length(CASE WHEN jsonb_typeof(onboarding_report->'warnings') = 'array'
+                                                        THEN onboarding_report->'warnings' END), 0) AS warnings
+                FROM source_registry WHERE onboarding_report ? 'checked_at'
+                  AND (onboarding_report->>'checked_at')::timestamptz >= {win.format(col="(onboarding_report->>'checked_at')::timestamptz")}""", p):
+            n = r["warnings"]
+            detail = f"detected {r['type'] or 'unknown type'}" + (f" · asked by {r['by']}" if r["by"] else "")
+            out.append(_ev("onboarding", r["at"], f"Checked {r['name']}", "warning" if n else "ok",
+                           f"{n} warning{'s' if n != 1 else ''}" if n else "clean", detail,
+                           ref={"type": "source", "id": r["id"]}, key=f"onboarding:{r['id']}"))
+    out.sort(key=lambda e: e["at"], reverse=True)
+    return out
+
+
+def _last_seen(conn) -> dict:
+    """When each agent last did anything, ever (so an idle agent still says when it last ran)."""
+    seen = {r["agent"]: r["at"] for r in conn.execute(
+        f"SELECT {AGENT_OF_CALL} AS agent, max(at) AS at FROM llm_usage GROUP BY 1")}
+    for agent, sql in (("collector", "SELECT max(started_at) FROM collector_runs"),
+                       ("detector", "SELECT max(detected_at) FROM changes"),
+                       ("delivery", "SELECT max(at) FROM delivery_log"),
+                       ("evals", "SELECT max(at) FROM eval_runs"),
+                       ("onboarding", "SELECT max((onboarding_report->>'checked_at')::timestamptz) FROM source_registry")):
+        seen[agent] = conn.execute(sql).fetchone()["max"]
+    return seen
+
+
+def _health(evs: list[dict]) -> dict:
+    if not evs:
+        return {"state": "idle", "label": "Idle"}
+    errors = sum(e["outcome"] == "error" for e in evs)
+    warnings = sum(e["outcome"] == "warning" for e in evs)
+    if evs[0]["outcome"] == "error":
+        return {"state": "failing", "label": "Last action failed"}
+    if errors:
+        return {"state": "degraded", "label": f"{errors} error{'s' if errors != 1 else ''}"}
+    if warnings / len(evs) > 0.25:
+        return {"state": "attention", "label": f"{warnings} of {len(evs)} need a look"}
+    return {"state": "healthy", "label": "Healthy"}
+
+
+def _metrics(agent: str, evs: list[dict], conn, since) -> list[dict]:
+    """A few numbers that say how well this agent works, beyond 'how often'."""
+    m: list[dict] = []
+    if agent == "ask" and evs:
+        removed = sum(int(e["badge"].split()[0]) for e in evs if e["badge"] and e["badge"].endswith("removed"))
+        m += [{"label": "Answers with a sentence removed", "value": sum(e["outcome"] == "warning" for e in evs), "unit": "count"},
+              {"label": "Sentences removed", "value": removed, "unit": "count"},
+              {"label": "Average cost per answer", "value": sum(e["cost_usd"] for e in evs) / len(evs), "unit": "usd"}]
+    elif agent == "verifier":
+        v = conn.execute("""SELECT count(*) AS n, count(*) FILTER (WHERE verdict = 'supported') AS ok,
+                                   count(*) FILTER (WHERE verdict IN ('not_supported', 'not_verified')) AS bad
+                            FROM verifier_log WHERE at >= %s AND kind <> 'trap'""", (since,)).fetchone()
+        m += [{"label": "Sentences judged (excl. traps)", "value": v["n"], "unit": "count"},
+              {"label": "Supported", "value": v["ok"] / v["n"] if v["n"] else None, "unit": "pct"},
+              {"label": "Rejected", "value": v["bad"], "unit": "count"}]
+    elif agent == "collector":
+        r = conn.execute("""SELECT coalesce(sum(items_new), 0) AS new, count(*) FILTER (WHERE status = 'refused') AS refused
+                            FROM collector_runs WHERE started_at >= %s""", (since,)).fetchone()
+        m += [{"label": "New items stored", "value": r["new"], "unit": "count"},
+              {"label": "Runs refused (source not approved)", "value": r["refused"], "unit": "count"}]
+    elif agent == "detector":
+        for sev in ("major", "notable"):
+            m.append({"label": f"{sev.capitalize()} changes", "value": sum(e["badge"] == sev for e in evs), "unit": "count"})
+    elif agent == "delivery":
+        m += [{"label": "Failed", "value": sum(e["outcome"] == "error" for e in evs), "unit": "count"},
+              {"label": "Simulated, stub or skipped", "value": sum(e["outcome"] == "neutral" for e in evs), "unit": "count"}]
+    elif agent == "evals":
+        last = conn.execute("SELECT error_rate, model FROM eval_runs ORDER BY id DESC LIMIT 1").fetchone()
+        if last:
+            m.append({"label": f"Latest error rate ({last['model']})", "value": float(last["error_rate"]), "unit": "pct"})
+    return m
+
+
+@app.get("/agents", tags=["agents"],
+         summary="Agent operations (admins): every agent's health, numbers and an activity heatmap for the window")
+def agents_overview(days: int = 7, user=Depends(require("manage_users")), conn=Depends(db)):
+    days = max(1, min(days, 90))
+    now = conn.execute("SELECT now() AS n").fetchone()["n"]
+    since = now - timedelta(days=days)
+    events = _agent_events(conn, since)
+    seen = _last_seen(conn)
+
+    bucket = 3600 if days <= 1 else 4 * 3600 if days <= 7 else 86400
+    start = datetime.fromtimestamp(since.timestamp() // bucket * bucket, tz=timezone.utc)
+    n = int((now - start).total_seconds() // bucket) + 1
+    heat = {a: [[0, 0.0] for _ in range(n)] for a in AGENTS}
+    by_agent: dict[str, list] = {a: [] for a in AGENTS}
+    for e in events:
+        by_agent[e["agent"]].append(e)
+        cell = heat[e["agent"]][min(n - 1, int((e["at"] - start).total_seconds() // bucket))]
+        cell[0] += 1
+        cell[1] += e["cost_usd"]
+
+    agents = []
+    for a in AGENTS:
+        evs = by_agent[a]
+        agents.append({"key": a, "actions": len(evs), "last_at": seen.get(a),
+                       "last_title": evs[0]["title"] if evs else None,
+                       "cost_usd": sum(e["cost_usd"] for e in evs), "tokens": sum(e["tokens"] for e in evs),
+                       "errors": sum(e["outcome"] == "error" for e in evs),
+                       "warnings": sum(e["outcome"] == "warning" for e in evs),
+                       "health": _health(evs), "metrics": _metrics(a, evs, conn, since)})
+
+    today = conn.execute("SELECT coalesce(sum(cost_usd), 0) AS s FROM llm_usage WHERE at >= date_trunc('day', now())"
+                         ).fetchone()["s"]
+    v = conn.execute("""SELECT count(*) AS n, count(*) FILTER (WHERE verdict = 'supported') AS ok
+                        FROM verifier_log WHERE at >= %s AND kind <> 'trap'""", (since,)).fetchone()
+    return {"days": days, "since": since, "now": now, "agents": agents,
+            "totals": {"actions": len(events), "cost_usd": sum(e["cost_usd"] for e in events),
+                       "today_usd": float(today),
+                       "daily_budget_usd": float(os.environ.get("LLM_DAILY_BUDGET_USD", "0.50")),
+                       "supported_rate": v["ok"] / v["n"] if v["n"] else None, "sentences_judged": v["n"],
+                       "needs_attention": sum(x["health"]["state"] in ("failing", "degraded", "attention") for x in agents)},
+            "heat": {"start": start, "bucket_seconds": bucket, "buckets": n, "rows": heat}}
+
+
+@app.get("/agents/activity", tags=["agents"],
+         summary="Agent operations (admins): one timeline of every agent action, newest first; page with ?before=")
+def agents_activity(agent: str | None = None, days: int = 7, problems: bool = False, before: str | None = None,
+                    limit: int = 50, user=Depends(require("manage_users")), conn=Depends(db)):
+    if agent and agent not in AGENTS:
+        raise HTTPException(400, f"Unknown agent; one of {', '.join(AGENTS)}")
+    days, limit = max(1, min(days, 90)), max(1, min(limit, 200))
+    since = conn.execute("SELECT now() - make_interval(days => %s) AS s", (days,)).fetchone()["s"]
+    evs = _agent_events(conn, since, before, {agent} if agent else None)
+    if problems:
+        evs = [e for e in evs if e["outcome"] in ("warning", "error")]
+    page = evs[:limit]
+    return {"items": page, "total": len(evs), "next_before": page[-1]["at"] if len(evs) > limit else None}
+
+
+@app.get("/agents/runs/{run_id}", tags=["agents"],
+         summary="Agent operations (admins): one run step by step: model calls, tokens, cost, verifier verdicts")
+def agent_run(run_id: uuid.UUID, user=Depends(require("manage_users")), conn=Depends(db)):
+    rid = str(run_id)
+    steps = conn.execute(f"""SELECT id, at, model, step, question, tokens_in, tokens_out, cost_usd, {AGENT_OF_CALL} AS agent
+                             FROM llm_usage WHERE run_id = %s ORDER BY at, step, id""", (rid,)).fetchall()
+    if not steps:
+        raise HTTPException(404, "No such run")
+    verdicts = conn.execute("""SELECT n, at, kind, ref, sentence, cited, verdict, reason, model, latency_ms
+                               FROM verifier_log WHERE call_id = %s ORDER BY n""", (rid,)).fetchall()
+    checks: dict[str, dict] = {}
+    for r in conn.execute("""SELECT call_id::text AS call_id, at, n, sentence, cited, verdict, reason, model, latency_ms
+                             FROM verifier_log WHERE kind = 'ask' AND ref = %s ORDER BY at, n""", (rid,)):
+        c = checks.setdefault(r["call_id"], {"run_id": r["call_id"], "at": r["at"], "model": r["model"], "verdicts": []})
+        c["verdicts"].append(r)
+    parent = None
+    if verdicts and verdicts[0]["kind"] == "ask" and verdicts[0]["ref"]:
+        p = conn.execute("SELECT question FROM llm_usage WHERE run_id::text = %s LIMIT 1", (verdicts[0]["ref"],)).fetchone()
+        if p:
+            parent = {"run_id": verdicts[0]["ref"], "question": p["question"]}
+    chat = conn.execute("""SELECT id, at, channel, username, status, question FROM chat_messages
+                           WHERE run_id = %s ORDER BY id""", (rid,)).fetchall()
+    # the same readable title the activity log shows ("Checked a meeting brief", "Wrote a digest for ana …")
+    ev = next((e for e in _llm_events(conn, steps[0]["at"], steps[-1]["at"] + timedelta(seconds=1))
+               if e["run_id"] == rid), None)
+    return {"run_id": rid, "agent": steps[0]["agent"], "label": steps[0]["question"],
+            "title": ev["title"] if ev else steps[0]["question"], "outcome": ev["outcome"] if ev else None,
+            "started_at": steps[0]["at"], "ended_at": steps[-1]["at"],
+            "models": sorted({s["model"] for s in steps}),
+            "tokens_in": sum(s["tokens_in"] for s in steps), "tokens_out": sum(s["tokens_out"] for s in steps),
+            "cost_usd": sum(s["cost_usd"] for s in steps),
+            "steps": steps, "verdicts": verdicts, "checks": list(checks.values()), "parent": parent, "chat": chat}
+
+
+# ------------------------------------------------------------------ overview (the home screen)
+# Everything here is read from approved data: Elia's quarter-hour claims and the change detector's
+# current (approved_changes) findings. The takeaways and the validation trail are assembled from those
+# rows by code, not written by a model, so every line can be traced to a record.
+TICKERS = (("imbalance_price", "Imbalance price"), ("marginal_incremental_price", "Marginal incremental"),
+           ("marginal_decremental_price", "Marginal decremental"), ("system_imbalance", "System imbalance"))
+PRICE_RULES = ("price_spike", "negative_price", "daily_move")
+RANGES = {"24h": 24, "7d": 168, "30d": 720, "90d": 2160}
+SEV_RANK = {"major": 3, "notable": 2, "info": 1}
+
+
+def _series_sql(predicate_param: str) -> str:
+    # claims are append-only: a revised value is a new row, so take the latest learned value per quarter-hour
+    return f"""SELECT DISTINCT ON (happened_at) happened_at AS t, value_num::float AS v FROM approved_claims
+               WHERE subject = 'BE imbalance' AND predicate = {predicate_param} AND value_num IS NOT NULL
+                 AND happened_at >= %(start)s AND happened_at < %(end)s
+               ORDER BY happened_at, learned_at DESC"""
+
+
+def _tickers(conn) -> dict:
+    out, as_of = [], None
+    for pred, label in TICKERS:
+        rows = conn.execute("""SELECT DISTINCT ON (happened_at) happened_at AS t, value_num::float AS v, unit FROM approved_claims
+                               WHERE subject = 'BE imbalance' AND predicate = %s AND value_num IS NOT NULL
+                               ORDER BY happened_at DESC, learned_at DESC LIMIT 2""", (pred,)).fetchall()
+        if not rows:
+            continue
+        last, prev = rows[0], rows[1] if len(rows) > 1 else None
+        as_of = max(as_of, last["t"]) if as_of else last["t"]
+        out.append({"key": pred, "label": label, "value": last["v"], "unit": last["unit"], "at": last["t"],
+                    "previous": prev["v"] if prev else None})
+    return {"as_of": as_of, "items": out}
+
+
+def _rule_params(conn, rule: str) -> dict:
+    r = conn.execute("SELECT params FROM change_rules WHERE name = %s", (rule,)).fetchone()
+    return r["params"] if r else {}
+
+
+def _change_stats(conn, c: dict) -> list[dict]:
+    """The numbers behind a change, recomputed from the claims it covers."""
+    if c["rule"] not in ("price_spike", "negative_price", "imbalance_extreme"):
+        return []
+    pred = "system_imbalance" if c["rule"] == "imbalance_extreme" else "imbalance_price"
+    end = c["happened_to"] or c["happened_from"]
+    pts = [r["v"] for r in conn.execute(_series_sql("%(pred)s"), {"pred": pred, "start": c["happened_from"],
+                                                                  "end": end + timedelta(minutes=1)})]
+    if not pts:
+        return []
+    b = c.get("baseline") or {}
+    if c["rule"] == "price_spike":
+        p99, major = b.get("p99"), b.get("major_above", 500)
+        return [{"key": "flagged", "label": "Flagged quarter-hours", "value": sum(v > p99 for v in pts) if p99 else len(pts),
+                 "unit": None, "hint": f"above the 7-day 99th percentile ({p99:g} €/MWh)" if p99 else None},
+                {"key": "above", "label": f"Above {major:g} €/MWh", "value": sum(v > major for v in pts), "unit": None, "hint": None},
+                {"key": "max", "label": "Max price", "value": max(pts), "unit": "€/MWh", "hint": None}]
+    if c["rule"] == "negative_price":
+        return [{"key": "flagged", "label": "Negative quarter-hours", "value": sum(v < 0 for v in pts), "unit": None, "hint": None},
+                {"key": "min", "label": "Lowest price", "value": min(pts), "unit": "€/MWh", "hint": None}]
+    lim = b.get("abs_above", 300)
+    return [{"key": "flagged", "label": f"Quarter-hours beyond ±{lim:g} MW", "value": sum(abs(v) > lim for v in pts), "unit": None, "hint": None},
+            {"key": "peak", "label": "Peak imbalance", "value": max(pts, key=abs), "unit": "MW", "hint": None}]
+
+
+@app.get("/shell", tags=["overview"], summary="What every screen's frame shows: price tickers, badge counts, system health")
+def shell(user=Depends(require("read")), conn=Depends(db)):
+    unread = conn.execute("SELECT count(*) AS n FROM notifications WHERE owner = %s AND read_at IS NULL",
+                          (user["username"],)).fetchone()["n"]
+    waiting = conn.execute("SELECT count(*) AS n FROM source_registry WHERE status = 'proposed'").fetchone()["n"]
+    pairs = conn.execute("SELECT count(*) AS n FROM resolver_queue").fetchone()["n"]
+    # counts only (no questions), so every reader may see them; the detail stays on the admin-only /agents
+    now = conn.execute("SELECT now() AS n").fetchone()["n"]
+    evs = _agent_events(conn, now - timedelta(hours=24))
+    by: dict[str, list] = {}
+    for e in evs:
+        by.setdefault(e["agent"], []).append(e)
+    states = [_health(v)["state"] for v in by.values()]
+    failing = sum(s in ("failing", "degraded") for s in states)
+    return {"tickers": _tickers(conn), "unread": unread,
+            "review": {"sources_waiting": waiting, "resolver_pairs": pairs, "total": waiting + pairs},
+            "health": {"state": "degraded" if failing else "healthy", "active_agents": len(by),
+                       "agents": len(AGENTS), "failing": failing, "attention": sum(s == "attention" for s in states)}}
+
+
+@app.get("/overview", tags=["overview"],
+         summary="Market overview for Belgium: imbalance price series, alert periods, KPIs, recent alerts, takeaways")
+def overview(range: Literal["24h", "7d", "30d", "90d"] = "24h", day: str | None = None,
+             user=Depends(require("read")), conn=Depends(db)):
+    tick = _tickers(conn)
+    hours = RANGES[range]
+    if day:
+        try:
+            end = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(days=1)
+        except ValueError:
+            raise HTTPException(400, "day must be YYYY-MM-DD")
+    else:
+        end = (tick["as_of"] or conn.execute("SELECT now() AS n").fetchone()["n"]) + timedelta(minutes=15)
+    start = end - timedelta(hours=hours)
+    win = {"start": start, "end": end}
+
+    series = conn.execute(_series_sql("'imbalance_price'"), win).fetchall()
+    threshold = float(_rule_params(conn, "price_spike").get("major_above", 500))
+
+    changes = conn.execute("""
+        SELECT id, rule, severity, subject, predicate, happened_from, happened_to, detected_at, new_value, unit,
+               summary, title, publisher, supersedes, correction_reason, baseline, source_ids
+        FROM approved_changes
+        WHERE happened_from < %(end)s AND coalesce(happened_to, happened_from) >= %(start)s
+        ORDER BY happened_from DESC""", win).fetchall()
+    prev_n = conn.execute("""SELECT count(*) AS n FROM approved_changes WHERE rule = ANY(%(r)s)
+                             AND happened_from < %(start)s AND coalesce(happened_to, happened_from) >= %(pstart)s""",
+                          {"r": list(PRICE_RULES), "start": start, "pstart": start - timedelta(hours=hours)}).fetchone()["n"]
+    price = [c for c in changes if c["rule"] in PRICE_RULES]
+    bands = [{"id": c["id"], "from": c["happened_from"], "to": c["happened_to"] or c["happened_from"],
+              "severity": c["severity"], "rule": c["rule"], "value": float(c["new_value"]) if c["new_value"] is not None else None}
+             for c in price if c["rule"] != "daily_move"]
+
+    peak = max(series, key=lambda p: p["v"]) if series else None
+    peak_band = next((b for b in bands if peak and b["from"] <= peak["t"] <= b["to"]), None)
+    publishers = [r["publisher"] for r in conn.execute(
+        "SELECT DISTINCT publisher FROM source_registry WHERE status = 'approved' ORDER BY publisher")]
+    sev = {s: sum(c["severity"] == s for c in changes) for s in SEVERITIES}
+
+    ranked = sorted(changes, key=lambda c: (SEV_RANK[c["severity"]], c["happened_from"]), reverse=True)
+    if not ranked:   # an empty window still shows the latest findings
+        ranked = conn.execute("""SELECT id, rule, severity, subject, predicate, happened_from, happened_to, detected_at,
+                                        new_value, unit, summary, title, publisher, supersedes, correction_reason
+                                 FROM approved_changes ORDER BY happened_from DESC LIMIT 5""").fetchall()
+    recent = [{k: c[k] for k in ("id", "rule", "severity", "happened_from", "happened_to", "new_value", "unit",
+                                  "summary", "title", "publisher", "supersedes")} for c in ranked[:5]]
+
+    # takeaways: plain sentences from the rows above, each pointing at the change it is about
+    take: list[dict] = []
+    spikes = sorted([c for c in price if c["rule"] == "price_spike"], key=lambda c: -float(c["new_value"] or 0))
+    majors = [c for c in spikes if c["severity"] == "major"]
+    if majors:
+        vals = " and ".join(f"{float(c['new_value']):g}" for c in majors[:3])
+        take.append({"text": f"{len(majors)} major imbalance price spike{'s' if len(majors) > 1 else ''} (peak {vals} €/MWh)",
+                     "change_id": majors[0]["id"]})
+        flagged = [s["value"] for c in majors[:3] for s in _change_stats(conn, c) if s["key"] == "flagged"]
+        if flagged:
+            take.append({"text": " and ".join(map(str, flagged)) + " flagged quarter-hours"
+                                 + (", respectively" if len(flagged) > 1 else ""), "change_id": majors[0]["id"]})
+    elif spikes:
+        take.append({"text": f"{len(spikes)} notable price spike{'s' if len(spikes) > 1 else ''}, none above {threshold:g} €/MWh",
+                     "change_id": spikes[0]["id"]})
+    else:
+        take.append({"text": "No imbalance price spikes in this window", "change_id": None})
+    for c in price:
+        if c["rule"] == "negative_price":
+            take.append({"text": f"Negative imbalance price down to {float(c['new_value']):g} €/MWh", "change_id": c["id"]})
+            break
+    corrected = [c for c in changes if c["supersedes"]]
+    if corrected:
+        take.append({"text": f"{len(corrected)} alert summar{'ies' if len(corrected) > 1 else 'y'} corrected by a human reviewer",
+                     "change_id": corrected[0]["id"]})
+    docs = [c for c in changes if c["rule"] in ("new_document", "document_version", "graph_fact")]
+    take.append({"text": f"{len(docs)} new document or fact alert{'s' if len(docs) != 1 else ''} from approved sources"
+                 if docs else "No new developments from approved document sources", "change_id": docs[0]["id"] if docs else None})
+    gi = sorted([c for c in changes if c["rule"] == "gridintel_event"],
+                key=lambda c: (SEV_RANK[c["severity"]], c["happened_from"]), reverse=True)
+    if gi:   # Grid Intel: day-ahead, load, wind, solar, flows ... in BE and its neighbours
+        n_major = sum(c["severity"] == "major" for c in gi)
+        take.append({"text": f"{len(gi)} market event{'s' if len(gi) > 1 else ''} from Grid Intel"
+                             + (f" ({n_major} major)" if n_major else "") + f", e.g. {gi[0]['title'] or gi[0]['summary']}",
+                     "change_id": gi[0]["id"]})
+    # consultation deadlines are about the future, so they are not limited to the window
+    due = conn.execute("""SELECT id, title, summary FROM approved_changes WHERE rule = 'consultation_deadline'
+                          AND happened_from >= now() - interval '1 day' ORDER BY happened_from LIMIT 20""").fetchall()
+    if due:
+        take.append({"text": f"{len(due)} public consultation{'s' if len(due) > 1 else ''} closing soon; next: "
+                             f"{(due[0]['summary'] or due[0]['title'] or '').split(': ')[0]}", "change_id": due[0]["id"]})
+
+    now = conn.execute("SELECT now() AS n").fetchone()["n"]
+    fresh = bool(tick["as_of"] and now - tick["as_of"] < timedelta(hours=1))   # Elia publishes every quarter-hour
+    return {"range": range, "day": day, "start": start, "end": end, "as_of": tick["as_of"], "fresh": fresh, "region": "Belgium",
+            "series": series, "threshold": threshold, "bands": bands,
+            "kpis": {"peak": {"value": peak["v"], "at": peak["t"], "band": peak_band} if peak else None,
+                     "price_events": {"count": len(price), "major": sum(c["severity"] == "major" for c in price),
+                                      "previous": prev_n},
+                     "sources": {"count": len(publishers), "publishers": publishers},
+                     "alerts": {"count": len(changes), **sev}},
+            "recent": recent, "takeaways": take, "default_alert": (majors or spikes or ranked or [None])[0]["id"]
+            if (majors or spikes or ranked) else None}
+
+
+@app.get("/changes/{cid}/panel", tags=["overview"],
+         summary="One change for the detail panel: the change, numbers recomputed from its data, validation trail, related")
+def change_panel(cid: int, user=Depends(require("read")), conn=Depends(db)):
+    c = change_detail(cid, user, conn)
+    full = conn.execute("SELECT baseline FROM changes WHERE id = %s", (c["id"],)).fetchone()
+    c["baseline"] = full["baseline"] if full else None
+    c["stats"] = _change_stats(conn, c)
+
+    # the chain of versions, oldest first: the original detection and each human correction
+    chain = conn.execute("""WITH RECURSIVE back AS (SELECT id, supersedes, detected_at, correction_reason, 0 AS n
+                                                     FROM changes WHERE id = %s
+                              UNION ALL SELECT c.id, c.supersedes, c.detected_at, c.correction_reason, back.n + 1
+                              FROM changes c JOIN back ON c.id = back.supersedes WHERE back.n < 20)
+                            SELECT * FROM back ORDER BY n DESC""", (c["id"],)).fetchall()
+    trail = []
+    pub = [s["published_at"] for s in c["sources"] if s["published_at"]]
+    got = [s["fetched_at"] for s in c["sources"] if s["fetched_at"]]
+    who = c["publisher"] or (c["sources"][0]["publisher"] if c["sources"] else "the source")
+    if pub:
+        trail.append({"step": f"Published by {who}", "at": min(pub), "by": None, "detail": None})
+    if got:
+        trail.append({"step": f"Collected from {who} (approved source)", "at": min(got), "by": "Collector", "detail": None})
+    for v in chain:
+        if v["supersedes"] is None:
+            trail.append({"step": "Detected by the change detector", "at": v["detected_at"], "by": "Change detector",
+                          "detail": f"rule {c['rule'].replace('_', ' ')}"})
+        else:
+            m = re.search(r"\(([^,()]+),\s*\d{4}-\d{2}-\d{2}\)\s*$", v["correction_reason"] or "")
+            trail.append({"step": "Human correction applied", "at": v["detected_at"], "by": m.group(1) if m else None,
+                          "detail": v["correction_reason"]})
+    ids = [v["id"] for v in chain]
+    sent = conn.execute("""SELECT min(created_at) AS at, count(*) AS n, count(DISTINCT owner) AS people
+                           FROM notifications WHERE change_id = ANY(%s)""", (ids,)).fetchone()
+    if sent["n"]:
+        trail.append({"step": f"Delivered to the feed{'' if sent['people'] == 1 else 's'} of {sent['people']} {'person' if sent['people'] == 1 else 'people'}",
+                      "at": sent["at"], "by": "Delivery", "detail": None})
+    trail.sort(key=lambda t: t["at"])
+    c["trail"] = trail
+
+    end = c["happened_to"] or c["happened_from"]
+    # the alert's bubble in the knowledge graph (drawn from its first version)
+    g = conn.execute("""SELECT e.id FROM graph_lines g JOIN entities e ON e.id IN (g.subject_cid, g.object_cid)
+                        WHERE e.kind = 'event' AND g.change_id = ANY(%s) LIMIT 1""",
+                     ([v["id"] for v in chain],)).fetchone()
+    c["graph_entity"] = g["id"] if g else None
+    c["related"] = conn.execute("""
+        SELECT id, rule, severity, happened_from, happened_to, new_value, unit, summary, title FROM approved_changes
+        WHERE id <> %(id)s AND happened_from < %(end)s + interval '1 day' AND coalesce(happened_to, happened_from) > %(start)s - interval '1 day'
+          AND (subject = %(subject)s OR rule = %(rule)s)
+        ORDER BY happened_from DESC LIMIT 6""",
+        {"id": c["id"], "start": c["happened_from"], "end": end, "subject": c["subject"], "rule": c["rule"]}).fetchall()
+    return c

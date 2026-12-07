@@ -393,6 +393,65 @@ def topic_decision(conn, p: dict) -> list[Change]:
                           "decision") for r in rows]
 
 
+# ------------------------------------------------------------------ Financial agent
+FIN_MAJOR = {"capital_increase", "bond_issue", "credit_rating"}
+
+
+def financial_fact(conn, p: dict) -> list[Change]:
+    """A verified company financial fact from a document published in the last N days (once per fact).
+    Major for a tracked company's guidance, capital increase, bond or rating; notable for a tracked company; else info."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 45))
+    out = []
+    for (fid, company, cid, metric, status, value, unit, vtext, period, title, quote, sid, pub,
+         published, learned) in conn.execute("""
+            SELECT id, company, company_id, metric, status, value, unit, value_text, period, title, quote, source_id,
+                   publisher, published_at, learned_at
+            FROM approved_fin_facts WHERE coalesce(published_at, learned_at) >= %s
+            ORDER BY coalesce(published_at, learned_at), id""", (since,)):
+        sev = "major" if cid and (status == "guidance" or metric in FIN_MAJOR) else "notable" if cid else "info"
+        val = f"{float(value):g} {unit or ''}".strip() if value is not None else (vtext or "")
+        q = " ".join(quote.split()[:30])
+        out.append(Change(
+            "financial_fact", sev, company, metric, published or learned,
+            f"{company}: {metric.replace('_', ' ')} {val} for {period} ({status}): {title} (\"{q}\", {pub}"
+            + (f", {published:%Y-%m-%d})" if published else ")"),
+            f"financial_fact:{fid}", title=title, new_value=float(value) if value is not None else None, unit=unit,
+            source_ids=[sid], publisher=pub,
+            baseline={"fact_id": fid, "metric": metric, "status": status, "period": period,
+                      "company_ids": [cid] if cid else [], "topics": []}))
+    return out
+
+
+# ------------------------------------------------------------------ Technology agent
+TECH_NEAR = {"NL", "FR", "DE", "LU", "GB", "EU"}
+
+
+def tech_signal(conn, p: dict) -> list[Change]:
+    """A verified technology signal from a document published in the last N days (once per signal).
+    Notable when it concerns Belgium, or is a milestone / policy in a neighbour or the EU; otherwise info."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 30))
+    out = []
+    for (gid, key, tech, kind, stage, project, title, value, unit, day, prec, regions, quote, sid, pub,
+         published, learned) in conn.execute("""
+            SELECT id, tech_key, technology, kind, stage, project, title, value, unit, event_date, date_precision,
+                   regions, quote, source_id, publisher, published_at, learned_at
+            FROM approved_tech_signals WHERE coalesce(published_at, learned_at) >= %s
+            ORDER BY coalesce(published_at, learned_at), id""", (since,)):
+        regions = list(regions or [])
+        sev = "notable" if "BE" in regions or (kind in ("milestone", "policy") and set(regions) & TECH_NEAR)             else "info"
+        q = " ".join(quote.split()[:30])
+        val = f" ({float(value):g} {unit or ''})".replace(" )", ")") if value is not None else ""
+        out.append(Change(
+            "tech_signal", sev, pub, kind, published or learned,
+            f"{tech}: {title}{val} (\"{q}\", {pub}" + (f", {published:%Y-%m-%d})" if published else ")"),
+            f"tech_signal:{gid}", title=title, new_value=float(value) if value is not None else None, unit=unit,
+            source_ids=[sid], publisher=pub, regions=regions,
+            baseline={"signal_id": gid, "kind": kind, "stage": stage, "project": project,
+                      "event_date": day.isoformat() if day else None, "date_precision": prec,
+                      "topics": [key, "technology"]}))
+    return out
+
+
 # ------------------------------------------------------------------ Companies agent
 def _positions(conn) -> list[dict]:
     keys = ("id", "company_id", "company", "topic_key", "topic_name", "stance", "kind", "statement", "quote",
@@ -464,7 +523,7 @@ FLAG_WORDS = {"high_anomaly": "unusually high day", "low_anomaly": "unusually lo
               "calm": "calm day", "long": "long (surplus) day", "short": "short (deficit) day",
               "big_move": "big move vs the month before"}
 PROVIDER = {"elia": ("Elia", ["BE"], "BE"), "entsoe": ("ENTSO-E", ["BE"], "BE"),
-            "worldbank": ("World Bank", [], "global")}
+            "worldbank": ("World Bank", [], "global"), "gridintel": ("Grid Intel", ["BE"], "BE")}
 
 
 def _market_flags(conn, flags: tuple, max_age_days: int) -> list[Change]:
@@ -664,6 +723,87 @@ def outage_update(conn, p: dict) -> list[Change]:
     return out
 
 
+GI_SEVERITY = {"warning": "info", "serious": "notable", "critical": "major"}
+_RANK = {"info": 0, "notable": 1, "major": 2}
+GI_REGIONS = {"be": ["BE"], "nl": ["NL"], "fr": ["FR"], "de-lu": ["DE", "LU"], "fcr": ["BE"]}
+
+
+def gridintel_event(conn, p: dict) -> list[Change]:
+    """An anomaly event found by Grid Intel's rules (gridintel.py stores them as claims). Its severity maps
+    warning -> info, serious -> notable, critical -> major; only events at min_severity or above become changes."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 30))
+    out = []
+    for cid, sid, value, unit, start, q in conn.execute("""
+            SELECT DISTINCT ON (subject) id, source_id, value_num::float, unit, happened_at, qualifiers
+            FROM approved_claims WHERE predicate = 'gridintel_event' AND happened_at >= %s
+            ORDER BY subject, learned_at DESC, id DESC""", (since,)):
+        sev = GI_SEVERITY.get(q.get("severity"), "info")
+        if _RANK[sev] < _RANK[p.get("min_severity", "notable")]:
+            continue
+        series = q.get("gridintel_series") or ""
+        rule = q.get("rule") or ""
+        out.append(Change(
+            "gridintel_event", sev, q.get("series_name") or series, q.get("predicate"), start,
+            f"{q.get('title')} ({q.get('series_name')}). {q.get('detail')} Found by Grid Intel rule {rule}"
+            + (f"; origin: {q['origin']}" if q.get("origin") else "") + ".",
+            f"gridintel_event:{q.get('event_id')}",
+            happened_to=dt.datetime.fromisoformat(q["ts_end"]) if q.get("ts_end") else None,
+            new_value=value, unit=unit, title=q.get("title"),
+            baseline={"rule": rule, "threshold": q.get("threshold"), "gridintel_severity": q.get("severity"),
+                      "gridintel_series": series, "link": q.get("link")},
+            claim_ids=[cid], source_ids=[sid],
+            products=["imbalance"] if "imbalance" in rule else [],
+            regions=GI_REGIONS.get(series.split(".")[0], []), publisher="Grid Intel"))
+    return out
+
+
+CONSULT_REGIONS = {"CREG": ["BE"], "ACER": ["EU"]}
+
+
+def _consultation_rows(conn, where: str, args: tuple) -> list[tuple]:
+    try:
+        return conn.execute(f"""SELECT id, publisher, code, title, url, status, opened_at, deadline, policy_area,
+                                       source_id, first_seen FROM approved_consultations WHERE {where}
+                                ORDER BY deadline NULLS LAST, id""", args).fetchall()
+    except Exception:                       # the table comes with migration 39
+        conn.rollback()
+        return []
+
+
+def consultation_open(conn, p: dict) -> list[Change]:
+    """A public consultation that is open now and was first seen in the last max_age_days."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 30))
+    out = []
+    for cid, pub, code, title, url, status, opened, deadline, area, sid, first in _consultation_rows(
+            conn, "status = 'open' AND (opened_at >= %s OR first_seen >= %s)", (since, since)):
+        until = f"until {deadline:%d %b %Y}" if deadline else "deadline not stated"
+        name = title if code and title.startswith(code) else f"{code}: {title}"
+        out.append(Change("consultation_open", "notable", pub, None, opened or first,
+                          f"{pub} opened public consultation {name} ({until})."
+                          + (f" Policy area: {area}." if area else ""),
+                          f"consultation_open:{url}", happened_to=deadline, title=title,
+                          baseline={"code": code, "url": url, "policy_area": area},
+                          source_ids=[sid] if sid else [], regions=CONSULT_REGIONS.get(pub, []), publisher=pub))
+    return out
+
+
+def consultation_deadline(conn, p: dict) -> list[Change]:
+    """An open public consultation that closes within days_before days."""
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for cid, pub, code, title, url, status, opened, deadline, area, sid, first in _consultation_rows(
+            conn, "status = 'open' AND deadline BETWEEN %s AND %s", (now, now + dt.timedelta(days=p.get("days_before", 14)))):
+        days = (deadline.astimezone(dt.timezone.utc).date() - now.date()).days     # calendar days, not hours
+        when = "today" if days <= 0 else "tomorrow" if days == 1 else f"in {days} days"
+        what = title[len(code):].lstrip(" :-–") if code and title.startswith(code) else title
+        out.append(Change("consultation_deadline", "notable", pub, None, deadline,
+                          f"Consultation {code} by {pub} closes on {deadline:%d %b %Y} ({when}): {what}.",
+                          f"consultation_deadline:{url}:{deadline:%Y-%m-%d}", title=title,
+                          baseline={"code": code, "url": url, "deadline": deadline.isoformat()},
+                          source_ids=[sid] if sid else [], regions=CONSULT_REGIONS.get(pub, []), publisher=pub))
+    return out
+
+
 RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "daily_move": daily_move, "imbalance_extreme": imbalance_extreme,
          "new_document": new_document, "document_version": document_version,
@@ -672,7 +812,9 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "position_change": position_change, "company_statement": company_statement,
          "market_anomaly": market_anomaly, "market_regime": market_regime,
          "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
-         "outage_new": outage_new, "outage_update": outage_update}
+         "outage_new": outage_new, "outage_update": outage_update, "gridintel_event": gridintel_event,
+         "tech_signal": tech_signal, "financial_fact": financial_fact,
+         "consultation_open": consultation_open, "consultation_deadline": consultation_deadline}
 
 
 # ------------------------------------------------------------------ run

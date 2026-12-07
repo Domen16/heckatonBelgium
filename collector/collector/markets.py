@@ -13,7 +13,7 @@ How a day is judged, against the series' own recent days (the trailing window, u
   long / short                 system imbalance only: the day's average is above +X MW or below -X MW. Info.
 Monthly series (World Bank Pink Sheet) are judged per month by judge_month: high / low anomaly against the 24
 months before, and big_move for a change of 20% or more vs the month before (major from 40%).
-Only complete past days are judged (at least 90 of 96 quarter-hours). A day needs at least 2 earlier days.
+Only complete past days are judged (at least 90 of 96 quarter-hours, 22 of 24 hours, 6 of 6 four-hour blocks). A day needs at least 2 earlier days.
 A re-computation that gives a different value adds a correction row; nothing is overwritten.
 Same-day topic events and documents are attached as CONTEXT: they happened on the same day, which does not
 mean they caused anything.
@@ -33,6 +33,8 @@ from psycopg.types.json import Jsonb
 PARAMS = {"window_days": 14, "min_days": 2, "k": 6.0, "volatile_ratio": 2.0, "calm_ratio": 0.5,
           "min_points": 90, "imbalance_mw": 100.0}
 CONTEXT_NOTE = "same day; context only, not a cause"
+# a complete day: at least 90 of 96 quarter-hours, 22 of 24 hours, or all 6 four-hour blocks (FCR auctions)
+MIN_POINTS = {"quarter_hour": 90, "half_hour": 45, "hour": 22, "four_hour": 6}
 
 
 def _points(conn, predicate: str) -> dict[dt.date, list[tuple]]:
@@ -212,11 +214,12 @@ def run_monthly(conn, quiet: bool = False, p: dict = MONTHLY) -> dict:
 def run(conn, quiet: bool = False, p: dict = PARAMS) -> dict:
     today = dt.datetime.now(dt.timezone.utc).date()
     tot = {"series": 0, "days": 0, "new": 0, "corrected": 0, "unchanged": 0}
-    for key, predicate in conn.execute("""SELECT key, predicate FROM market_series WHERE status = 'active'
-                                          AND frequency <> 'month' ORDER BY key""").fetchall():
+    for key, predicate, freq in conn.execute("""SELECT key, predicate, frequency FROM market_series
+                                                WHERE status = 'active' AND frequency <> 'month' ORDER BY key""").fetchall():
         tot["series"] += 1
         days = _points(conn, predicate)
-        full = sorted(d for d, pts in days.items() if len(pts) >= p["min_points"] and d < today)
+        need = MIN_POINTS.get(freq, p["min_points"])
+        full = sorted(d for d, pts in days.items() if len(pts) >= need and d < today)
         for i, day in enumerate(full):
             window = [days[d] for d in full[:i] if (day - d).days <= p["window_days"]]
             if len(window) < p["min_days"]:

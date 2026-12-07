@@ -1,0 +1,77 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Database, Plus, ShieldCheck } from "lucide-react";
+import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
+import type { SourceRow, SourceStatus } from "@/lib/api/models";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/empty-state";
+import { ErrorPanel } from "@/components/error-panel";
+import { PillTabs } from "@/components/pill-tabs";
+import { SourceListItem } from "./source-list-item";
+
+export const metadata: Metadata = { title: "Sources" };
+
+const STATUSES: SourceStatus[] = ["proposed", "approved", "disabled", "rejected"];
+const LABEL: Record<SourceStatus, string> = { proposed: "Waiting", approved: "Approved", disabled: "Disabled", rejected: "Rejected" };
+
+export default async function SourcesPage({ searchParams }: PageProps<"/sources">) {
+  const raw = (await searchParams).status as SourceStatus;
+  const status = STATUSES.includes(raw) ? raw : undefined;
+  const [me, r] = await Promise.all([getMe(), toResult(() => unwrap<SourceRow[]>(api().GET("/sources")))]);
+  if (!r.ok) return <ErrorPanel title="Could not load the source registry" message={r.message} />;
+
+  const sources = r.data;
+  const count = (s: SourceStatus) => sources.filter((x) => x.status === s).length;
+  const shown = status ? sources.filter((s) => s.status === status) : sources;
+  const waiting = count("proposed");
+
+  return (
+    <>
+      <PageHeader
+        title="Sources"
+        description="Only approved sources are collected, searched and shown. New sources start as proposed; a different person must approve them (four-eyes)."
+        actions={
+          can(me, "onboard") && (
+            <Button asChild>
+              <Link href="/sources/onboard">
+                <Plus aria-hidden /> Add a source
+              </Link>
+            </Button>
+          )
+        }
+      />
+
+      {waiting > 0 && can(me, "approve") && !status && (
+        <Link
+          href="/sources?status=proposed"
+          className="mb-4 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-4 py-2.5 text-sm text-warning hover:underline"
+        >
+          <ShieldCheck className="size-4" aria-hidden />
+          {waiting} source{waiting === 1 ? " is" : "s are"} waiting for your approval
+        </Link>
+      )}
+
+      <PillTabs
+        label="Status"
+        className="mb-4"
+        tabs={[
+          { href: "/sources", active: !status, label: "All", count: sources.length },
+          ...STATUSES.map((s) => ({ href: `/sources?status=${s}`, active: status === s, label: LABEL[s], count: count(s) })),
+        ]}
+      />
+
+      {shown.length === 0 ? (
+        <EmptyState icon={Database} title="No sources here" />
+      ) : (
+        <ul className="divide-y overflow-hidden rounded-lg border bg-card shadow-xs">
+          {shown.map((s) => (
+            <li key={s.id}>
+              <SourceListItem s={s} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

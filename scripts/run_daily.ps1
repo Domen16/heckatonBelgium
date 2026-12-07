@@ -12,6 +12,11 @@
 #               read once per document, quote + date + verifier checked                 LLM (rules only at the cap)
 #   1d markets  Markets agent: daily stats per series, anomaly / regime flags vs the series' recent days,
 #               same-day topic events and documents attached as context (never as a cause)  free
+#   1e technology Technology agent: technology topics per document (rules, $0); each new technology
+#               document read once for signals (milestone, capacity, cost, policy, innovation), quote +
+#               numbers + date checked by code, then the verifier                       LLM (rules only at the cap)
+#   1f financials Financial agent: company releases and financial news read once each for results, guidance,
+#               capital increases, bonds, ratings; quote + value + period checked by code, then the verifier  LLM
 #   2 graph     read NEW document parts into the knowledge graph (verified lines)       LLM
 #   3 resolve   merge same-thing names, flag values, queue unsure pairs for a person    LLM only for hints
 #   3b companies type new organisation bubbles (company / public body / group ...); roles are flagged,
@@ -76,6 +81,8 @@ if ($SkipCollect) {
 Invoke-Step "1b sources check" "collector" ("health --probe" + $(if ((Get-Date).DayOfWeek -eq 'Monday') { " --weekly" } else { "" })) $false
 Invoke-Step "1c topics" "agent"     ("topics run" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "1d markets" "collector" "markets run --quiet" $false
+Invoke-Step "1e technology" "agent" ("technology run" + $(if ($capped) { " --no-llm" } else { "" })) $false
+Invoke-Step "1f financials" "agent" "financials run" $true
 Invoke-Step "2 graph"   "agent"     "graph build" $true
 if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }

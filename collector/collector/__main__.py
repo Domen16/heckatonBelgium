@@ -23,7 +23,7 @@ def main() -> int:
     c.add_argument("target", help="a registry id, or 'all'")
     c.set_defaults(func=collect.run)
     registry.add_parser(sub)
-    from . import company, datasets, detect, health, markets, onboard, outages, ted, users, watch
+    from . import company, datasets, detect, entsoe, gridintel, health, json_series, markets, onboard, outages, ted, users, watch
     onboard.add_parser(sub)
     detect.add_parser(sub)
     watch.add_parser(sub)
@@ -34,6 +34,9 @@ def main() -> int:
     datasets.add_parser(sub)
     ted.add_parser(sub)
     outages.add_parser(sub)
+    gridintel.add_parser(sub)
+    json_series.add_parser(sub)
+    entsoe.add_parser(sub)
     args = p.parse_args()
     return args.func(args)
 

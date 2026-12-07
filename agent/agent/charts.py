@@ -18,13 +18,14 @@ import json
 from decimal import Decimal
 
 from . import citations
-from .tools import PREDICATES, Seen, _hm
+from .tools import CATALOGUE, PREDICATES, PREDICATE_HELP, Seen, _hm
 
 TYPES = ("line", "daily_bars", "distribution", "day_comparison")
 AGGS = ("quarter_hour", "hour", "day")
 LABEL = {"imbalance_price": "Imbalance price", "system_imbalance": "System imbalance",
          "marginal_incremental_price": "Marginal incremental price (MIP)",
-         "marginal_decremental_price": "Marginal decremental price (MDP)"}
+         "marginal_decremental_price": "Marginal decremental price (MDP)",
+         **{p: d.rsplit(" (", 1)[0] for p, d in CATALOGUE.items() if p.startswith("gi_")}}
 MAX_DAYS = 31
 DATA_RULES = ("price_spike", "negative_price", "daily_move", "imbalance_extreme", "revision", "validation")
 

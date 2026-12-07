@@ -1,0 +1,35 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { api, toResult, unwrap } from "@/lib/api/server";
+import { ok, type ActionResult } from "@/lib/api/result";
+import type { EntityDetail, EntitySummary } from "@/lib/api/models";
+
+export async function getEntity(id: number): Promise<ActionResult<EntityDetail>> {
+  return toResult(() => unwrap<EntityDetail>(api().GET("/graph/entity/{eid}", { params: { path: { eid: id } } })));
+}
+
+export async function searchEntities(q: string): Promise<ActionResult<EntitySummary[]>> {
+  const search = q.trim();
+  if (search.length < 2) return ok([]);
+  return toResult(() =>
+    unwrap<EntitySummary[]>(api().GET("/graph/entities", { params: { query: { search: search.slice(0, 80), limit: 12 } } })),
+  );
+}
+
+/** Approvers only; the database checks the role and logs who and why. */
+export async function decideProposal(id: number, decision: "accept" | "reject", reason: string): Promise<ActionResult<unknown>> {
+  const r = await toResult(() =>
+    unwrap(api().POST("/graph/resolver/queue/{pid}/{decision}", { params: { path: { pid: id, decision } }, body: { reason } })),
+  );
+  revalidatePath("/graph");
+  return r;
+}
+
+export async function undoMerge(id: number, reason: string): Promise<ActionResult<unknown>> {
+  const r = await toResult(() =>
+    unwrap(api().POST("/graph/resolver/merges/{mid}/undo", { params: { path: { mid: id } }, body: { reason } })),
+  );
+  revalidatePath("/graph");
+  return r;
+}

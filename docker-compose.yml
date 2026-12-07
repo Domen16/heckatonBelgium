@@ -40,6 +40,8 @@ services:
       TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
       TEAMS_WEBHOOKS: ${TEAMS_WEBHOOKS:-}
       APP_URL: ${APP_URL:-}
+      # ENTSO-E Transparency API token: sent with each request, never stored (collector/collector/entsoe.py)
+      ENTSOE_TOKEN: ${TRANSPARENCY_ENTSOE_API_KEY:-}
     volumes:
       - ./collector/collector:/app/collector:ro   # live code, no rebuild after edits
       - ./common:/app/common:ro                   # shared embedding code (block 4)
@@ -103,6 +105,93 @@ services:
       - ./common:/app/common:ro
       - models:/models
 
+  # The web app (Next.js). Talks ONLY to the API, never to the database.
+  #   docker compose up -d --build web     ->  http://localhost:3000
+  # The API token lives in an encrypted httpOnly cookie, so browser JS never sees it.
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      API_URL: http://api:8000          # server-side calls inside the compose network
+      AUTH_SECRET: ${AUTH_SECRET}       # encrypts the session cookie; scripts\set_web_secret.ps1
+      AUTH_URL: ${WEB_URL:-http://localhost:3000}
+
+  # ---------------------------------------------------------------- Grid Intel: the market data engine
+  # Built from ../grid-intel (VidKalisnik/grid-intel), with its own database and its own .env (../grid-intel/.env).
+  # Our collector reads it only through its API (registry source with adapter grid_intel,
+  # scripts/propose_gridintel_source.sql). Its web UI stays on http://localhost:8080 for deep links.
+  # GI_POSTGRES_PASSWORD in our .env = POSTGRES_PASSWORD in ../grid-intel/.env.
+  # Its services sit on their own network, where its API is "api" (its nginx expects that name); on our network
+  # the same container is "gridintel-api", so it never clashes with our own api.
+  gi-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: ../grid-intel/.env
+    volumes:
+      - gi_pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${GI_DB_PORT:-5434}:5432"
+    networks: [gridintel]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  gi-api:
+    build: ../grid-intel/backend
+    restart: unless-stopped
+    env_file: ../grid-intel/.env
+    environment: &gi-env
+      DATABASE_URL: postgresql://gridintel:${GI_POSTGRES_PASSWORD}@gi-db:5432/gridintel
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      gi-db:
+        condition: service_healthy
+    networks:
+      gridintel:
+        aliases: [api]
+      default:
+        aliases: [gridintel-api]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  gi-collector:
+    build: ../grid-intel/backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.collector"]
+    env_file: ../grid-intel/.env
+    environment: *gi-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      gi-db:
+        condition: service_healthy
+    networks: [gridintel]
+
+  gi-web:
+    build: ../grid-intel/frontend
+    restart: unless-stopped
+    depends_on:
+      - gi-api
+    ports:
+      - "${GI_WEB_PORT:-8080}:80"
+    networks: [gridintel]
+
+networks:
+  default:
+  gridintel:
+
 volumes:
   pgdata:
   models:      # ~2.2 GB multilingual-e5-large, shared by collector and agent
+  gi_pgdata:
+    name: grid-intel_pgdata   # the volume Grid Intel's own compose project created: no new backfill

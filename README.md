@@ -20,14 +20,17 @@ Elia AI hackathon, Challenge 1 (Market Intelligence). Built in blocks, one layer
 | Daily pipeline + wiring: collect → graph → resolve → detect (incl. graph-fact alerts) → digests; aliases in watches and search; `graph_lookup` tool for Q&A | done; `scripts\run_daily.ps1`; example run $0.004; eval 25/27 (graph 6/6, graph Q&A 3/3) |
 | Delivery channels: one messenger for feed, log, email (stub), Teams (real, Workflow webhook + Adaptive Card), WhatsApp (simulated); two-way chat with identity check | done on branch `claude/notify-channels`; Teams tested against a local mock (`scripts/mock_teams.py`); needs a real Workflow URL in `.env` |
 | Verifier agent: gpt-5-mini checks that each sentence's MEANING follows from what it cites (`verify.py`, `agent traps`) | done; on in ask, digests and API. Trap set, 5 runs: 55/56 wrong sentences caught (code alone: 0), 2/58 false alarms. Adds about $0.0005 and 2.7 s per answer, and $0.0017 and 8 s per digest |
+| Web app (Next.js, `web/`, Compose service `web`): Feed, Ask, Digests, Watches, Sources (approvals + onboarding), Knowledge graph viewer; demo login ready for Entra ID; phone + light/dark | all 6 screens done (2026-12-05); http://localhost:3000. See `web/README.md` |
 | Four data agents (Sources, Topics, Companies, Markets), one memory, same checks | Sources done (daily self-check, $0); Topics done (topics per document, verified dated events, deadline alerts); Companies done (positions with topic + quote, stance-change alerts, company timeline); Markets done (series registry, daily stats + percentiles, anomaly / regime flags with same-day context, $0) |
 | Ask routing: code picks 2-3 tools per question; code checks highest/lowest claims and stats citations | done; eval 32-36/40 over 5 runs (was 30/40); traps 12/12 caught |
 | Showcase: 4 categories + a summary, one card format (`GET /intel/cards`, `GET /intel/categories`) | done (2026-12-06); Market, Regulation, Companies, Infrastructure, Summary; cards are built by code from checked data, $0 |
 | New sources, PROPOSED (wait for Domen): World Bank Pink Sheet (id 40, monthly gas / LNG / coal / oil prices), TED procurement (id 42, Elia group + grid equipment in BE/DE) | built and dry-run tested; nothing is collected until approved |
 | "What this may mean for Elia" line | done; one gpt-5-nano call per digest (and `POST /intel/estimate`), always labelled estimate, cites its cards, code-checked; about $0.0001 |
 | Outages agent (REMIT unavailability): `outage_events` (every message version), `GET /outages`, Outages tab, alerts, Ask tool, market context, company timeline | built (2026-12-06), $0; Elia source 46 PROPOSED (waits for Domen); ENTSO-E slot waits for the token; Nord Pool UMM and EEX not used (terms) |
+| Technology agent: storage, hydrogen, offshore wind / HVDC, solar, electrification, grid tech, nuclear; verified signals (milestone, capacity, cost, policy, innovation), Technology tab, `tech_signal` alerts, Ask tool, `GET /technology*` | built (2026-12-07); first run: 95 documents, 69 verified signals, about $0.0005 per document; self-test 47/47 |
+| Financial agent: company results, guidance, capex and investment programmes, RAB, net debt, dividends, capital increases, bonds, ratings, deals; Financial tab, `financial_fact` alerts, Ask tool `company_financials`, `GET /financials`; collector reads a release's PDF (`follow_pdf`) | built (2026-12-07); waits for the Elia Group investor newsroom (source 72, proposed). Dry run on 2 real Elia releases: 5 facts verified, 0 wrong facts passed; self-test 31/31 |
 | Open decisions | approve source 12 (EC Energy news), and whether to add `ec.europa.eu` / `climate.ec.europa.eu` to its domains; approve sources 40 (World Bank), 42 (TED), 46 (Elia outages), 30 (regelleistung.net) and 32 (smartEn) |
-| Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2), UI screens 4-6 (Watches, Sources, Graph) |
+| Not built yet | admin API, secrets vault, `api_json`/`sitemap` collectors (onboarding can draft `api_json` configs, but nothing runs them yet), onboarding of plain web pages (v2) |
 
 Authentication decision (Domen, 2026-12-05):
 - Production: the company's Active Directory / SSO (Microsoft Entra ID). Users and roles (viewer, proposer, approver, admin) come from AD groups.
@@ -962,8 +965,8 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Energy: outages | Outages agent (Elia ods202/ods203; ENTSO-E slot) | built; waits for approval of source 46 |
 | Energy: generation mix | needs ENTSO-E (token in the vault) | future |
 | Demand | needs ENTSO-E load / Elia load datasets | future |
-| Technology (storage, hydrogen, HVDC) | could reuse Topics with new topic keys | future |
-| Financial (company results, ratings) | needs approved filings sources | future |
+| Technology (storage, hydrogen, HVDC) | Technology agent (7 technologies as topics; verified signals from news and regulator documents) | built (2026-12-07) |
+| Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source is proposed |
 | Geopolitical | needs approved news / policy sources | future |
 | News | onboarding of news feeds exists; a news agent is not built | future |
 | Business impact & risk | today only the labelled "what this may mean for Elia" estimate | future |
@@ -1005,3 +1008,200 @@ REMIT unavailability messages, parsed by code (`collector/collector/outages.py`,
 **Tests**:
 - `collector.selftest_outages`: 22 checks.
 - Eval questions `outage-1..3`: skipped until source 46 has approved data.
+
+## Technology agent: what changes on the grid, from technology news (Domen, 2026-12-07)
+
+Migration `37_technology.sql`, `agent/agent/technology.py`. Step 1e of `scripts
+un_daily.ps1` (`technology run`).
+
+- **Technologies are topics** under a new parent `technology`: `storage`, `hydrogen`, `offshore_hvdc`, `solar`,
+  `electrification` (EVs, charging, heat pumps), `grid_tech` (DLR, grid-forming, digital twins), `nuclear`. The Topics
+  agent's rules place documents ($0): the title names the technology, or the text names it 3 times (EN/FR/DE/NL words).
+  It reads every approved document source (news feeds included) except TED, which the Procurement agent owns.
+- **Site templates are cut out first.** News pages repeat their menus on every article (pv magazine lists "heat pumps"
+  and "hydrogen" in its menu). Any run of 8 words found in 60% or more of one publisher's documents is template. It is
+  removed before rules count words or a model reads the text. Without this, every pv magazine page counted as
+  hydrogen and heat pumps.
+- **Signals** (`tech_signals`, append-only): gpt-5-nano reads each technology document once and proposes up to 4
+  signals: milestone, capacity, cost, policy or innovation, each with an exact quote. Code then checks:
+  1. the quote is in the text;
+  2. the technology is named in the quote or the document title (the one named in the quote wins);
+  3. the quote or title touches the power system (`GRID_TERMS`: MW/GW, grid, capacity, tender, energy storage,
+     TSO ... in EN/FR/DE/NL). A car's kW, an app feature or sales figures do not pass;
+  4. a number in the signal's title is in the quote.
+
+  A value, date or project name that is not written as such is **dropped**, never converted or computed. The signal
+  stays without it.
+  Job, webinar and podcast posts are skipped before any model call. gpt-5-mini then checks the meaning of the fact
+  (not our labels). **Regions** (BE, NL, FR, DE, LU, GB, EU) are set by code from country words in the quote and title.
+- **Versions**: `technology.py VERSION` names the reading. A new version reads every document again, and
+  `approved_tech_signals` shows only the latest version's reading (nothing is deleted).
+- **Alerts**: `tech_signal` (documents of the last 30 days). Notable when about Belgium, or a milestone / policy in a
+  neighbour or the EU; otherwise info. Watch template `technology`; watches can follow `topic_keys` such as `hydrogen`.
+- **Show and ask**:
+  - Technology tab in `/intel/cards`, also part of the Summary.
+  - `GET /technology` (per technology: documents, signals, signals about BE, latest).
+  - `GET /technology/signals?tech=batteries&region=BE&kind=capacity&since=` (everyday words work: batteries, BESS, H2,
+    PV, EVs, offshore, SMR).
+  - Ask route `technology` with the tool `technology_signals` (cites `[doc:ID]`).
+  - The Agents page shows it as "Technology agent".
+- **First run (7 Dec)**: 99 documents about a technology. 95 were read: 339 signals proposed, 260 refused by code (120
+  off-topic, 58 technology not named, 55 quote not in the text, 30 number not in the quote), 5 refused by the verifier,
+  69 visible. Cost $0.050, about $0.0005 per document (two thirds of it is the verifier).
+- **Limits**:
+  - gpt-5-nano picks different signals from run to run: a figure can be missing although its sentence is in the
+    document (search_documents still finds it).
+  - `kind` is the model's label and is not verified (the fact is).
+  - Nuclear and grid technology have few sources so far.
+
+```powershell
+docker compose run --rm agent technology run                     # classify ($0) + signals; --no-llm = rules only
+docker compose run --rm agent technology overview
+docker compose run --rm agent technology list hydrogen --region BE
+docker compose run --rm --entrypoint python agent -m agent.selftest_technology   # 47 checks, $0
+```
+
+## Financial agent: company results, guidance and capital moves (Domen, 2026-12-07)
+
+**Why:** a grid operator's results, its guidance and its capital increases change what it can build. The same is true
+for its neighbours and suppliers. A colleague wants the figure, the period and the sentence it comes from, not a
+summary that might mix up revenue and EBITDA.
+
+**What it reads:**
+- Every approved document from a company's own financial source (`config.kind = 'press_release'`).
+- Any other approved document whose text, without the site's template, names financial terms at least 3 times
+  (revenue, EBITDA, net profit, capex, dividend, capital increase, bond, rating; EN/FR/DE/NL).
+- TED is excluded. The selection is rules only, $0.
+
+**First source: the Elia Group investor newsroom** (`scripts/propose_financial_sources.sql`, source 72, **proposed**;
+Domen approves it, four-eyes).
+- The newsroom pages are short; the full text is in the release's PDF.
+- The collector therefore got a generic option for `page_listing`: `follow_pdf` (a part of the PDF link, here
+  `_en.pdf`). It fetches that PDF through the same domain fence, robots.txt check and pacing, and adds its text
+  (layout mode, at most 60 pages / 60,000 characters) to the document.
+- Not proposed:
+  - www.eliagroup.eu and tennet.eu answer 403 to the collector.
+  - EIB's terms forbid publishing and derivative works.
+  - Fluxys, Amprion and 50Hertz have no RSS feed; they can be added as page listings later.
+
+**A fact** (`fin_facts`, append-only; visible in `approved_fin_facts`):
+- company, as written; linked to a tracked company when one of its names is in it ("Elia Group" → Elia)
+- metric, from a fixed list of 15 (revenue, ebitda, ebit, net_profit, capex, investment_programme, rab, net_debt,
+  dividend, capital_increase, bond_issue, loan, credit_rating, acquisition, regulated_return)
+- status: reported | guidance | plan | transaction
+- the value exactly as written, with its unit (€1.625 billion = 1.625 `EUR billion`; never converted), or a rating
+  or range as text
+- the period as written (FY2026, Q3 2026, 2027–2031)
+- a title and the exact quote
+
+**Code checks, before any model judges the meaning.** A fact is refused when:
+1. the quote is not in the document;
+2. the value, its currency and its scale are not written in the quote (1.7 billion is not 1,700 million; yuan
+   labelled as EUR is refused);
+3. a range has an end that is not written in the quote;
+4. a revenue / profit / capex fact has no number;
+5. a year of the period, or its Q3 / H1 / nine months marker, is not in the quote or the document title;
+6. the company is named neither in the quote nor in the document title;
+7. a number in the fact's title is in neither the quote nor the document title.
+
+Then the verifier (gpt-5-mini) checks the meaning: the metric, the status and the period count as claims.
+Each document is read once per agent version (`financials v1 doc N` in the cost log).
+
+**Results so far:**
+- **Approved news:** 3 documents qualified (NIO, LG Energy Solution, Ormat). Their 6 proposed facts were all refused
+  by code; for example, NIO's yuan figures were labelled EUR. Nothing wrong became visible.
+- **Dry run on 2 real Elia Group releases** (saved in `agent/agent/fixtures/`, nothing stored), all verified:
+  - Q3 2026 statement: capex guidance of about €1.7 billion (Belgium) and €4.8 billion (Germany) for 2026; the
+    €6.5bn 2026 investment programme; the Tarchon acquisition.
+  - Bookbuilding release: about €39 billion capex over 2027–2031.
+- **Refused in the dry run:**
+  - The net profit guidance, as a range the first version could not check. Fixed: the code now keeps a range written
+    around the value, and sets "expects" / "guidance" quotes to status guidance. It is now verified as a range of
+    €730–760 million, guidance for 2026.
+  - A "RAB to double" claim without a number.
+  - Two quotes the model shortened.
+- **Cost:** about $0.0002 to $0.0015 per document.
+
+**Where it shows:**
+- `GET /financials?company=&metric=&status=` (facts plus the state of the financial sources)
+- `GET /intel/cards?category=financial`: severity is **major** for a tracked company's guidance, capital increase,
+  bond or rating, **notable** for other facts of a tracked company, **info** otherwise.
+- The `financial_fact` change rule (documents published in the last 45 days), the watch template `financials`, and
+  the Ask tool `company_financials` (router intent "financial").
+- The Agents page shows it as "Financial agent".
+- Daily step `1f financials`.
+- Self-test: `docker compose run --rm --entrypoint python agent -m agent.selftest_financials` (31 checks, $0).
+- Dry run on a saved text: `python -m agent financials dry-run FILE --publisher ... --title ...`.
+
+**Known limits:**
+- Until source 72 is approved, the tab is empty: financial facts in general news are rare, and most of them are
+  refused by code.
+- The small extraction model sometimes shortens a quote, and the code then refuses the fact. Ratings (S&P BBB) were
+  missed once for that reason.
+- Facts are not compared across periods yet; there is no "revenue up 12%" computed by the system, by design.
+
+## Grid Intel: the market data engine (Domen, 2026-12-07)
+
+Grid Intel (`../grid-intel`, VidKalisnik/grid-intel) collects the market data: 95 series (Elia, Energy-Charts, ENTSO-E, regelleistung.net), millions of points, its own anomaly rules. We do not copy its code: it runs as four extra services in our compose file, and we read it only through its API.
+
+| Service | What it is |
+|---|---|
+| `gi-db` | its Postgres 16, on `127.0.0.1:5434`, volume `grid-intel_pgdata` (the one its own project created, so no new backfill) |
+| `gi-api` | its FastAPI. On our network it is `gridintel-api:8000`; on its own network `api` (its nginx expects that name) |
+| `gi-collector` | its collectors (live polling, backfill, events) |
+| `gi-web` | its web UI on http://localhost:8080, used for deep links from our alerts |
+
+Setup, once: clone grid-intel next to this folder, create `../grid-intel/.env` (its `docs/SETUP.md`), and set `GI_POSTGRES_PASSWORD` in our `.env` to its `POSTGRES_PASSWORD`. Then `docker compose up -d --build` starts both.
+
+How its data reaches our agents (`collector/collector/gridintel.py`, migration `36_gridintel.sql`):
+- One registry source (id 52), `scripts/propose_gridintel_source.sql`, approved by Domen on 2026-12-07. Its config lists the 82 series we take: every Grid Intel series except the ones our Elia ods134 source owns (imbalance price, system imbalance, MIP, MDP), the 1-minute series, and the duplicate ENTSO-E BE price. 34 are quarter-hour (BE load, wind, solar, generation per fuel, flows, alpha, ACE, day-ahead prices BE/NL/FR/DE-LU), 45 hourly (unavailable capacity per zone and fuel, NL/FR/DE-LU generation per fuel) and 3 in 4-hour blocks (FCR auctions). Adding a series changes the config, so the source needs a new approval.
+- Each run re-reads the last 14 complete days plus today as quarter-hour claims. Only new or revised values are stored. Every claim keeps Grid Intel's series id, its quality flag and the **original** source and licence, so a citation reads "Grid Intel <- Elia Open Data ods134".
+- The series become `market_series` rows (provider `gridintel`, frequency `quarter_hour`, `hour` or `four_hour`). The Markets agent judges a day once it is complete (90 of 96 quarter-hours, 22 of 24 hours, 6 of 6 blocks).
+- Ask: the tools take any active series as `predicate` (gi_* ids), and the system prompt lists them under METRICS (read once at start: restart the api after a new series goes live). Citations link to the same request through Grid Intel's web UI (http://localhost:8080/api/...). `latest_values` returns the 4 Elia imbalance metrics unless asked for others. `LLM_MAX_STEPS` is 6 (was 4), so a three-country comparison fits.
+- Grid Intel's anomaly events of the last 30 days become `gridintel_event` claims. The change rule `gridintel_event` turns serious ones into notable alerts and critical ones into major alerts, with a link to the event page in Grid Intel. Imbalance price and system imbalance events are skipped, because our own ods134 rules (`price_spike`, `imbalance_extreme`) already alert on them. Watches that follow live price events got the new rule.
+- Imbalance price, system imbalance, MIP and MDP still come from our own Elia ods134 source.
+
+```powershell
+docker compose run --rm collector gridintel catalogue 52    # Grid Intel's series, and which ones we track
+docker compose run --rm collector gridintel dry-run 52      # what a run would store (works while proposed)
+docker compose run --rm collector registry approve 52 --as ana --reason "..."   # the approver, not the proposer
+docker compose run --rm collector collect 52                # or: scripts\run_daily.ps1 (collect all)
+```
+
+Energy news feeds that Grid Intel follows are also our own sources now (`scripts/propose_news_feeds.sql`, approved 2026-12-07): pv magazine (EN, DE, FR), Clean Energy Wire, electrive. Energy-Storage.news is disabled: it answers 403 to automated readers, including its robots.txt. Still proposed: regelleistung.net (source 30): Domen proposed it, so someone else must approve it (four-eyes); its FCR prices already come through Grid Intel.
+
+## Market world sources (Domen's source list, 2026-12-07)
+
+Every candidate was checked before it was proposed: the feed or API answers, robots.txt allows our user agent, and the article pages open.
+
+**Collected (approved):** Energy Monitor, WindEurope, Energy Storage Europe (EASE), EU DSO Entity, CWaPE, JRC, Coreso, GIGA Storage (`scripts/propose_market_world_feeds.sql`).
+
+**Proposed, waiting for a licence decision** (`scripts/propose_json_series_sources.sql`, adapter `collector/collector/json_series.py`, migration `38_json_series.sql`; dry run: `python -m collector jsonseries dry-run <id>`):
+- 67 JAO Publication Tool: Core flow-based net positions (BE/FR/NL/DE, per quarter-hour) and min/max net positions (BE/FR, hourly). No key. Reuse terms to confirm.
+- 68 Elexon BMRS: GB system price and net imbalance volume (half-hourly). No key. Elexon data licence to confirm.
+- 69 Open-Meteo: temperature, solar radiation and wind in Brussels and on the Belgian North Sea (hourly). Free for non-commercial use only, and its robots.txt disallows all automated readers, even on the API; the config holds a robots exemption reason that only takes effect if the approver accepts it.
+
+`json_series` is generic: any public JSON API with time series (a list of records, or parallel lists like Open-Meteo) becomes a source with config only. Frequencies: quarter_hour, half_hour, hour (per endpoint).
+
+**Not taken: they answer 403 to automated readers** (we do not work around it): Euractiv, reNEWS, Eurelectric, IRENA, TenneT website, elia.be / eliagroup.eu, Energy-Storage.news, Flexcity. **Paywalled or terms forbid reuse:** Montel, Reuters, Enerdata.
+
+**Needs a key or account (Domen):** TenneT API (imbalance, reserves, merit order), RTE data portal (OAuth app), Fingrid (API key).
+
+**Needs a page collector (no RSS):** ENTSO-E and ACER consultations, CREG consultations, Elia market rules, SolarPower Europe, IEA, Amprion, 50Hertz, Fluvius, VNR, BRUGEL, Next Kraftwerke, Yuso, Storm. www.entsoe.eu also refused our TLS connection (SSL error) on 2026-12-07. EUR-Lex: its OJ L feed is all EU legislation; it needs an energy-only search first.
+
+## Consultations: CREG and ACER, with deadline and status (Domen, 2026-12-07)
+
+`collector/collector/consultations.py` (adapter `consultations`), migration `39_consultations.sql`, sources 70 (CREG, French list: the English one is empty) and 71 (ACER, codes from 2023 on), `scripts/propose_consultation_sources.sql`.
+- Each consultation page is a document (kind `consultation`) whose text starts with a header: code, status, opening date, deadline, policy area. Search, the Topics and Companies agents and Ask see it.
+- `consultations` holds the current status and deadline per consultation (`approved_consultations` for the agent). First run: CREG 60 (3 open), ACER 34 (1 open).
+- Alerts: `consultation_open` (a new open consultation) and `consultation_deadline` (closing within 14 days, counted in calendar days). Watches that follow `new_document` or `topic_deadline` got both rules.
+- Ask: tool `consultations` (status, publisher, keyword, deadline_from), intent `consultation` in the router. Dates come back as "08 December 2026", the same form as the document header, so the citation check finds them.
+
+### Connected end to end (Domen, 2026-12-07)
+- **Organisations:** EASE, WindEurope, EU DSO Entity (positions), Coreso, GIGA Storage (news) and CWaPE (public body) are company bubbles, with their feeds linked as their own sources (`scripts/link_org_sources.sql`). The Companies agent reads those feeds as the organisation's own positions.
+- **Agents that read documents:** the Topics agent, the graph and the Companies agent's "reported by" pass now read the regulators *and* these associations (`PUBLISHERS` in `graph.py` / `topics.py`, `MENTION_PUBLISHERS` in `positions.py`; the trade press is "reported by" only).
+- **API:** `GET /consultations` (status, publisher, q).
+- **Cards:** the Regulation category starts with consultations (open ones by deadline).
+- **Web:** Wiki → **Consultations** tab. The Markets tab names the providers (Grid Intel, JAO ...).
+- Regenerating the web types on Windows: `npx openapi-typescript http://localhost:8000/openapi.json -o src/lib/api/schema.d.ts` (`npm run gen:api` uses a shell default that cmd does not expand).
+- `scripts\run_daily.ps1` needs no change: `collect all` covers every approved source, and the agents read whatever the lists above allow.

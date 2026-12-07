@@ -1,9 +1,10 @@
 """Intel cards: one simple format for everything the agents found, in 4 categories plus a summary.
 
   market          Markets agent: unusual / volatile days, latest daily statistics      (Elia; World Bank once approved)
-  regulatory      Topics agent: upcoming deadlines, consultations, decisions            (CREG, ACER, EC)
+  regulatory      Topics agent + public consultations (CREG, ACER): deadlines, decisions (CREG, ACER, EC, ...)
   companies       Companies agent: verified positions, proposals, stance changes
   infrastructure  Procurement agent: TED tenders and awards for grid equipment          (once TED is approved)
+  technology      Technology agent: storage, hydrogen, offshore wind / HVDC, solar, EVs, grid tech, nuclear
   summary         the most important cards of the 4 categories, plus labelled estimates ("what this may mean
                   for Elia", status=estimate) that each point to the cards they rest on
 
@@ -16,8 +17,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-CATEGORIES = ("market", "regulatory", "companies", "infrastructure", "outages", "summary")
+CATEGORIES = ("market", "regulatory", "companies", "financial", "infrastructure", "technology", "outages", "summary")
 LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
+          "financial": "Financial",
+          "technology": "Technology",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
 NOTES = {"infrastructure": "Empty until the TED source is approved. Only grid tenders are shown (grid operators, or grid equipment as the main CPV); corrected notices are merged.",
          "outages": "Empty until the Elia outage source is approved (it is proposed; Domen approves it).",
@@ -137,6 +140,41 @@ def regulatory(conn, limit: int = 50) -> list[dict]:
                     "ask_prompt": f"What is coming up on {topic.lower()}?" if days >= 0
                     else f"What did {pub} decide on {topic.lower()}, and when?",
                     "ref": {"event_id": eid, "event_type": etype, "chunk_id": None}})
+    return consultations(conn) + out
+
+
+def consultations(conn, limit: int = 20) -> list[dict]:
+    """Public consultations (CREG, ACER): the open ones, nearest deadline first, then the most recently closed."""
+    today = dt.date.today()
+    out = []
+    try:
+        rows = conn.execute("""
+            SELECT id, publisher, code, title, status, opened_at, deadline, policy_area, url, source_id
+            FROM approved_consultations
+            ORDER BY status = 'open' DESC, CASE WHEN status = 'open' THEN deadline END ASC NULLS LAST,
+                     deadline DESC NULLS LAST LIMIT %s""", (limit,)).fetchall()
+    except Exception:                       # the table comes with migration 39
+        conn.rollback()
+        return []
+    for cid, pub, code, title, status, opened, deadline, area, url, sid in rows:
+        days = (deadline.date() - today).days if deadline else None
+        if status == "open":
+            head = ("closes today" if days == 0 else "closes tomorrow" if days == 1
+                    else f"closes in {days} days" if days is not None and days > 1 else "open")
+        else:
+            head = f"closed {deadline:%d %b %Y}" if deadline else "closed"
+        name = title if code and title.startswith(code) else f"{code}: {title}"
+        out.append({"id": f"regulatory:consultation:{cid}", "category": "regulatory",
+                    "kind": f"consultation_{status}", "title": f"{pub} consultation {name}"[:160], "headline": head,
+                    "trend": None,
+                    "text": (f"Deadline {deadline:%d %B %Y}." if deadline else "Deadline not stated.")
+                            + (f" Policy area: {area}." if area else ""),
+                    "sources": _sources(conn, [sid]) or [{"publisher": pub, "url": url, "published_at": opened}],
+                    "happened_at": deadline or opened, "status": "verified",
+                    "severity": "notable" if status == "open" and days is not None and days <= 14 else "info",
+                    "tags": {"topics": [], "companies": [], "products": []},
+                    "ask_prompt": f"What is {pub} consultation {code} about, and who answered it?",
+                    "ref": {"consultation_id": cid, "code": code, "url": url}})
     return out
 
 
@@ -245,11 +283,78 @@ def outages(conn, limit: int = 50) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- financial
+FIN_WORDS = {"revenue": "Revenue", "ebitda": "EBITDA", "ebit": "EBIT", "net_profit": "Net profit", "capex": "Capex",
+             "investment_programme": "Investment programme", "rab": "Regulated asset base", "net_debt": "Net debt",
+             "dividend": "Dividend", "capital_increase": "Capital increase", "bond_issue": "Bond issue", "loan": "Loan",
+             "credit_rating": "Credit rating", "acquisition": "Acquisition", "regulated_return": "Regulated return"}
+FIN_MAJOR = {"capital_increase", "bond_issue", "credit_rating"}
+
+
+def financial(conn, limit: int = 50) -> list[dict]:
+    """Verified company financial facts, newest first. Notable for a tracked company; major for its guidance,
+    capital increase, bond or rating."""
+    out = []
+    for (fid, company, cid, metric, status, value, unit, vtext, period, title, quote, sid, chid, pub, url,
+         published, learned) in conn.execute("""
+            SELECT id, company, company_id, metric, status, value, unit, value_text, period, title, quote, source_id,
+                   chunk_id, publisher, url, published_at, learned_at
+            FROM approved_fin_facts ORDER BY coalesce(published_at, learned_at) DESC, id LIMIT %s""", (limit,)):
+        sev = ("major" if cid and (status == "guidance" or metric in FIN_MAJOR) else "notable" if cid else "info")
+        headline = (f"{_num(value)} {unit or ''}".strip() if value is not None else (vtext or status))
+        out.append({"id": f"financial:fact:{fid}", "category": "financial", "kind": f"fin_{metric}",
+                    "title": f"{company}: {FIN_WORDS.get(metric, metric)} {period}"
+                             + (" (guidance)" if status == "guidance" else ""),
+                    "headline": headline, "trend": None,
+                    "text": f"{title}. “{' '.join(quote.split()[:40])}”",
+                    "sources": [{"publisher": pub, "url": url, "published_at": published or learned}],
+                    "happened_at": published or learned, "status": "verified", "severity": sev,
+                    "tags": {"topics": [], "companies": [cid] if cid else [], "products": []},
+                    "ask_prompt": f"What are {company}'s latest financial results and guidance?",
+                    "ref": {"fact_id": fid, "metric": metric, "status": status, "period": period,
+                            "company_id": cid, "chunk_id": chid}})
+    return out
+
+
+# ---------------------------------------------------------------- technology
+TECH_NEAR = {"NL", "FR", "DE", "LU", "GB", "EU"}
+
+
+def technology(conn, limit: int = 50) -> list[dict]:
+    """Verified technology signals: Belgium first, then the newest. Notable when about Belgium, or a milestone /
+    policy in a neighbour or the EU."""
+    out = []
+    for (gid, key, tech, kind, stage, project, title, value, unit, day, prec, regions, quote, sid, chid, pub,
+         url, published, learned) in conn.execute("""
+            SELECT id, tech_key, technology, kind, stage, project, title, value, unit, event_date, date_precision,
+                   regions, quote, source_id, chunk_id, publisher, url, published_at, learned_at
+            FROM approved_tech_signals
+            ORDER BY coalesce(published_at, learned_at) DESC, ('BE' = ANY(regions)) DESC, id LIMIT %s""", (limit,)):
+        regions = list(regions or [])
+        sev = ("notable" if "BE" in regions or (kind in ("milestone", "policy") and set(regions) & TECH_NEAR)
+               else "info")
+        when = (f"{day:%d %b %Y}" if prec == "day" else f"{day:%b %Y}" if prec == "month" else f"{day:%Y}")             if day else None
+        headline = (_num(value, unit or "") if value is not None
+                    else (stage or kind).replace("_", " "))
+        bits = [tech] + ([project] if project else []) + ([stage.replace("_", " ")] if stage else [])             + ([when] if when else []) + ([", ".join(regions)] if regions else [])
+        out.append({"id": f"technology:signal:{gid}", "category": "technology", "kind": f"tech_{kind}",
+                    "title": f"{tech}: {title}", "headline": headline, "trend": None,
+                    "text": f"{' · '.join(bits)}. “{' '.join(quote.split()[:40])}”",
+                    "sources": [{"publisher": pub, "url": url, "published_at": published or learned}],
+                    "happened_at": published or learned, "status": "verified", "severity": sev,
+                    "tags": {"topics": [key, "technology"], "companies": [], "products": []},
+                    "ask_prompt": f"What is new in {tech.lower()}"
+                                  + (" in Belgium?" if "BE" in regions else "?"),
+                    "ref": {"signal_id": gid, "tech_key": key, "kind": kind, "stage": stage, "project": project,
+                            "regions": regions, "chunk_id": chid}})
+    return out
+
+
 # ---------------------------------------------------------------- summary
 def summary(conn, limit: int = 12) -> list[dict]:
     """The most important cards of the 4 categories, then the latest estimates (clearly labelled)."""
     picks = []
-    for cat in ("market", "regulatory", "companies", "infrastructure", "outages"):
+    for cat in ("market", "regulatory", "companies", "financial", "infrastructure", "technology", "outages"):
         cs = BUILDERS[cat](conn, 30)
         cs.sort(key=lambda c: (SEV.get(c["severity"], 3), -(c["happened_at"].timestamp() if c["happened_at"] else 0)))
         picks += cs[:3]
@@ -274,7 +379,7 @@ def summary(conn, limit: int = 12) -> list[dict]:
 
 
 BUILDERS = {"market": market, "regulatory": regulatory, "companies": companies, "infrastructure": infrastructure,
-            "outages": outages, "summary": summary}
+            "technology": technology, "financial": financial, "outages": outages, "summary": summary}
 
 
 def cards(conn, category: str | None = None, limit: int = 50, tags: dict | None = None) -> list[dict]:

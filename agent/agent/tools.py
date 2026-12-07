@@ -16,8 +16,35 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 MAX_ROWS = 20
-PREDICATES = ["imbalance_price", "system_imbalance",
-              "marginal_incremental_price", "marginal_decremental_price"]
+ELIA_PREDICATES = ["imbalance_price", "system_imbalance",
+                   "marginal_incremental_price", "marginal_decremental_price"]
+
+
+def _market_catalogue() -> dict[str, str]:
+    """Active intraday market series, predicate -> "name (unit)", read once when the module loads (restart the api
+    after a new series goes live). gi_* series come from Grid Intel. Falls back to the 4 Elia metrics."""
+    try:
+        import os
+
+        import psycopg
+        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=5) as conn:
+            rows = conn.execute("""SELECT predicate, name, unit FROM market_series
+                                   WHERE status = 'active' AND frequency <> 'month' AND predicate IS NOT NULL
+                                   ORDER BY provider = 'gridintel', key""").fetchall()
+        return {p: f"{n} ({u})" for p, n, u in rows}
+    except Exception:
+        return {}
+
+
+CATALOGUE = _market_catalogue()
+PREDICATES = list(dict.fromkeys(ELIA_PREDICATES + list(CATALOGUE)))
+PREDICATE_HELP = "metric id, exactly as listed under METRICS in your instructions"
+METRICS_TEXT = ("METRICS (use these exact ids as predicate / series):\n"
+                "  imbalance_price, system_imbalance, marginal_incremental_price, marginal_decremental_price = Belgian "
+                "imbalance data from Elia (quarter-hour)\n"
+                "  gi_* = from Grid Intel; the day-ahead price is gi_be_price_da (BE), gi_nl_price_da, gi_fr_price_da, "
+                "gi_de_lu_price_da. Neighbours' generation and unavailable capacity are hourly, FCR in 4-hour blocks:\n"
+                + "\n".join(f"  {p} = {d}" for p, d in CATALOGUE.items() if p.startswith("gi_")))
 
 # Latest-known version of each (subject, predicate, quarter-hour).
 LATEST = """
@@ -37,10 +64,11 @@ def _date_args(a: dict) -> dict:
 
 def latest_values(cur, a: dict):
     as_of = a.get("as_of") or dt.datetime.now(dt.timezone.utc).isoformat()
+    preds = [p for p in (a.get("predicates") or []) if p in PREDICATES] or ELIA_PREDICATES
     cur.execute("""SELECT id AS claim_id, source_id, subject, predicate, value_num AS value, unit,
                           happened_at, published_at, learned_at,
                           qualifiers->>'quality_status' AS quality
-                   FROM claims_as_of_approved(%s) ORDER BY predicate""", (as_of,))
+                   FROM claims_as_of_approved(%s) WHERE predicate = ANY(%s) ORDER BY predicate""", (as_of, preds))
     return cur
 
 
@@ -271,22 +299,88 @@ def outages_active(cur, a: dict):
     return cur
 
 
+def company_financials(cur, a: dict):
+    """Verified company financial facts (results, guidance, plans, capital increases, bonds, ratings), newest first."""
+    cur.execute("""
+      SELECT f.company, f.metric, f.status, trim_scale(f.value)::text AS value, f.unit, f.value_text, f.period,
+             f.title, f.quote, f.chunk_id, f.source_id, f.publisher, f.document AS title_of_document, f.url,
+             f.published_at
+      FROM approved_fin_facts f
+      WHERE f.chunk_id IS NOT NULL
+        AND (coalesce(%(c)s, '') = '' OR f.company ILIKE '%%' || %(c)s || '%%'
+             OR f.company_id IN (SELECT c.id FROM companies c WHERE c.name ILIKE %(c)s
+                                 UNION SELECT canonical_entity(x.entity_id) FROM entity_aliases x WHERE x.alias ILIKE %(c)s))
+        AND (%(m)s::text IS NULL OR f.metric = %(m)s)
+        AND (%(p)s::text IS NULL OR f.period ILIKE '%%' || %(p)s || '%%')
+      ORDER BY coalesce(f.published_at, f.learned_at) DESC, f.id LIMIT 15""",
+                {"c": (a.get("company") or "").strip(), "m": a.get("metric"), "p": a.get("period")})
+    return cur
+
+
+def technology_signals(cur, a: dict):
+    from . import technology
+    """Verified technology signals (milestones, capacities, costs, policies, innovations), newest document first."""
+    cur.execute("""
+      WITH k AS (SELECT key FROM topics WHERE parent = 'technology' AND (lower(key) = lower(%(t)s)
+                 OR lower(name) = lower(%(t)s) OR %(t)s ILIKE ANY (keywords)) LIMIT 1)
+      SELECT g.technology, g.kind, g.stage, g.project, g.title, trim_scale(g.value)::text AS value, g.unit,
+             g.event_date, g.date_precision,
+             g.regions, g.quote, g.chunk_id, g.source_id, g.publisher, g.document AS title_of_document, g.url,
+             g.published_at
+      FROM approved_tech_signals g
+      WHERE g.chunk_id IS NOT NULL
+        AND (lower(coalesce(%(t)s, 'all')) IN ('all', 'technology', 'technologies') OR g.tech_key IN (SELECT key FROM k))
+        AND (%(r)s::text IS NULL OR upper(%(r)s) = ANY(g.regions))
+        AND (%(kd)s::text IS NULL OR g.kind = %(kd)s)
+      ORDER BY ('BE' = ANY(g.regions)) DESC, (g.value IS NOT NULL) DESC, coalesce(g.published_at, g.learned_at) DESC,
+               g.id LIMIT 15""",
+                {"t": technology.alias(a.get("technology")) or "all", "r": a.get("region"), "kd": a.get("kind")})
+    return cur
+
+
+def consultations(cur, a: dict):
+    """Public consultations (CREG, ACER) with status and deadline; open ones first, nearest deadline first."""
+    status = (a.get("status") or "open").lower()
+    cur.execute("""
+      SELECT c.id AS consultation_id, c.publisher, c.code, c.title, c.status,
+             to_char(c.opened_at, 'DD FMMonth YYYY') AS opened,      -- the date form the document header uses,
+             to_char(c.deadline, 'DD FMMonth YYYY') AS deadline,     -- so the citation check finds it
+             c.policy_area, c.url, c.source_id,
+             (SELECT min(ch.id) FROM approved_chunks ch WHERE ch.source_id = c.source_id) AS chunk_id
+      FROM approved_consultations c
+      WHERE (%(s)s = 'all' OR c.status = %(s)s)
+        AND (%(p)s::text IS NULL OR c.publisher = upper(%(p)s))
+        AND (%(k)s::text IS NULL OR c.title ILIKE '%%' || %(k)s || '%%' OR c.policy_area ILIKE '%%' || %(k)s || '%%'
+             OR c.code ILIKE '%%' || %(k)s || '%%')
+        AND (%(f)s::date IS NULL OR c.deadline >= %(f)s::date)
+      ORDER BY c.status = 'open' DESC,
+               CASE WHEN c.status = 'open' THEN c.deadline END ASC NULLS LAST, c.deadline DESC NULLS LAST
+      LIMIT 20""",
+                {"s": status if status in ("open", "closed", "all") else "open", "p": a.get("publisher"),
+                 "k": (a.get("keyword") or "").strip() or None, "f": a.get("deadline_from")})
+    return cur
+
+
 RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
            "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
-           "outages_active": outages_active}
+           "outages_active": outages_active, "technology_signals": technology_signals,
+           "consultations": consultations, "company_financials": company_financials}
 
 _range = {
-    "predicate": {"type": "string", "enum": PREDICATES},
+    "predicate": {"type": "string", "enum": PREDICATES, "description": PREDICATE_HELP},
     "start_date": {"type": "string", "description": "YYYY-MM-DD (UTC day)"},
     "end_date": {"type": "string", "description": "YYYY-MM-DD inclusive; omit for one day"},
 }
 SCHEMAS = [
     {"type": "function", "function": {
         "name": "latest_values",
-        "description": "Most recent known value of every Belgian imbalance fact, optionally as known at a past moment.",
+        "description": ("Most recent known value of chosen metrics (default: the 4 Belgian imbalance metrics), "
+                        "optionally as known at a past moment."),
         "parameters": {"type": "object", "properties": {
+            "predicates": {"type": "array", "items": {"type": "string", "enum": PREDICATES}, "maxItems": 10,
+                           "description": "metrics to return; omit for the 4 Belgian imbalance metrics"},
             "as_of": {"type": "string", "description": "ISO timestamp; omit for now"}}}}},
     {"type": "function", "function": {
         "name": "daily_stats",
@@ -371,8 +465,7 @@ SCHEMAS = [
                         "context only, never say it caused the move. Use for percentiles, medians, 'was it an "
                         "unusual day', 'how volatile'."),
         "parameters": {"type": "object", "properties": {
-            "series": {"type": "string", "enum": ["imbalance_price", "system_imbalance", "marginal_incremental_price",
-                                                  "marginal_decremental_price"]},
+            "series": {"type": "string", "enum": PREDICATES, "description": PREDICATE_HELP},
             "start_date": {"type": "string", "description": "YYYY-MM-DD (UTC day)"},
             "end_date": {"type": "string", "description": "YYYY-MM-DD inclusive; omit for one day"}},
             "required": ["series", "start_date"]}}},
@@ -386,6 +479,46 @@ SCHEMAS = [
             "company": {"type": "string", "description": "company name, e.g. Eustream, Elia, Fluxys Belgium"},
             "topic": {"type": "string", "description": "optional: tariffs, aFRR, balancing, REMIT, flexibility ..."}},
             "required": ["company"]}}},
+    {"type": "function", "function": {
+        "name": "company_financials",
+        "description": ("Verified company financial facts from approved company releases and news: revenue, EBITDA, "
+                        "EBIT, net profit, capex, investment programme, regulated asset base, net debt, dividend, "
+                        "capital increase, bond issue, loan, credit rating, acquisition, regulated return; status "
+                        "reported / guidance / plan / transaction. Each row has a ready [doc:ID] citation and the "
+                        "exact quote holding the value and period. Companies only."),
+        "parameters": {"type": "object", "properties": {
+            "company": {"type": "string", "description": "e.g. Elia, Elia Group, 50Hertz, TenneT, Fluxys; empty = all"},
+            "metric": {"type": "string", "enum": ["revenue", "ebitda", "ebit", "net_profit", "capex",
+                       "investment_programme", "rab", "net_debt", "dividend", "capital_increase", "bond_issue",
+                       "loan", "credit_rating", "acquisition", "regulated_return"]},
+            "period": {"type": "string", "description": "optional, e.g. 2025, Q3 2026, H1 2026"}},
+            "required": []}}},
+    {"type": "function", "function": {
+        "name": "technology_signals",
+        "description": ("Verified technology developments from approved news and regulator documents: milestones "
+                        "(projects announced, approved, commissioned, delayed), capacities (MW, GWh), costs, "
+                        "policy targets and innovations, for storage, hydrogen, offshore wind and HVDC, solar, "
+                        "electrification (EVs, heat pumps), grid technology and nuclear. Each row has a ready "
+                        "[doc:ID] citation and the exact quote holding its number and date. Use for 'what is new in "
+                        "batteries / hydrogen ...', 'which projects ...', 'technology trends'."),
+        "parameters": {"type": "object", "properties": {
+            "technology": {"type": "string", "description": "storage, hydrogen, offshore wind / HVDC, solar, "
+                                                            "electrification, grid technology, nuclear, or 'all'"},
+            "region": {"type": "string", "description": "optional: BE, NL, FR, DE, LU, GB or EU"},
+            "kind": {"type": "string", "enum": ["milestone", "capacity", "cost", "policy", "innovation"]}},
+            "required": ["technology"]}}},
+    {"type": "function", "function": {
+        "name": "consultations",
+        "description": ("Public consultations of CREG (Belgium, titles in French) and ACER (EU): code, title, status "
+                        "(open / closed), opening date, deadline, policy area, link. Open ones first, nearest "
+                        "deadline first. Each row has a ready [doc:ID] citation. Use for 'which consultations are "
+                        "open', 'what is the deadline of ...', 'what did ACER / CREG consult on about X'."),
+        "parameters": {"type": "object", "properties": {
+            "status": {"type": "string", "enum": ["open", "closed", "all"], "description": "default open"},
+            "publisher": {"type": "string", "enum": ["CREG", "ACER"]},
+            "keyword": {"type": "string", "description": "a word in the title or policy area, e.g. tarif, "
+                                                        "balancing, flexibility, REMIT (CREG titles are French)"},
+            "deadline_from": {"type": "string", "description": "YYYY-MM-DD: only deadlines on/after"}}}}},
     {"type": "function", "function": {
         "name": "get_sources",
         "description": ("URL, publisher and fetch time of data sources, by source_id. Rarely needed: code adds the "
@@ -472,6 +605,20 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
     if name == "topic_timeline":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
                                          f"{r['event_type']} on {r['event_date']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "company_financials":
+        val = r.get("value") or r.get("value_text") or ""
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
+                                         f"{r['company']} {r['metric']} ({r['status']}) {val} {r['unit'] or ''} for "
+                                         f"{r['period']}: {r['title']}. Quote: {r['quote']}")]
+    if name == "technology_signals":
+        val = f"; value {r['value']} {r['unit'] or ''}".rstrip() if r.get("value") is not None else ""
+        when = f"; date {r['event_date']} ({r['date_precision']})" if r.get("event_date") else ""
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
+                                         f"{r['technology']} {r['kind']}"
+                                         + (f" ({r['stage'].replace('_', ' ')})" if r.get("stage") else "")
+                                         + (f", project {r['project']}" if r.get("project") else "")
+                                         + f": {r['title']}{val}{when}; regions {', '.join(r['regions']) or 'none'}. "
+                                           f"Quote: {r['quote']}")]
     if name == "market_stats":
         day, ser, u = r["day_utc"], r["series"], r["unit"] or ""
         flags = "; ".join(f"{f['flag']} ({f['severity']}): {f['reason']}" for f in r.get("flags") or []) or "no flags"
@@ -499,6 +646,11 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
                                              f"{r['ends_at'] or 'open end'}" + (f"; reason: {r['reason']}" if r.get('reason') else ""))]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
+    if name == "consultations":
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} public consultation {r['code']} '{r['title']}': status "
+                                         f"{r['status']}, opened {r['opened'] or 'not stated'}, deadline "
+                                         f"{r['deadline'] or 'not stated'}"
+                                         + (f", policy area {r['policy_area']}" if r.get("policy_area") else ""))]
     return []
 
 

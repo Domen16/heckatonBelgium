@@ -1,0 +1,937 @@
+/**
+ * Response shapes of the market-radar API.
+ *
+ * Request bodies and paths are generated from /openapi.json (schema.d.ts, `npm run gen:api`).
+ * The FastAPI endpoints declare no response models, so the generated responses are `unknown`;
+ * these types mirror what api/api/main.py and agent/agent/evidence.py actually return.
+ */
+
+export type Role = "viewer" | "proposer" | "approver" | "admin";
+export type Permission = "read" | "ask" | "propose" | "onboard" | "approve" | (string & {});
+export type Severity = "info" | "notable" | "major";
+
+export interface Me {
+  username: string;
+  display_name: string;
+  role: Role;
+  job_title: string | null;
+  products: string[];
+  regions: string[];
+  is_demo: boolean;
+  permissions: Permission[];
+}
+
+export interface DemoUser {
+  username: string;
+  display_name: string;
+  role: Role;
+  job_title: string | null;
+}
+
+export interface LoginResult {
+  token: string;
+  token_type: "bearer";
+  expires_at: number;
+  user: { username: string; display_name: string; role: Role };
+}
+
+/** One document or data fetch behind a feed item. */
+export interface SourceRef {
+  id: number;
+  publisher: string;
+  url: string | null;
+  title: string | null;
+  published_at: string | null;
+  fetched_at: string | null;
+}
+
+export interface FeedItem {
+  id: number;
+  created_at: string;
+  read_at: string | null;
+  watch_id: number;
+  watch_name: string;
+  change_id: number;
+  rule: string;
+  severity: Severity;
+  summary: string;
+  happened_from: string;
+  happened_to: string | null;
+  old_value: number | null;
+  new_value: number | null;
+  unit: string | null;
+  claim_ids: number[];
+  source_ids: number[];
+  publisher: string | null;
+  title: string | null;
+  supersedes: number | null;
+  correction_reason: string | null;
+  sources: SourceRef[];
+}
+
+export interface Watch {
+  id: number;
+  owner: string;
+  name: string;
+  active: boolean;
+  template: string | null;
+  topics: string[];
+  publishers: string[];
+  products: string[];
+  regions: string[];
+  rules: string[];
+  overrides: Record<string, unknown>;
+  min_severity: Severity;
+  channel: "feed" | "email" | "teams";
+  timing: "instant" | "daily" | "weekly";
+  created_at: string;
+  updated_at: string;
+  notifications: number;
+}
+
+/** A citation attached to a sentence: one data value, a whole data fetch, or a document. */
+export interface Citation {
+  type: "claim" | "source" | "doc";
+  id: number;
+  publisher: string;
+  url: string | null;
+  label: string;
+  title?: string | null;
+  metric?: string;
+  value?: string;
+  happened_at?: string | null;
+  published_at?: string | null;
+  learned_at?: string | null;
+}
+
+export type Verdict = "supported" | "partly" | "not_supported";
+
+export interface Sentence {
+  text: string;
+  section: "headline" | "interpretation" | null;
+  citations: Citation[];
+  code_check: { ok: boolean; reason?: string } | null;
+  verification: { verdict: Verdict; reason: string; model: string } | null;
+}
+
+export interface RemovedSentence {
+  text: string;
+  reason: string;
+  removed_by: "code" | "verifier" | (string & {});
+}
+
+export interface AskResult {
+  question: string;
+  run_id: string;
+  answer: string;
+  answer_markdown: string;
+  sentences: Sentence[];
+  removed: RemovedSentence[];
+  /** "yes, by <model>", "off" or "not verified (<error>)" */
+  verified: string;
+  verifier_cost_usd: number;
+  verifier_latency_s: number;
+  latency_s: number;
+  sources: string[];
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  spent_today_usd: number;
+  daily_budget_usd: number;
+  model: string;
+}
+
+export interface DigestSummary {
+  id: number;
+  watch_id: number | null;
+  period_from: string;
+  period_to: string;
+  created_at: string;
+  items: number;
+  removed: number;
+  cost_usd: number;
+}
+
+export interface Digest {
+  id: number;
+  watch_id: number | null;
+  owner: string;
+  period_from: string;
+  period_to: string;
+  created_at: string;
+  markdown: string;
+  change_ids: number[];
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  sentences: Sentence[] | null;
+  removed: RemovedSentence[] | null;
+}
+
+export interface Usage {
+  days: { day: string; model: string; runs: number; tokens_in: number; tokens_out: number; cost_usd: number }[];
+  today_usd: number;
+  daily_budget_usd: number;
+}
+
+export interface WatchTemplate {
+  key: string;
+  name: string;
+  description: string | null;
+  topics: string[];
+  publishers: string[];
+  products: string[];
+  regions: string[];
+  rules: string[];
+  overrides: Record<string, number>;
+  min_severity: Severity;
+}
+
+export interface ChangeRule {
+  name: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+  description: string | null;
+}
+
+export type SourceStatus = "proposed" | "approved" | "rejected" | "disabled";
+
+export interface SourceRow {
+  id: number;
+  name: string;
+  publisher: string;
+  type: "rss" | "api_json" | "page_listing" | "sitemap" | "custom";
+  status: SourceStatus;
+  start_url: string;
+  allowed_domains: string[];
+  schedule: "hourly" | "daily" | "weekly" | "manual";
+  owner: string | null;
+  updated_at: string;
+}
+
+export interface OnboardingReport {
+  url?: string;
+  robots?: string;
+  preview?: string[];
+  warnings?: string[];
+  checked_at?: string;
+  checked_by?: string;
+  feed_title?: string;
+  terms_links?: { url: string; text: string }[];
+  draft_config?: Record<string, unknown>;
+  detected_type?: string;
+  items_in_feed?: number;
+  content_selector_choice?: string;
+  [k: string]: unknown;
+}
+
+export interface SourceDetail extends SourceRow {
+  config: Record<string, unknown>;
+  legal_notes: string | null;
+  terms_checked_on: string | null;
+  max_items: number | null;
+  min_interval_s: number | null;
+  created_at: string;
+  onboarding_report: OnboardingReport | null;
+  history: { at: string; old_status: SourceStatus | null; new_status: SourceStatus; actor: string; reason: string | null }[];
+  runs: {
+    started_at: string;
+    finished_at: string | null;
+    status: string;
+    items_new: number;
+    items_unchanged: number;
+    error: string | null;
+  }[];
+}
+
+export interface OnboardResult {
+  ok: boolean;
+  dry_run: boolean;
+  log: string[];
+}
+
+/** The alert an event bubble stands for, at its current version (a correction replaces the original). */
+export interface GraphAlert {
+  id: number;
+  rule: string;
+  severity: Severity;
+  new_value: number | null;
+  unit: string | null;
+  happened_from: string | null;
+  happened_to: string | null;
+  corrected: boolean;
+}
+
+export interface GraphNode {
+  id: number;
+  kind: string;
+  name: string;
+  country: string | null;
+  lines: number;
+  /** only on event bubbles */
+  alert?: GraphAlert | null;
+}
+
+export interface GraphEdge {
+  id: number;
+  source: number;
+  target: number;
+  predicate: string;
+  detail: string | null;
+  quote: string | null;
+  origin: string;
+  verdict: "supported" | "by_code" | (string & {});
+  verdict_reason: string | null;
+  verifier_model: string | null;
+  happened_at: string | null;
+  published_at: string | null;
+  learned_at: string | null;
+  chunk_id: number | null;
+  change_id: number | null;
+  citation: { publisher: string; url: string | null; title: string | null; label: string };
+}
+
+export interface Neighbourhood {
+  center: number;
+  depth: number;
+  as_of: string | null;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface EntitySummary {
+  id: number;
+  kind: string;
+  name: string;
+  country: string | null;
+  description: string | null;
+  lines: number;
+}
+
+export interface EntityDetail {
+  id: number;
+  kind: string;
+  name: string;
+  country: string | null;
+  description: string | null;
+  created_by: string | null;
+  merged_from_request: number | null;
+  alert?: GraphAlert | null;
+  aliases: string[];
+  merges: { id: number; at: string; actor: string; merged: string; method: string; score: number | null; reason: string | null }[];
+  neighbours: { id: number; kind: string; name: string }[];
+  lines: GraphEdge[];
+  rejected_lines: number;
+}
+
+export interface ResolverProposal {
+  id: number;
+  created_at: string;
+  score: number;
+  method: string;
+  evidence: string;
+  merge_this: { id: number; name: string; kind: string };
+  into_this: { id: number; name: string; kind: string };
+  llm_suggestion: "same" | "different" | "unsure" | null;
+  llm_reason: string | null;
+  llm_model: string | null;
+}
+
+export interface MergeLogRow {
+  id: number;
+  at: string;
+  actor: string;
+  action: "merge" | "undo";
+  from_id: number;
+  from_name: string;
+  into_id: number;
+  into_name: string;
+  method: string;
+  score: number | null;
+  reason: string | null;
+  undoes: number | null;
+  proposal_id: number | null;
+  in_force: boolean;
+}
+
+export interface RejectedLine {
+  id: number;
+  subject: string;
+  predicate: string;
+  object: string;
+  detail: string | null;
+  quote: string | null;
+  verdict: string;
+  verdict_reason: string | null;
+  chunk_id: number | null;
+  learned_at: string;
+}
+
+// ---------------------------------------------------------------- agent operations (GET /agents*, admins)
+export type AgentKey =
+  | "onboarding" | "collector" | "detector" | "graph" | "positions" | "companies" | "resolver" | "technology" | "financial"
+  | "ask" | "digest" | "briefer" | "verifier" | "evals" | "delivery";
+export type HealthState = "healthy" | "attention" | "degraded" | "failing" | "idle";
+/** ok | warning | error drive health; neutral = simulated, stub, trap test, not checked */
+export type Outcome = "ok" | "warning" | "error" | "neutral";
+
+export interface AgentMetric {
+  label: string;
+  value: number | null;
+  unit: "count" | "usd" | "pct";
+}
+
+export interface AgentSummary {
+  key: AgentKey;
+  actions: number;
+  last_at: string | null;
+  last_title: string | null;
+  cost_usd: number;
+  tokens: number;
+  errors: number;
+  warnings: number;
+  health: { state: HealthState; label: string };
+  metrics: AgentMetric[];
+}
+
+export interface AgentsOverview {
+  days: number;
+  since: string;
+  now: string;
+  agents: AgentSummary[];
+  totals: {
+    actions: number;
+    cost_usd: number;
+    today_usd: number;
+    daily_budget_usd: number;
+    supported_rate: number | null;
+    sentences_judged: number;
+    needs_attention: number;
+  };
+  /** rows[agent][bucket] = [actions, cost_usd] */
+  heat: { start: string; bucket_seconds: number; buckets: number; rows: Record<AgentKey, [number, number][]> };
+}
+
+export type AgentRef =
+  | { type: "run"; id: string }
+  | { type: "source"; id: number }
+  | { type: "change"; id: number }
+  | { type: "eval"; id: number };
+
+export interface AgentEvent {
+  key: string;
+  agent: AgentKey;
+  at: string;
+  title: string;
+  detail: string | null;
+  outcome: Outcome;
+  badge: string | null;
+  run_id: string | null;
+  ref: AgentRef | null;
+  cost_usd: number;
+  tokens: number;
+}
+
+export interface AgentActivity {
+  items: AgentEvent[];
+  total: number;
+  next_before: string | null;
+}
+
+export type VerifierVerdict = "supported" | "partly" | "not_supported" | "not_verified";
+
+export interface RunVerdict {
+  n: number;
+  at: string;
+  sentence: string;
+  cited: string[];
+  verdict: VerifierVerdict;
+  reason: string | null;
+  model: string;
+  latency_ms: number | null;
+}
+
+export interface AgentRun {
+  run_id: string;
+  agent: AgentKey;
+  /** the raw label the agent logged, e.g. "verify meeting meeting 3" */
+  label: string | null;
+  /** readable, as in the activity log */
+  title: string;
+  outcome: Outcome | null;
+  started_at: string;
+  ended_at: string;
+  models: string[];
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  steps: {
+    id: number;
+    at: string;
+    model: string;
+    step: number;
+    question: string | null;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+  }[];
+  verdicts: (RunVerdict & { kind: string; ref: string | null })[];
+  checks: { run_id: string; at: string; model: string; verdicts: RunVerdict[] }[];
+  parent: { run_id: string; question: string } | null;
+  chat: { id: number; at: string; channel: string; username: string | null; status: string; question: string }[];
+}
+
+// ---------------------------------------------------------------- shell + overview (GET /shell, /overview)
+export interface Ticker {
+  key: "imbalance_price" | "marginal_incremental_price" | "marginal_decremental_price" | "system_imbalance";
+  label: string;
+  value: number;
+  unit: string | null;
+  at: string;
+  previous: number | null;
+}
+
+export interface Shell {
+  tickers: { as_of: string | null; items: Ticker[] };
+  unread: number;
+  review: { sources_waiting: number; resolver_pairs: number; total: number };
+  health: { state: "healthy" | "degraded"; active_agents: number; agents: number; failing: number; attention: number };
+}
+
+export type OverviewRange = "24h" | "7d" | "30d" | "90d";
+
+export interface PriceBand {
+  id: number;
+  from: string;
+  to: string;
+  severity: Severity;
+  rule: string;
+  value: number | null;
+}
+
+export interface AlertRow {
+  id: number;
+  rule: string;
+  severity: Severity;
+  happened_from: string;
+  happened_to: string | null;
+  new_value: number | null;
+  unit: string | null;
+  summary: string;
+  title: string | null;
+  publisher?: string | null;
+  supersedes?: number | null;
+}
+
+export interface Overview {
+  range: OverviewRange;
+  day: string | null;
+  start: string;
+  end: string;
+  as_of: string | null;
+  /** new Elia data in the last hour */
+  fresh: boolean;
+  region: string;
+  series: { t: string; v: number }[];
+  threshold: number;
+  bands: PriceBand[];
+  kpis: {
+    peak: { value: number; at: string; band: PriceBand | null } | null;
+    price_events: { count: number; major: number; previous: number };
+    sources: { count: number; publishers: string[] };
+    alerts: { count: number } & Record<Severity, number>;
+  };
+  recent: AlertRow[];
+  takeaways: { text: string; change_id: number | null }[];
+  default_alert: number | null;
+}
+
+export interface ChangeStat {
+  key: string;
+  label: string;
+  value: number;
+  unit: string | null;
+  hint: string | null;
+}
+
+export interface ChangePanel extends AlertRow {
+  subject: string;
+  detected_at: string;
+  correction_reason: string | null;
+  regions: string[];
+  products: string[];
+  sources: SourceRef[];
+  entities: { id: number; kind: string; name: string; is_company: boolean }[];
+  stats: ChangeStat[];
+  trail: { step: string; at: string; by: string | null; detail: string | null }[];
+  related: AlertRow[];
+  /** the alert's bubble in the knowledge graph, if it has one */
+  graph_entity: number | null;
+}
+
+// ------------------------------------------------------------------ companies (GET /companies/{cid}, /positions, /timeline)
+export interface CompanyProfile {
+  id: number;
+  name: string;
+  kind: string;
+  country: string | null;
+  description: string | null;
+  org_type: string | null;
+  typed_by: string | null;
+  facts: number;
+  other_names: string[];
+  alerts: { id: number; rule: string; severity: Severity; summary: string; happened_from: string | null }[];
+  watchers: number;
+}
+
+export interface CompanyPosition {
+  id: number;
+  topic_key: string | null;
+  topic_name?: string | null;
+  topic?: string | null;
+  stance: string;
+  statement: string;
+  quote: string | null;
+  publisher: string | null;
+  title: string | null;
+  url: string | null;
+  published_at: string | null;
+}
+
+export interface PositionGroup {
+  topic_key: string;
+  topic: string;
+  count: number;
+  latest_stance: string;
+  latest_at: string | null;
+  stance_path: { stance: string; from: string; position_id: number }[];
+  changed: boolean;
+  positions: CompanyPosition[];
+}
+
+export interface CompanyTimelineItem {
+  date: string | null;
+  type: "fact" | "alert" | "outage" | (string & {});
+  topic_key: string | null;
+  stance: string | null;
+  text: string;
+  quote: string | null;
+  publisher: string | null;
+  title: string | null;
+  url: string | null;
+  ref: string;
+}
+
+// ------------------------------------------------------------------ search + wiki (GET /search, /documents, topics, markets, changes)
+export type SearchType = "entity" | "document" | "topic" | "series" | "source" | "alert" | "tech";
+
+export interface SearchHit {
+  type: SearchType;
+  id: string;
+  /** entity kind, document kind, topic parent, series/source status, alert severity, tech kind */
+  sub: string | null;
+  title: string;
+  meta: string | null;
+  date: string | null;
+  /** the matching words wrapped in [[ ]] */
+  snippet: string | null;
+  score: number;
+  /** tech signals: the document they were read from */
+  source_id?: number | null;
+}
+
+export interface SearchResult {
+  query: string;
+  words: string[];
+  took_ms: number;
+  total: number;
+  counts: Partial<Record<SearchType, number>>;
+  groups: { type: SearchType; total: number; hits: SearchHit[] }[];
+}
+
+export interface DocumentRow {
+  id: number;
+  title: string | null;
+  publisher: string;
+  url: string;
+  kind: string | null;
+  published_at: string | null;
+  fetched_at: string;
+  registry_id: number | null;
+}
+
+export interface TechSignal {
+  id: number;
+  tech_key: string;
+  technology: string;
+  kind: string;
+  stage: string | null;
+  project: string | null;
+  title: string;
+  value: number | null;
+  unit: string | null;
+  event_date: string | null;
+  regions: string[];
+  quote: string;
+  publisher: string;
+  url: string | null;
+  source_id: number;
+}
+
+export interface DocumentDetail extends DocumentRow {
+  registry_name: string | null;
+  current_id: number;
+  versions: { id: number; fetched_at: string }[];
+  chunks: { id: number; chunk_index: number; text: string }[];
+  topics: { topic_key: string; name: string; confidence: number; method: string; evidence: string | null }[];
+  entity_id: number | null;
+  facts: {
+    id: number;
+    source: number;
+    source_name: string;
+    source_kind: string;
+    predicate: string;
+    target: number;
+    target_name: string;
+    target_kind: string;
+    detail: string | null;
+    quote: string | null;
+    verdict: string;
+    happened_at: string | null;
+  }[];
+  alerts: { id: number; rule: string; severity: Severity; title: string; happened_from: string | null }[];
+  tech_signals: TechSignal[];
+}
+
+export interface TopicRow {
+  key: string;
+  name: string;
+  description: string;
+  parent: string | null;
+  products: string[];
+  keywords: string[];
+  documents: number;
+  events: number;
+  next_event: string | null;
+}
+
+export interface TopicEvent {
+  id: number;
+  topic_key: string;
+  topic: string;
+  event_type: string;
+  event_date: string;
+  title: string;
+  quote: string | null;
+  source_id: number | null;
+  publisher: string | null;
+  document: string | null;
+  url: string | null;
+  published_at: string | null;
+}
+
+export interface TopicDocument {
+  source_id: number;
+  topic_key: string;
+  confidence: number;
+  method: string;
+  evidence: string | null;
+  publisher: string;
+  title: string | null;
+  url: string;
+  published_at: string | null;
+}
+
+export interface MarketSeries {
+  key: string;
+  name: string;
+  description: string | null;
+  provider: string;
+  dataset: string | null;
+  unit: string | null;
+  registry_id: number | null;
+  status: string;
+  status_note: string | null;
+  products: string[] | null;
+  topic_key: string | null;
+  frequency: string | null;
+  latest: Record<string, number | string | boolean | null> | null;
+  flags_30d: number;
+}
+
+/** GET /consultations: one public consultation (CREG, ACER), status and deadline as the publisher states them. */
+export interface ConsultationRow {
+  id: number;
+  publisher: string;
+  code: string | null;
+  title: string;
+  status: "open" | "closed" | (string & {});
+  opened_at: string | null;
+  deadline: string | null;
+  published_at: string | null;
+  policy_area: string | null;
+  language: string | null;
+  url: string;
+  source_id: number | null;
+  days_left: number | null;
+}
+
+export interface MarketFlag {
+  id: number;
+  day: string;
+  flag: string;
+  severity: Severity;
+  value: number | null;
+  reason: string | null;
+}
+
+export interface MarketDay {
+  day: string;
+  points: number;
+  complete: boolean;
+  min: number | null;
+  max: number | null;
+  mean: number | null;
+  p50: number | null;
+  flags: MarketFlag[];
+}
+
+export interface MarketStats {
+  key: string;
+  name: string;
+  unit: string | null;
+  status: string;
+  status_note: string | null;
+  frequency: string | null;
+  days: MarketDay[];
+  months?: { month: string; value: number; change_pct: number | null; yoy_pct: number | null }[];
+  flags?: MarketFlag[];
+  note: string | null;
+}
+
+export interface ChangeDetail {
+  id: number;
+  asked_id: number;
+  rule: string;
+  severity: Severity;
+  subject: string | null;
+  predicate: string | null;
+  happened_from: string | null;
+  happened_to: string | null;
+  detected_at: string;
+  old_value: number | null;
+  new_value: number | null;
+  unit: string | null;
+  summary: string | null;
+  title: string | null;
+  products: string[] | null;
+  regions: string[] | null;
+  publisher: string | null;
+  supersedes: number | null;
+  correction_reason: string | null;
+  sources: { id: number; publisher: string; url: string | null; title: string | null; published_at: string | null; fetched_at: string }[];
+  entities: { id: number; kind: string; name: string; is_company: boolean }[];
+}
+
+// ------------------------------------------------------------------ areas (GET /intel/cards, /outages, /technology, /companies)
+export type IntelCategory = "market" | "regulatory" | "companies" | "infrastructure" | "technology" | "outages" | "summary";
+
+export interface IntelCard {
+  id: string;
+  category: IntelCategory;
+  kind: string;
+  title: string;
+  /** the one number or phrase to read first, e.g. "closes tomorrow", "158 MW unavailable" */
+  headline: string | null;
+  trend: string | null;
+  text: string;
+  sources: { publisher: string; url: string | null; published_at: string | null }[];
+  happened_at: string | null;
+  status: "verified" | "estimate" | "unconfirmed";
+  severity: Severity;
+  tags: { topics: string[]; companies: (number | string)[]; products: string[] };
+  ask_prompt: string | null;
+  ref: Record<string, unknown> | null;
+}
+
+export interface IntelCards {
+  category: IntelCategory | null;
+  count: number;
+  cards: IntelCard[];
+}
+
+export interface IntelCategoryRow {
+  key: IntelCategory;
+  label: string;
+  count: number;
+  latest: string | null;
+  next: string | null;
+  note: string | null;
+}
+
+export interface Outage {
+  id: number;
+  feed: string;
+  version: number;
+  versions: number;
+  state: "active" | "updated" | "cancelled" | (string & {});
+  publisher: string;
+  asset_name: string;
+  asset_type: string;
+  company_id: number | null;
+  company_name: string | null;
+  fuel: string | null;
+  bidding_zone: string | null;
+  border: string | null;
+  installed_mw: number | null;
+  unavailable_mw: number | null;
+  available_mw: number | null;
+  starts_at: string;
+  ends_at: string | null;
+  planned: boolean;
+  reason: string | null;
+  url: string | null;
+  published_at: string | null;
+}
+
+export interface OutagesResponse {
+  count: number;
+  outages: Outage[];
+  feeds: { key: string; name: string; provider: string; status: string; note: string | null }[];
+  note: string;
+}
+
+export interface Technology {
+  key: string;
+  name: string;
+  description: string;
+  documents: number;
+  signals: number;
+  signals_be: number;
+  latest: string | null;
+}
+
+export interface TechSignalsResponse {
+  technology: string | null;
+  count: number;
+  signals: TechSignal[];
+}
+
+export interface CompanyRow {
+  id: number;
+  name: string;
+  kind: string;
+  country: string | null;
+  org_type: string | null;
+  facts: number;
+}
+
+export interface MeetingBriefRow {
+  id: number;
+  company_id?: number;
+  company?: string;
+  topic?: string | null;
+  created_at?: string;
+  [k: string]: unknown;
+}

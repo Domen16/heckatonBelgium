@@ -8,7 +8,11 @@ config keys
                 link_is_encoded_html (true if <link> holds URL-encoded HTML), date_format (if not RFC 822),
                 date_timezone (default Europe/Brussels)
   page_listing: listing_url (with {page}), pages, item_selector, link_selector, title_selector,
-                date_selector (an element with a datetime attribute), content_selector, kind
+                date_selector (an element with a datetime attribute, or its text read with date_format),
+                content_selector, kind
+  both:         follow_pdf: a text the PDF link must contain (e.g. "_en.pdf"). The first matching PDF linked from
+                the detail page is fetched (same domain fence, robots.txt and pacing as every page) and its text is
+                added to the document; pdf_max_chars (default 60000). Results and financial reports are PDFs.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ from urllib.parse import unquote, urljoin
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+from pypdf import PdfReader
 
 from . import web
 
@@ -46,6 +51,27 @@ def _fetch(src: dict, url: str):
     return web.get(url, allowed_domains=src["allowed_domains"], min_interval=src["min_interval_s"])
 
 
+def _pdf_text(src: dict, url: str) -> str | None:
+    """Text of a PDF (fenced, robots-checked, paced like every fetch). None if it fails."""
+    import io
+    try:
+        r = _fetch(src, url)
+        if not r.content.startswith(b"%PDF"):
+            print(f"    skip pdf {url}: not a PDF")
+            return None
+        parts = []
+        for pg in PdfReader(io.BytesIO(r.content)).pages[:60]:
+            try:                      # layout mode keeps words whole ("2026", not "20 26" as plain mode gives)
+                parts.append(pg.extract_text(extraction_mode="layout") or "")
+            except Exception:
+                parts.append(pg.extract_text() or "")
+    except Exception as e:  # off-domain, robots, broken file: keep the page text, skip the PDF
+        print(f"    skip pdf {url}: {type(e).__name__}: {e}")
+        return None
+    text = "\n".join(re.sub(r"[ \t]+", " ", p).strip() for p in parts if p.strip())
+    return text[: int(src["config"].get("pdf_max_chars", 60000))]
+
+
 def _detail(src: dict, url: str):
     """Fetch an article page -> (title or None, text, pdf links). None if it fails."""
     cfg = src["config"]
@@ -58,6 +84,13 @@ def _detail(src: dict, url: str):
     body = page.select_one(cfg.get("content_selector", "main")) or page.body
     pdfs = [urljoin(url, a["href"]) for a in body.select('a[href$=".pdf"]')]
     text = _clean(body)
+    want = cfg.get("follow_pdf")
+    if want:                                  # the PDF holds the real text (results, reports)
+        links = dict.fromkeys(urljoin(url, a["href"]) for a in page.select('a[href*=".pdf"]'))
+        hit = next((p for p in links if want in p), None)
+        got = _pdf_text(src, hit) if hit else None
+        if got:
+            text += f"\n\nFULL TEXT (PDF {hit}):\n{got}"
     if pdfs:
         text += "\nFull document (PDF): " + " ".join(dict.fromkeys(pdfs))
     return (h.get_text(" ", strip=True) if h else None), text
@@ -127,8 +160,9 @@ def page_listing(src: dict):
                 continue
             count += 1
             detail_title, text = got
+            raw_date = (d.get("datetime") or d.get_text(" ", strip=True)) if d else ""
             yield Doc(url, (t.get_text(" ", strip=True) if t else detail_title) or url, src["publisher"],
-                      _parse_date(d.get("datetime") if d else "", cfg), cfg.get("kind", "document"), text)
+                      _parse_date(raw_date, cfg), cfg.get("kind", "document"), text)
 
 
 TYPES = {"rss": rss, "page_listing": page_listing}

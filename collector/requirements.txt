@@ -3,3 +3,4 @@ psycopg[binary]==3.2.3
 beautifulsoup4>=4.12,<5
 tzdata
 fastembed>=0.4,<1
+pypdf>=5,<7
