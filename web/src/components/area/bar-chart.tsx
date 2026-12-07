@@ -32,6 +32,8 @@ export function BarChart({ bars, unit, color, height = 200, label }: { bars: Bar
   const max = Math.max(1, ...bars.map((b) => b.value));
   const ticks = niceTicks(0, max, 4);
   const top = ticks[ticks.length - 1] || 1;
+  // small ranges (dollars per day) need decimals on the axis, or every tick reads 0 or 1
+  const dp = top < 10 ? (top <= 2 ? 2 : 1) : 0;
   const iw = Math.max(0, w - M.l - M.r);
   const ih = height - M.t - M.b;
   const step = bars.length ? iw / bars.length : 0;
@@ -48,7 +50,7 @@ export function BarChart({ bars, unit, color, height = 200, label }: { bars: Bar
             <g key={t}>
               <line x1={M.l} x2={w - M.r} y1={Y(t)} y2={Y(t)} stroke="currentColor" strokeOpacity={t === 0 ? 0.35 : 0.12} />
               <text x={M.l - 6} y={Y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="currentColor">
-                {fmtNumber(t, 0)}
+                {fmtNumber(t, dp)}
               </text>
             </g>
           ))}
@@ -84,7 +86,7 @@ export function BarChart({ bars, unit, color, height = 200, label }: { bars: Bar
         >
           <p className="font-semibold">{h.label}</p>
           <p className="tabular-nums">
-            {fmtNumber(h.value, 0)} {unit}
+            {fmtNumber(h.value, Math.max(dp, 2 * Number(top < 10)))} {unit}
           </p>
           {h.lines?.map((l) => (
             <p key={l} className="text-muted-foreground">

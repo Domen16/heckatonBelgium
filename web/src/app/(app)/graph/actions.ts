@@ -3,10 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { api, toResult, unwrap } from "@/lib/api/server";
 import { ok, type ActionResult } from "@/lib/api/result";
-import type { EntityDetail, EntitySummary } from "@/lib/api/models";
+import type { EntityDetail, EntitySummary, GraphPath } from "@/lib/api/models";
 
 export async function getEntity(id: number): Promise<ActionResult<EntityDetail>> {
   return toResult(() => unwrap<EntityDetail>(api().GET("/graph/entity/{eid}", { params: { path: { eid: id } } })));
+}
+
+/** Why two entities are connected: the chain of verified lines between them, oldest first (no model). */
+export async function getPath(a: number, b: number): Promise<ActionResult<GraphPath>> {
+  return toResult(() => unwrap<GraphPath>(api().GET("/graph/path", { params: { query: { a, b } } })));
 }
 
 export async function searchEntities(q: string): Promise<ActionResult<EntitySummary[]>> {

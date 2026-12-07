@@ -6,7 +6,7 @@ import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import type { EntitySummary, IntelCard, TopicEvent, TopicRow } from "@/lib/api/models";
 import { AreaHeader } from "@/components/area/area-header";
 import { StatTiles } from "@/components/area/stat-tiles";
-import { CardsError, loadCards, WhatChanged } from "@/components/area/what-changed";
+import { CardsError, loadCards, MineToggle, WhatChanged } from "@/components/area/what-changed";
 import { Panel } from "@/components/panel";
 import { ToneBadge, type Tone } from "@/components/tone-badge";
 import { areaByKey } from "@/lib/areas";
@@ -30,11 +30,12 @@ const KIND: Record<string, { label: string; tone: Tone }> = {
 
 const cardHref = (c: IntelCard) => (c.tags.topics[0] ? wikiHref.topic(c.tags.topics[0]) : undefined);
 
-export default async function RegulationArea() {
+export default async function RegulationArea({ searchParams }: PageProps<"/areas/regulation">) {
+  const mine = (await searchParams).mine === "1";
   const area = areaByKey("regulation");
   const [me, cards, topics, upcoming, regulators] = await Promise.all([
     getMe(),
-    loadCards(area.categories),
+    loadCards(area.categories, 200, mine),
     toResult(() => unwrap<TopicRow[]>(api().GET("/topics"))),
     toResult(() => unwrap<(TopicEvent & { days_left: number })[]>(api().GET("/topics/upcoming", { params: { query: { days: 120 } } }))),
     toResult(() => unwrap<EntitySummary[]>(api().GET("/graph/entities", { params: { query: { kind: "regulator", limit: 50 } } }))),
@@ -109,7 +110,7 @@ export default async function RegulationArea() {
             )}
           </Panel>
           <CardsError message={cards.error} />
-          <WhatChanged cards={past} canAsk={canAsk} hrefOf={cardHref} title="Recently" hint="Closed consultations, decisions and publications, most important first." />
+          <WhatChanged toolbar={<MineToggle path="/areas/regulation" params={{}} mine={mine} filter={cards.filter} />} cards={past} canAsk={canAsk} hrefOf={cardHref} title="Recently" hint="Closed consultations, decisions and publications, most important first." />
         </div>
 
         <div className="min-w-0 space-y-4">

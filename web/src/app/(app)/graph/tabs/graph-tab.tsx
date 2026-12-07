@@ -1,7 +1,8 @@
 import { api, toResult, unwrap } from "@/lib/api/server";
-import type { EntityDetail, EntitySummary, Neighbourhood } from "@/lib/api/models";
+import type { EntityDetail, EntitySummary, GraphMap, Neighbourhood } from "@/lib/api/models";
 import { ErrorPanel } from "@/components/error-panel";
 import { GraphExplorer, type GraphView } from "../explorer/graph-explorer";
+import { TopicMapExplorer } from "../explorer/topic-map-explorer";
 
 export interface GraphQuery {
   entity: string;
@@ -9,9 +10,17 @@ export interface GraphQuery {
   products?: string;
   view: GraphView;
   canSeeAgents: boolean;
+  canAsk: boolean;
+  /** topic map: the entity to open first */
+  focus: number | null;
 }
 
-export async function GraphTab({ entity, depth, products, view, canSeeAgents }: GraphQuery) {
+export async function GraphTab({ entity, depth, products, view, canSeeAgents, canAsk, focus }: GraphQuery) {
+  if (view === "map") {
+    const m = await toResult(() => unwrap<GraphMap>(api().GET("/graph/map")));
+    if (!m.ok) return <ErrorPanel title="Could not load the topic map" message={m.message} />;
+    return <TopicMapExplorer map={m.data} initial={focus} canAsk={canAsk} />;
+  }
   const r = await toResult(() =>
     Promise.all([
       unwrap<Neighbourhood>(api().GET("/graph/neighbourhood", { params: { query: { entity, depth, products: products || null } } })),

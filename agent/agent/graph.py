@@ -3,6 +3,8 @@
   python -m agent graph build [--limit N] [--code-only]   build lines (code first, then the extractor)
   python -m agent graph summary                           counts, top bubbles, example lines
   python -m agent graph show NAME                         one bubble and all its lines
+  python -m agent graph clean [--dry-run]                 hide people, places and descriptions already in the
+                                                          graph (flags, liftable); queue publisher kind fixes
 
 Pipeline per document chunk:
   1. code lines ($0): publisher -publishes-> document; document -about_product-> aFRR/mFRR/... when the text
@@ -28,7 +30,7 @@ from decimal import Decimal
 
 import litellm
 
-from . import citations, llm, verify
+from . import citations, llm, quality, verify
 
 KINDS = ("regulator", "tso", "organisation", "product", "regulation")
 # documents the graph is built from: regulators, EU bodies and industry associations (not trade press)
@@ -38,14 +40,17 @@ DATA_RULES = ("price_spike", "negative_price", "daily_move", "imbalance_extreme"
 SAFETY_USD = 0.02          # stop this far below the daily cap, so answers keep working
 
 PROMPT = """You extract a knowledge graph from ONE text about the energy market. Return JSON only:
-{"entities":[{"name":"...","kind":"regulator|tso|organisation|product|regulation"}],
+{"entities":[{"name":"...","kind":"regulator|tso|organisation|product|regulation|person"}],
  "relations":[{"subject":"name","predicate":"...","object":"name","detail":"max 12 words or empty",
                "quote":"exact words","happened_on":"YYYY-MM-DD or null"}]}
 
-Kinds: regulator = energy regulators (CREG, ACER, E-Control); tso = grid operators (Elia, TenneT);
-organisation = companies, market parties, associations, or a role such as "a balancing service provider";
-product = balancing or market products (aFRR, mFRR, FCR, imbalance, day-ahead, intraday);
-regulation = laws, network codes, guidelines, methodologies, decisions with a name or number.
+Kinds: regulator = energy regulators and law makers (CREG, ACER, E-Control, European Commission);
+tso = grid operators (Elia, TenneT); organisation = a company, association or public body WITH A NAME
+(Fluxys Belgium, WindEurope, TED); product = balancing or market products (aFRR, mFRR, FCR, imbalance,
+day-ahead, intraday); regulation = a law, network code, guideline, methodology or decision WITH A TITLE OR
+NUMBER (Directive (EU) 2024/1711, Decision (B)658E/99, CACM); person = a named person or a job title
+(ministers, commissioners, directors): list them as person, they are never kept.
+News sites and magazines that publish the text are organisations, never regulators.
 
 Predicates (subject -> object):
   decides_on   a regulator/organisation takes a decision about a regulation, product or organisation
@@ -60,7 +65,9 @@ Predicates (subject -> object):
 Rules:
 - Only what the TEXT states. No outside knowledge, no guesses.
 - Subjects and objects must be NAMED things listed in "entities": an organisation, regulator, grid operator,
-  product or regulation with a name. Never a description or activity ("reporting energy data", "market abuse").
+  product or regulation with a name. Never a description, activity, group or role ("reporting energy data",
+  "market abuse", "market participants", "generators", "a balancing service provider", "consultation"),
+  never a place ("France"), never a person.
 - Do NOT return "<publisher> publishes <this document>": that line is added automatically.
 - The quote comes from the TEXT, never from the PUBLISHER/TITLE lines.
 - quote: 6 to 30 words copied EXACTLY from the text (same words, same order) that prove the relation.
@@ -153,7 +160,7 @@ def code_lines(conn) -> dict:
     for sid, publisher, title, published, url in docs:
         title = (title or url)[:300]
         did = _entity(conn, "document", title, source_id=sid)
-        pub, _ = resolve(conn, publisher, "regulator")
+        pub, _ = resolve(conn, publisher, quality.publisher_kind(publisher))
         stats["documents"] += _line(conn, subject_id=pub, predicate="publishes", object_id=did, origin="code",
                                     source_id=sid, quote=title, published_at=published, verdict="by_code",
                                     dedup_key=f"pub:{sid}")
@@ -223,6 +230,7 @@ def extract_chunk(conn, chunk: tuple, run_id) -> dict:
     did = conn.execute("SELECT id FROM entities WHERE kind = 'document' AND name = %s",
                        ((title or "")[:300],)).fetchone()
     kinds = {norm(e.get("name", "")): e.get("kind") for e in data.get("entities", []) if isinstance(e, dict)}
+    pubs = quality.publishers(conn)
 
     candidates, sentences = [], []
     for r in (data.get("relations") or [])[:6]:
@@ -235,6 +243,9 @@ def extract_chunk(conn, chunk: tuple, run_id) -> dict:
         if s_kind not in KINDS or o_kind not in KINDS or max(len(s_name.split()), len(o_name.split())) > 10 \
                 or is_value(s_name) or is_value(o_name):
             out["unresolved"] += 1          # not a listed, named thing: a description, not a bubble
+            continue
+        if quality.problem(s_name, s_kind, pubs) or quality.problem(o_name, o_kind, pubs):
+            out["unresolved"] += 1          # a person, a place, a role or an unnamed rule: never a bubble
             continue
         s_id, s_how = resolve(conn, s_name, s_kind)
         o_id, o_how = resolve(conn, o_name, o_kind)
@@ -368,6 +379,62 @@ def show(conn, name: str) -> int:
     return 0
 
 
+CLEAN_ACTOR = "graph-quality"
+
+
+def clean(conn, dry_run: bool = False) -> int:
+    """Bubbles already in the graph that break the rules of quality.py: flag them (their lines leave every view;
+    a flag can be lifted), and queue a kind fix for publishers stored as regulators (a merge needs an approver,
+    so it goes to the review queue). Code only, $0."""
+    pubs = quality.publishers(conn)
+    rows = conn.execute("""SELECT e.id, e.name, e.kind FROM entities e
+                           WHERE e.kind NOT IN ('document', 'event') AND canonical_entity(e.id) = e.id
+                             AND NOT EXISTS (SELECT 1 FROM flagged_entities f WHERE f.entity_id = e.id)
+                           ORDER BY e.id""").fetchall()
+    # what the companies agent already decided about a name counts too (people and places)
+    typed = dict(conn.execute("""SELECT entity_id, org_type FROM current_org_types
+                                 WHERE org_type IN ('person_or_role', 'place')""").fetchall())
+    flags, kind_fixes = [], []
+    for eid, name, kind in rows:
+        hit = quality.problem(name, kind, pubs)
+        if not hit and typed.get(eid) == "person_or_role":
+            hit = ("person_or_role", f"'{name}' is a person or a role (company typing), not an organisation")
+        if not hit and typed.get(eid) == "place":
+            hit = ("not_an_entity", f"'{name}' is a place (company typing), not an organisation")
+        if hit:
+            flags.append((eid, name, kind, *hit))
+        elif kind == "regulator" and quality.publisher_kind(name) != "regulator" and "_" not in name:
+            # ("REGULATOR_CREG" is CREG with its kind in the name: the resolver merges it, see resolver.key)
+            kind_fixes.append((eid, name, quality.publisher_kind(name)))
+
+    by: dict = {}
+    for eid, name, kind, flag, reason in flags:
+        by.setdefault(flag, []).append(f"{name} ({kind})")
+    print(f"FLAGGED, they leave the graph: {len(flags)}")
+    for flag, names in by.items():
+        print(f"  {flag:15} {len(names):3}  {'; '.join(names)}")
+    print(f"\nKIND FIXES, queued for an approver: {len(kind_fixes)}")
+    for eid, name, to in kind_fixes:
+        print(f"  {name}: regulator -> {to}")
+    if dry_run:
+        print("\n(dry run: nothing saved)")
+        return 0
+
+    with conn.transaction():
+        for eid, name, kind, flag, reason in flags:
+            conn.execute("INSERT INTO entity_flags (entity_id, flag, actor, reason) VALUES (%s, %s, %s, %s)",
+                         (eid, flag, CLEAN_ACTOR, reason))
+        for eid, name, to in kind_fixes:
+            new = _upsert(conn, ["kind", "name", "created_by"], [to, name, "resolver"])
+            a, b = sorted((eid, new))
+            conn.execute("""INSERT INTO resolver_proposals (entity_a, entity_b, score, method, evidence, pair_key)
+                            VALUES (%s, %s, 1, 'kind', %s, %s) ON CONFLICT (pair_key) DO NOTHING""",
+                         (eid, new, f"'{name}' publishes documents but is not a regulator: accept to make it "
+                                    f"a{'n' if to[0] in 'aeiou' else ''} {to}", f"{a}:{b}"))
+    print(f"\nsaved: {len(flags)} flag(s) by {CLEAN_ACTOR}, {len(kind_fixes)} kind fix(es) in the review queue")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     import psycopg
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
@@ -376,6 +443,8 @@ def main(argv: list[str]) -> int:
             return build(conn, limit, "--code-only" in argv)
         if argv[:1] == ["summary"]:
             return summary(conn)
+        if argv[:1] == ["clean"]:
+            return clean(conn, "--dry-run" in argv)
         if argv[:1] == ["show"] and len(argv) > 1:
             return show(conn, " ".join(argv[1:]))
     print(__doc__)

@@ -9,7 +9,7 @@ import {
   useTransition,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Box, Expand, List, Network, RotateCcw, X } from "lucide-react";
+import { Box, Expand, List, Network, Orbit, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorPanel } from "@/components/error-panel";
@@ -30,13 +30,14 @@ const Graph3D = dynamic(() => import("@/components/graph/graph-3d"), {
   loading: () => <Skeleton className="h-full w-full rounded-none" />,
 });
 
-export type GraphView = "3d" | "2d" | "list";
+export type GraphView = "map" | "3d" | "2d" | "list";
 export const GRAPH_VIEWS: {
   key: GraphView;
   label: string;
   icon: typeof Box;
 }[] = [
-  { key: "3d", label: "3D graph", icon: Box },
+  { key: "map", label: "Topic map", icon: Orbit },
+  { key: "3d", label: "Around one", icon: Box },
   { key: "2d", label: "2D graph", icon: Network },
   { key: "list", label: "List", icon: List },
 ];
@@ -49,7 +50,7 @@ const subscribeTheme = (cb: () => void) => {
   });
   return () => o.disconnect();
 };
-const useIsDark = () =>
+export const useIsDark = () =>
   useSyncExternalStore(
     subscribeTheme,
     () => document.documentElement.classList.contains("dark"),

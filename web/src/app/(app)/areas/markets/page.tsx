@@ -6,7 +6,7 @@ import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import type { IntelCard, Shell } from "@/lib/api/models";
 import { AreaHeader } from "@/components/area/area-header";
 import { StatTiles } from "@/components/area/stat-tiles";
-import { CardsError, loadCards, WhatChanged } from "@/components/area/what-changed";
+import { CardsError, loadCards, MineToggle, WhatChanged } from "@/components/area/what-changed";
 import { Panel } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import { severityBar } from "@/components/severity-badge";
@@ -22,9 +22,10 @@ export const metadata: Metadata = { title: "Markets" };
 const DAY = 86_400_000;
 const seriesHref = (c: IntelCard) => (typeof c.ref?.["series"] === "string" ? wikiHref.series(c.ref["series"] as string) : undefined);
 
-export default async function MarketsArea() {
+export default async function MarketsArea({ searchParams }: PageProps<"/areas/markets">) {
+  const mine = (await searchParams).mine === "1";
   const area = areaByKey("markets");
-  const [me, cards, shell] = await Promise.all([getMe(), loadCards(area.categories), toResult(() => unwrap<Shell>(api().GET("/shell")))]);
+  const [me, cards, shell] = await Promise.all([getMe(), loadCards(area.categories, 200, mine), toResult(() => unwrap<Shell>(api().GET("/shell")))]);
   const canAsk = can(me, "ask");
   const now = requestNow();
   const recent = cards.cards.filter((c) => c.happened_at && now - Date.parse(c.happened_at) <= 7 * DAY);
@@ -55,6 +56,7 @@ export default async function MarketsArea() {
         <div className="min-w-0 space-y-4">
           <CardsError message={cards.error} />
           <WhatChanged
+            toolbar={<MineToggle path="/areas/markets" params={{}} mine={mine} filter={cards.filter} />}
             cards={cards.cards}
             canAsk={canAsk}
             hrefOf={seriesHref}

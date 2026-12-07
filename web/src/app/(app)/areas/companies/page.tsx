@@ -5,7 +5,7 @@ import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import type { CompanyRow, IntelCard, PositionGroup } from "@/lib/api/models";
 import { AreaHeader } from "@/components/area/area-header";
 import { StatTiles } from "@/components/area/stat-tiles";
-import { CardsError, loadCards, WhatChanged } from "@/components/area/what-changed";
+import { CardsError, loadCards, MineToggle, WhatChanged } from "@/components/area/what-changed";
 import { ErrorPanel } from "@/components/error-panel";
 import { Panel } from "@/components/panel";
 import { ToneBadge, type Tone } from "@/components/tone-badge";
@@ -25,12 +25,13 @@ const STANCE: Record<string, { label: string; tone: Tone }> = {
 const KIND: Record<string, string> = { regulator: "Regulator", tso: "TSO", organisation: "Company" };
 const companyHref = (c: IntelCard) => (c.ref?.["company_id"] != null ? wikiHref.entity(String(c.ref["company_id"])) : undefined);
 
-export default async function CompaniesArea() {
+export default async function CompaniesArea({ searchParams }: PageProps<"/areas/companies">) {
+  const mine = (await searchParams).mine === "1";
   const area = areaByKey("companies");
   const [me, list, cards] = await Promise.all([
     getMe(),
     toResult(() => unwrap<CompanyRow[]>(api().GET("/companies"))),
-    loadCards(area.categories),
+    loadCards(area.categories, 200, mine),
   ]);
   const canAsk = can(me, "ask");
   if (!list.ok) return <ErrorPanel title="Could not load companies" message={list.message} />;
@@ -112,7 +113,7 @@ export default async function CompaniesArea() {
             )}
           </Panel>
           <CardsError message={cards.error} />
-          <WhatChanged cards={cards.cards} canAsk={canAsk} hrefOf={companyHref} title="Statements and proposals" hint="New positions and statements, each verified against the organisation's own words." />
+          <WhatChanged toolbar={<MineToggle path="/areas/companies" params={{}} mine={mine} filter={cards.filter} />} cards={cards.cards} canAsk={canAsk} hrefOf={companyHref} title="Statements and proposals" hint="New positions and statements, each verified against the organisation's own words." />
         </div>
         <div className="min-w-0 space-y-4">
           <Panel title="All tracked organisations" icon={Building2} hint="Companies and public bodies only, never people.">

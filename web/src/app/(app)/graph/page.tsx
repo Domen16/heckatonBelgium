@@ -27,7 +27,9 @@ export default async function GraphPage({ searchParams }: PageProps<"/graph">) {
   const tab: Tab = TABS.find((t) => t.key === sp.tab)?.key ?? "graph";
   const me = await getMe();
   const depth = Math.max(1, Math.min(3, Number(str(sp.depth)) || 1));
-  const view: GraphView = sp.view === "2d" || sp.view === "list" ? sp.view : "3d";
+  // the topic map is the default; a link that names one entity (wiki, search) opens the view around it
+  const views: GraphView[] = ["map", "3d", "2d", "list"];
+  const view: GraphView = views.find((v) => v === sp.view) ?? (sp.entity ? "3d" : "map");
 
   return (
     <div data-full>
@@ -40,7 +42,15 @@ export default async function GraphPage({ searchParams }: PageProps<"/graph">) {
         tabs={TABS.map((t) => ({ href: t.key === "graph" ? "/graph" : `/graph?tab=${t.key}`, label: t.label, icon: t.icon, active: t.key === tab }))}
       />
       {tab === "graph" && (
-        <GraphTab entity={str(sp.entity) ?? "CREG"} depth={depth} products={str(sp.products)} view={view} canSeeAgents={can(me, "manage_users")} />
+        <GraphTab
+          entity={str(sp.entity) ?? "CREG"}
+          depth={depth}
+          products={str(sp.products)}
+          view={view}
+          canSeeAgents={can(me, "manage_users")}
+          canAsk={can(me, "ask")}
+          focus={Number(str(sp.focus)) || null}
+        />
       )}
       {tab === "review" && <ReviewTab canDecide={can(me, "approve")} />}
       {tab === "merges" && <MergesTab canUndo={can(me, "approve")} />}

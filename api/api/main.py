@@ -1205,6 +1205,189 @@ def graph_neighbourhood(entity: str, depth: int = 1, as_of: str | None = None, p
     return {"center": start["id"], "depth": depth, "as_of": as_of, "nodes": nodes, "edges": list(edges.values())}
 
 
+MAP_MIN_SHARED_DOCS = 2      # two entities named together in fewer documents than this are not linked on the map
+MAP_FAMILIES = {"technology"}  # parents that are families, not subjects: their children stay separate clusters
+
+
+def _junk_entity(name: str) -> bool:
+    """Extractor leftovers that are not companies or rules (e-mail addresses, bare links)."""
+    n = name.strip().lower()
+    return "@" in n or n.startswith(("http://", "https://", "www."))
+
+
+def _graph_index(conn):
+    """All verified lines, the entities they touch, and the topics of the documents they came from."""
+    edges = [_edge(r) for r in conn.execute(EDGE_SQL + " ORDER BY r.id").fetchall()]
+    ids = list({x for e in edges for x in (e["source"], e["target"])})
+    ents = {r["id"]: r for r in conn.execute(
+        "SELECT id, kind, name, country, description FROM entities WHERE id = ANY(%s)", (ids,)).fetchall()}
+    src = {r["id"]: r["source_id"] for r in conn.execute(
+        "SELECT id, source_id FROM graph_lines WHERE source_id IS NOT NULL").fetchall()}
+    parent = {r["key"]: r["key"] if not r["parent"] or r["parent"] in MAP_FAMILIES else r["parent"]
+              for r in conn.execute("SELECT key, parent FROM topics")}
+    doc_topics: dict[int, set[str]] = {}
+    for r in conn.execute("SELECT DISTINCT source_id, topic_key FROM approved_document_topics WHERE topic_key IS NOT NULL"):
+        doc_topics.setdefault(r["source_id"], set()).add(parent.get(r["topic_key"], r["topic_key"]))
+    for e in edges:
+        e["source_id"] = src.get(e["id"])
+    return edges, ents, doc_topics
+
+
+@app.get("/graph/map", tags=["graph"],
+         summary="The whole graph as topic clusters: entities (not documents) with their topics, and the links worth drawing")
+def graph_map(user=Depends(require("read")), conn=Depends(db)):
+    """Documents are folded away: they become the evidence of links, not bubbles. An entity's topics are the topics
+    of the documents its verified lines came from (child topics rolled up to their parent); its cluster is the most
+    frequent one. Links: every direct verified line between two entities (kind 'fact'), plus pairs named together in
+    at least MAP_MIN_SHARED_DOCS documents (kind 'shared_documents'). No model is used."""
+    edges, ents, doc_topics = _graph_index(conn)
+    is_doc = lambda i: ents.get(i, {}).get("kind") == "document"
+    keep = {i for i, e in ents.items() if e["kind"] != "document" and not _junk_entity(e["name"])}
+
+    weights: dict[int, dict[str, int]] = {}
+    latest: dict[int, object] = {}
+    lines: dict[int, int] = {}
+    doc_members: dict[int, set[int]] = {}
+    links: dict[tuple[int, int], dict] = {}
+    for e in edges:
+        a, b = e["source"], e["target"]
+        when = e["happened_at"] or e["published_at"]
+        for x in (a, b):
+            if x in keep:
+                lines[x] = lines.get(x, 0) + 1
+                for t in doc_topics.get(e["source_id"], ()):
+                    weights.setdefault(x, {}).setdefault(t, 0)
+                    weights[x][t] += 1
+                if when and (latest.get(x) is None or when > latest[x]):
+                    latest[x] = when
+        if a in keep and b in keep and a != b:
+            k = (min(a, b), max(a, b))
+            l = links.setdefault(k, {"source": k[0], "target": k[1], "kind": "fact", "weight": 0, "predicates": [],
+                                     "documents": 0, "latest": None})
+            l["weight"] += 1
+            if e["predicate"] not in l["predicates"]:
+                l["predicates"].append(e["predicate"])
+            if when and (l["latest"] is None or when > l["latest"]):
+                l["latest"] = when
+        elif is_doc(a) != is_doc(b):
+            d, x = (a, b) if is_doc(a) else (b, a)
+            if x in keep:
+                doc_members.setdefault(d, set()).add(x)
+
+    shared: dict[tuple[int, int], int] = {}
+    for members in doc_members.values():
+        ms = sorted(members)
+        if len(ms) > 40:          # a long annual report names everyone: it says nothing about any one pair
+            continue
+        for i, x in enumerate(ms):
+            for y in ms[i + 1:]:
+                shared[(x, y)] = shared.get((x, y), 0) + 1
+    for k, n in shared.items():
+        if k in links:
+            links[k]["documents"] = n
+        elif n >= MAP_MIN_SHARED_DOCS:
+            links[k] = {"source": k[0], "target": k[1], "kind": "shared_documents", "weight": n, "predicates": [],
+                        "documents": n, "latest": None}
+
+    names = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM topics")}
+    ranked = {i: [kv for kv in sorted(weights.get(i, {}).items(), key=lambda kv: (-kv[1], kv[0])) if kv[0] != "other"]
+              for i in keep}
+    topic = {i: r[0][0] for i, r in ranked.items() if r}
+    # no subject of its own: take the most common subject of the entities it is linked to (two passes), and say so
+    neigh: dict[int, list[int]] = {}
+    for l in links.values():
+        neigh.setdefault(l["source"], []).append(l["target"])
+        neigh.setdefault(l["target"], []).append(l["source"])
+    inferred = set()
+    for _ in range(2):
+        for i in keep - set(topic):
+            votes: dict[str, int] = {}
+            for j in neigh.get(i, []):
+                if j in topic:
+                    votes[topic[j]] = votes.get(topic[j], 0) + 1
+            if votes:
+                topic[i] = max(sorted(votes), key=lambda k: votes[k])
+                inferred.add(i)
+    nodes, counts = [], {}
+    for i in keep:
+        t = topic.get(i, "other")
+        counts[t] = counts.get(t, 0) + 1
+        e = ents[i]
+        nodes.append({"id": i, "kind": e["kind"], "name": e["name"], "country": e["country"], "lines": lines.get(i, 0),
+                      "topic": t, "topic_inferred": i in inferred,
+                      "topics": [{"key": k, "weight": v} for k, v in ranked[i][:4]], "latest": latest.get(i)})
+    alerts = _event_alerts(conn, [n["id"] for n in nodes if n["kind"] == "event"])
+    for n in nodes:
+        n["alert"] = alerts.get(n["id"])
+    topics = [{"key": k, "name": names.get(k, k.replace("_", " ").title()), "count": c}
+              for k, c in sorted(counts.items(), key=lambda kv: (kv[0] == "other", -kv[1]))]
+    return {"topics": topics, "nodes": sorted(nodes, key=lambda n: -n["lines"]), "links": list(links.values()),
+            "documents_folded": sum(1 for e in ents.values() if e["kind"] == "document"),
+            "rules": {"min_shared_documents": MAP_MIN_SHARED_DOCS, "max_document_size": 40}}
+
+
+@app.get("/graph/path", tags=["graph"],
+         summary="Why two entities are connected: the shortest chain between them and every verified line on it, oldest first")
+def graph_path(a: int, b: int, max_hops: int = 4, user=Depends(require("read")), conn=Depends(db)):
+    """Breadth-first over every verified line (documents included, so 'both named in the same CREG decision' counts
+    as a step). Each hop lists all lines between its two ends, with quote, date and source. `timeline` is the same
+    lines in date order: the connected events. No model is used; the Ask screen can tell the story from these."""
+    edges, ents, _ = _graph_index(conn)
+    canon = {r["id"]: r["c"] for r in conn.execute("SELECT id, canonical_entity(id) AS c FROM entities WHERE id = ANY(%s)",
+                                                    ([a, b],)).fetchall()}
+    a, b = canon.get(a, a), canon.get(b, b)
+    for x in (a, b):
+        if x not in ents:
+            raise HTTPException(404, f"Entity {x} has no verified lines")
+    adj: dict[int, dict[int, list[dict]]] = {}
+    for e in edges:
+        s, t = e["source"], e["target"]
+        if s == t:
+            continue
+        adj.setdefault(s, {}).setdefault(t, []).append(e)
+        adj.setdefault(t, {}).setdefault(s, []).append(e)
+
+    prev, frontier, depth = {a: None}, [a], 0
+    while frontier and b not in prev and depth < max(1, min(max_hops, 6)):
+        nxt = []
+        # prefer stepping through real entities over documents when both reach the next node
+        for x in frontier:
+            for y in sorted(adj.get(x, {}), key=lambda y: ents[y]["kind"] == "document"):
+                if y not in prev:
+                    prev[y] = x
+                    nxt.append(y)
+        frontier, depth = nxt, depth + 1
+    node = lambda i: {k: ents[i][k] for k in ("id", "kind", "name", "country")}
+    if b not in prev:
+        return {"from": node(a), "to": node(b), "found": False, "nodes": [], "hops": [], "timeline": []}
+    path = [b]
+    while prev[path[-1]] is not None:
+        path.append(prev[path[-1]])
+    path.reverse()
+
+    hops, seen, timeline = [], set(), []
+    for x, y in zip(path, path[1:]):
+        ls = sorted(adj[x][y], key=lambda e: (e["happened_at"] or e["published_at"] or e["learned_at"]))
+        hops.append({"from": x, "to": y, "lines": ls})
+        for e in ls:
+            if e["id"] not in seen:
+                seen.add(e["id"])
+                timeline.append(e)
+    # entities linked directly: add the documents that name both, so the story has its context
+    if len(path) == 2:
+        docs = set(adj.get(a, {})) & set(adj.get(b, {}))
+        for d in [d for d in docs if ents[d]["kind"] == "document"][:8]:
+            for e in adj[d][a] + adj[d][b]:
+                if e["id"] not in seen:
+                    seen.add(e["id"])
+                    timeline.append(e)
+    for e in timeline:
+        e["subject"], e["object"] = ents[e["source"]]["name"], ents[e["target"]]["name"]
+    timeline.sort(key=lambda e: (e["happened_at"] or e["published_at"] or e["learned_at"]))
+    return {"from": node(a), "to": node(b), "found": True, "nodes": [node(i) for i in path], "hops": hops,
+            "timeline": timeline}
+
+
 @app.get("/graph/rejected", tags=["graph"], summary="Audit: lines the quote check or the verifier refused, with reasons")
 def graph_rejected(limit: int = 100, user=Depends(require("read")), conn=Depends(db)):
     return conn.execute("""

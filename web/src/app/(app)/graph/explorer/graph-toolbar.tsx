@@ -27,37 +27,9 @@ export function GraphToolbar({
   onNavigate: (patch: Record<string, string | null>) => void;
   search: { local: LocalHit[]; onQuery: (q: string) => void; onLocal: (id: number) => void };
 }) {
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const viewHref = (v: GraphView) => {
-    const q = new URLSearchParams(params.toString());
-    if (v === "3d") q.delete("view");
-    else q.set("view", v);
-    const s = q.toString();
-    return s ? `${pathname}?${s}` : pathname;
-  };
   return (
     <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
-      <nav aria-label="Graph view" className="flex w-fit gap-1 rounded-lg border bg-card p-1 shadow-xs">
-        {GRAPH_VIEWS.map((v) => {
-          const on = v.key === view;
-          const Icon = v.icon;
-          return (
-            <Link
-              key={v.key}
-              href={viewHref(v.key)}
-              scroll={false}
-              aria-current={on ? "page" : undefined}
-              className={cn(
-                "flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium",
-                on ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <Icon className="size-4" aria-hidden /> {v.label}
-            </Link>
-          );
-        })}
-      </nav>
+      <ViewSwitch view={view} />
       <EntitySearch
         className="lg:w-80"
         onPick={(id) => onNavigate({ entity: String(id) })}
@@ -94,5 +66,38 @@ export function GraphToolbar({
       )}
       {pending && <Loader2 className="size-4 animate-spin text-muted-foreground lg:ml-auto" aria-label="Loading" />}
     </div>
+  );
+}
+
+/** Topic map / Around one / 2D / List. The view lives in the URL; the topic map is the default. */
+export function ViewSwitch({ view }: { view: GraphView }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const viewHref = (v: GraphView) => {
+    const q = new URLSearchParams(params.toString());
+    q.set("view", v);
+    return `${pathname}?${q.toString()}`;
+  };
+  return (
+    <nav aria-label="Graph view" className="flex w-fit flex-wrap gap-1 rounded-lg border bg-card p-1 shadow-xs">
+        {GRAPH_VIEWS.map((v) => {
+          const on = v.key === view;
+          const Icon = v.icon;
+          return (
+            <Link
+              key={v.key}
+              href={viewHref(v.key)}
+              scroll={false}
+              aria-current={on ? "page" : undefined}
+              className={cn(
+                "flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium",
+                on ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Icon className="size-4" aria-hidden /> {v.label}
+            </Link>
+          );
+        })}
+      </nav>
   );
 }

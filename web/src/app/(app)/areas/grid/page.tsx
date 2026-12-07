@@ -6,7 +6,7 @@ import type { Outage, OutagesResponse } from "@/lib/api/models";
 import { AreaHeader } from "@/components/area/area-header";
 import { StatTiles } from "@/components/area/stat-tiles";
 import { BarChart } from "@/components/area/bar-chart";
-import { CardsError, loadCards, WhatChanged } from "@/components/area/what-changed";
+import { CardsError, loadCards, MineToggle, WhatChanged } from "@/components/area/what-changed";
 import { ErrorPanel } from "@/components/error-panel";
 import { Panel } from "@/components/panel";
 import { PillTabs, hrefWith } from "@/components/pill-tabs";
@@ -33,12 +33,13 @@ const mwLabel = (o: Outage) => (o.asset_type === "transmission" && !mw(o) ? "gri
 export default async function GridArea({ searchParams }: PageProps<"/areas/grid">) {
   const sp = await searchParams;
   const view = VIEWS.find((v) => v.key === sp.view)?.key ?? "active";
+  const mine = sp.mine === "1";
   const type = ["generation", "transmission"].includes(str(sp.type) ?? "") ? str(sp.type) : undefined;
   const area = areaByKey("grid");
   const [me, r, changes] = await Promise.all([
     getMe(),
     toResult(() => unwrap<OutagesResponse>(api().GET("/outages", { params: { query: { limit: 500 } } }))),
-    loadCards(["infrastructure"]),
+    loadCards(["infrastructure"], 200, mine),
   ]);
   const canAsk = can(me, "ask");
   if (!r.ok) return <ErrorPanel title="Could not load outages" message={r.message} />;
@@ -49,7 +50,7 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
   const days = dailyUnavailable(all, now, 30);
   const rows = filterOutages(all, view, now, type);
   const waiting = r.data.feeds.filter((f) => f.status !== "active");
-  const cur = { view: view === "active" ? undefined : view, type };
+  const cur = { view: view === "active" ? undefined : view, type, mine: mine ? "1" : undefined };
 
   return (
     <>
@@ -124,7 +125,7 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
             </ul>
           </Panel>
           <CardsError message={changes.error} />
-          <WhatChanged cards={changes.cards} canAsk={canAsk} title="Tenders and grid works" hint="Procurement notices (TED) for substations, lines and cables, open tenders first." max={5} />
+          <WhatChanged toolbar={<MineToggle path="/areas/grid" params={cur} mine={mine} filter={changes.filter} />} cards={changes.cards} canAsk={canAsk} title="Tenders and grid works" hint="Procurement notices (TED) for substations, lines and cables, open tenders first." max={5} />
           {waiting.length > 0 && (
             <Panel title="Coverage" icon={Zap}>
               <p className="text-xs text-muted-foreground">

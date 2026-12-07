@@ -935,3 +935,109 @@ export interface MeetingBriefRow {
   created_at?: string;
   [k: string]: unknown;
 }
+
+// ------------------------------------------------------------------ sources agent (GET /sources/health, /costs/daily)
+export type HealthStatus = "ok" | "stale" | "failing" | "disabled" | "proposed" | (string & {});
+
+export interface SourceHealthRow {
+  registry_id: number;
+  name: string;
+  publisher: string;
+  type: string;
+  registry_status: SourceStatus;
+  schedule: string;
+  start_url: string;
+  owner: string | null;
+  checked_at: string | null;
+  status: HealthStatus | null;
+  reasons: string[] | null;
+  last_run_at: string | null;
+  last_run_status: string | null;
+  last_ok_at: string | null;
+  failures_in_row: number | null;
+  runs_7d: number | null;
+  new_items_7d: number | null;
+  items_total: number | null;
+  newest_item_at: string | null;
+  terms_changed: boolean | null;
+}
+
+export interface SourcesHealth {
+  checked_at: string | null;
+  counts: Record<string, number>;
+  sources: SourceHealthRow[];
+}
+
+export interface CostDay {
+  day: string;
+  cost_usd: number;
+  by_job: { job: string; calls: number; runs: number; cost_usd: number }[];
+  collector: { ok: number; errors: number; refused: number; new_items: number } | null;
+}
+
+export interface CostsDaily {
+  daily_budget_usd: number;
+  days: CostDay[];
+  note: string;
+}
+
+// ------------------------------------------------------------------ topic map (GET /graph/map, /graph/path)
+export interface MapTopic {
+  key: string;
+  name: string;
+  count: number;
+}
+
+export interface MapNode {
+  id: number;
+  kind: string;
+  name: string;
+  country: string | null;
+  lines: number;
+  /** the cluster it sits in */
+  topic: string;
+  /** true when its documents had no subject and the cluster was taken from its linked entities */
+  topic_inferred: boolean;
+  /** subjects of its own documents, strongest first (counted in verified lines) */
+  topics: { key: string; weight: number }[];
+  latest: string | null;
+  alert: GraphAlert | null;
+}
+
+export interface MapLink {
+  source: number;
+  target: number;
+  /** fact: a verified line between the two; shared_documents: named together in several documents */
+  kind: "fact" | "shared_documents";
+  weight: number;
+  predicates: string[];
+  documents: number;
+  latest: string | null;
+}
+
+export interface GraphMap {
+  topics: MapTopic[];
+  nodes: MapNode[];
+  links: MapLink[];
+  documents_folded: number;
+  rules: { min_shared_documents: number; max_document_size: number };
+}
+
+export interface PathNode {
+  id: number;
+  kind: string;
+  name: string;
+  country: string | null;
+}
+
+export type PathLine = GraphEdge & { subject: string; object: string };
+
+export interface GraphPath {
+  from: PathNode;
+  to: PathNode;
+  found: boolean;
+  nodes: PathNode[];
+  hops: { from: number; to: number; lines: GraphEdge[] }[];
+  /** every line on the chain (plus documents naming both ends), oldest first */
+  timeline: PathLine[];
+}

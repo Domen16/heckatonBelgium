@@ -268,7 +268,7 @@ export default function Graph3D({
 }
 
 /** Glides the orbit centre to the selected bubble, keeping the viewing angle; stops when you grab the view. */
-function FocusRig({ target }: { target: Vec3 | null }) {
+export function FocusRig({ target }: { target: Vec3 | null }) {
   const { controls, camera } = useThree() as unknown as {
     controls: OrbitControlsImpl | null;
     camera: Camera;
@@ -300,7 +300,7 @@ function FocusRig({ target }: { target: Vec3 | null }) {
   return null;
 }
 
-function Bubble({
+export function Bubble({
   node,
   at,
   r,

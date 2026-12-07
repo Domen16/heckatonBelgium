@@ -1,20 +1,57 @@
 import { History } from "lucide-react";
 import { api, toResult, unwrap } from "@/lib/api/server";
+import Link from "next/link";
 import type { IntelCard, IntelCards, IntelCategory } from "@/lib/api/models";
+import { PillTabs, hrefWith } from "@/components/pill-tabs";
 import { ErrorPanel } from "@/components/error-panel";
 import { Panel } from "@/components/panel";
 import { IntelCardItem } from "./intel-card";
 
 const RANK = { major: 0, notable: 1, info: 2 } as const;
 
-/** Loads the cards of the given categories, newest and most severe first. */
-export async function loadCards(categories: IntelCategory[], limit = 200) {
+type CardFilter = { topics: string[]; companies: (number | string)[]; products: string[] } | null;
+
+/**
+ * Loads the cards of the given categories. mine=true keeps only cards about the topics, companies and
+ * products of the user's watches; `filter` says what that was (all empty: the API returned everything).
+ */
+export async function loadCards(categories: IntelCategory[], limit = 200, mine = false) {
   const rs = await Promise.all(
-    categories.map((category) => toResult(() => unwrap<IntelCards>(api().GET("/intel/cards", { params: { query: { category, limit } } })))),
+    categories.map((category) =>
+      toResult(() => unwrap<IntelCards & { filter: CardFilter }>(api().GET("/intel/cards", { params: { query: { category, limit, mine } } }))),
+    ),
   );
   const failed = rs.find((r) => !r.ok);
   const cards = rs.flatMap((r) => (r.ok ? r.data.cards : []));
-  return { cards, error: failed && !failed.ok ? failed.message : null };
+  const first = rs.find((r) => r.ok);
+  const filter = first && first.ok ? first.data.filter : null;
+  return { cards, error: failed && !failed.ok ? failed.message : null, filter };
+}
+
+/** "Everything | My watches" for an area; the choice lives in the URL (?mine=1). */
+export function MineToggle({ path, params, mine, filter }: { path: string; params: Record<string, string | undefined>; mine: boolean; filter: CardFilter }) {
+  const empty = mine && (!filter || (!filter.topics.length && !filter.companies.length && !filter.products.length));
+  const named = filter ? [...filter.topics, ...filter.products].slice(0, 6).join(", ") : "";
+  return (
+    <div className="mb-3">
+      <PillTabs
+        label="Whose items"
+        tabs={[
+          { href: hrefWith(path, params, { mine: undefined }), label: "Everything", active: !mine },
+          { href: hrefWith(path, params, { mine: "1" }), label: "My watches", active: mine },
+        ]}
+      />
+      {empty && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Your watches name no topic, company or product yet, so everything is shown.{" "}
+          <Link href="/watches/new" className="text-primary hover:underline">
+            Add a watch
+          </Link>
+        </p>
+      )}
+      {mine && !empty && named && <p className="mt-2 text-xs text-muted-foreground">Only items about: {named}{filter && filter.companies.length ? ` and ${filter.companies.length} compan${filter.companies.length === 1 ? "y" : "ies"}` : ""}.</p>}
+    </div>
+  );
 }
 
 /**
@@ -28,7 +65,9 @@ export function WhatChanged({
   title = "What changed",
   hint = "Verified items from approved sources, most important first.",
   max = 8,
+  toolbar,
 }: {
+  toolbar?: React.ReactNode;
   cards: IntelCard[];
   canAsk: boolean;
   hrefOf?: (c: IntelCard) => string | undefined;
@@ -44,6 +83,7 @@ export function WhatChanged({
   const tail = important.length ? routine : [];
   return (
     <Panel title={title} icon={History} hint={hint}>
+      {toolbar}
       {!cards.length && <p className="text-sm text-muted-foreground">Nothing new from the approved sources yet.</p>}
       <ul className="space-y-2.5">
         {head.map((c) => (

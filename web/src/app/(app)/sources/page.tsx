@@ -8,6 +8,9 @@ import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorPanel } from "@/components/error-panel";
 import { PillTabs } from "@/components/pill-tabs";
+import { UnderlineTabs } from "@/components/underline-tabs";
+import { CostsView } from "./costs-view";
+import { HealthView } from "./health-view";
 import { SourceListItem } from "./source-list-item";
 
 export const metadata: Metadata = { title: "Sources" };
@@ -16,17 +19,12 @@ const STATUSES: SourceStatus[] = ["proposed", "approved", "disabled", "rejected"
 const LABEL: Record<SourceStatus, string> = { proposed: "Waiting", approved: "Approved", disabled: "Disabled", rejected: "Rejected" };
 
 export default async function SourcesPage({ searchParams }: PageProps<"/sources">) {
-  const raw = (await searchParams).status as SourceStatus;
+  const sp = await searchParams;
+  const raw = sp.status as SourceStatus;
   const status = STATUSES.includes(raw) ? raw : undefined;
-  const [me, r] = await Promise.all([getMe(), toResult(() => unwrap<SourceRow[]>(api().GET("/sources")))]);
-  if (!r.ok) return <ErrorPanel title="Could not load the source registry" message={r.message} />;
-
-  const sources = r.data;
-  const count = (s: SourceStatus) => sources.filter((x) => x.status === s).length;
-  const shown = status ? sources.filter((s) => s.status === status) : sources;
-  const waiting = count("proposed");
-
-  return (
+  const view = sp.view === "health" || sp.view === "costs" ? sp.view : "registry";
+  const [me, r] = await Promise.all([getMe(), view === "registry" ? toResult(() => unwrap<SourceRow[]>(api().GET("/sources"))) : null]);
+  const header = (
     <>
       <PageHeader
         title="Sources"
@@ -41,6 +39,34 @@ export default async function SourcesPage({ searchParams }: PageProps<"/sources"
           )
         }
       />
+      <UnderlineTabs
+        label="Sources views"
+        tabs={[
+          { href: "/sources", label: "Registry", active: view === "registry" },
+          { href: "/sources?view=health", label: "Health", active: view === "health" },
+          { href: "/sources?view=costs", label: "Costs", active: view === "costs" },
+        ]}
+      />
+    </>
+  );
+  if (view !== "registry" || !r) {
+    return (
+      <>
+        {header}
+        {view === "health" ? <HealthView /> : <CostsView />}
+      </>
+    );
+  }
+  if (!r.ok) return <ErrorPanel title="Could not load the source registry" message={r.message} />;
+
+  const sources = r.data;
+  const count = (s: SourceStatus) => sources.filter((x) => x.status === s).length;
+  const shown = status ? sources.filter((s) => s.status === status) : sources;
+  const waiting = count("proposed");
+
+  return (
+    <>
+      {header}
 
       {waiting > 0 && can(me, "approve") && !status && (
         <Link

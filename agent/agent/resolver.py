@@ -42,6 +42,8 @@ AGENT = "resolver-agent"
 
 def key(name: str) -> str:
     """Normalised name without legal forms: 'Fluxys Belgium SA' -> 'fluxys belgium'."""
+    # a kind written into the name by mistake ("REGULATOR_CREG") is not part of it
+    name = re.sub(r"^(?:regulator|tso|organisation|organization|product|regulation)_", "", name.strip(), flags=re.I)
     toks = norm(name).split()
     while len(toks) > 1 and toks[-1] in LEGAL:
         toks.pop()
