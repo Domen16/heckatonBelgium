@@ -812,3 +812,70 @@ ul.tight { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 .outage-row .meta b { color: var(--ink); font-weight: 600; }
 .outage-row .reason { color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
 .outage-row .reason button { font-size: 12px; }
+
+/* Analysis of a change alert: Laya's triage, the agents' interpretations, the lead's conclusion, the evidence. */
+.analysis h4 { display: flex; align-items: center; gap: 6px; }
+.analysis h4 svg { width: 14px; height: 14px; }
+.laya-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; margin-bottom: 10px; }
+.laya-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); font-weight: 600; }
+.laya-tag svg { width: 14px; height: 14px; color: var(--accent); }
+.laya-reason { flex-basis: 100%; color: var(--ink); }
+.plan { list-style: none; margin: 2px 0 0; padding: 0; flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
+.plan li { font-size: 12.5px; line-height: 1.45; }
+.plan li svg { width: 13px; height: 13px; color: var(--ink-3); vertical-align: -2px; margin-right: 5px; }
+.plan li .small { margin-left: 18px; color: var(--ink-2); }
+.conclusion { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-md, 8px); padding: 10px 14px;
+  background: var(--surface); margin: 6px 0 10px; font-size: 13.5px; }
+.conclusion p { margin: 6px 0; }
+.conc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 14.5px; }
+.causes { margin: 6px 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.causes li { display: flex; gap: 10px; align-items: baseline; }
+.causes li p { margin: 2px 0 0; font-size: 13px; }
+.conf { flex: none; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 6px;
+  border-radius: 999px; border: 1px solid var(--border); color: var(--ink-2); }
+.conf.high { color: var(--good-text); border-color: currentColor; }
+.conf.low { color: var(--ink-3); }
+.warn-line { display: flex; align-items: center; gap: 6px; color: var(--warning-text, #8a5a00); }
+.warn-line svg { width: 14px; height: 14px; flex: none; }
+.agent-list, .ev-list { list-style: none; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.agent-card, .ev-list li { border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: var(--surface); }
+.agent-head, .ev-list .row-btn { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 10px; text-align: left;
+  font-size: 13px; flex-wrap: wrap; }
+.agent-head svg, .ev-list .row-btn svg { width: 14px; height: 14px; flex: none; color: var(--ink-3); }
+.agent-first { flex-basis: 100%; color: var(--ink-2); font-size: 12.5px; padding-left: 42px; line-height: 1.4; }
+.agent-body, .ev-body { padding: 0 12px 10px 32px; font-size: 13px; }
+.agent-body p, .agent-body li { line-height: 1.5; }
+.cite-n { font-size: 11px; font-weight: 600; min-width: 18px; height: 18px; border-radius: 9px; display: inline-flex; align-items: center;
+  justify-content: center; background: var(--surface-2); color: var(--ink-2); }
+@media (max-width: 640px) {
+  .agent-first { padding-left: 0; }
+  .agent-body, .ev-body { padding-left: 12px; }
+}
+.card-text { white-space: pre-wrap; font-size: 12px; line-height: 1.45; max-height: 360px; overflow: auto; background: var(--surface-2);
+  padding: 10px 12px; border-radius: var(--r-sm); margin: 6px 0; }
+.label-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mode-list { display: flex; flex-direction: column; gap: 6px; }
+.agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-top: 14px; }
+.agent-form { display: flex; flex-direction: column; gap: 10px; }
+.agent-form .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.agent-form .field > span { color: var(--ink-2); }
+.agent-form .check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.alert-item.label-item { flex-direction: column; align-items: stretch; gap: 0; }
+.label-body { margin-left: 44px; min-width: 0; }
+.label-body .data td { vertical-align: top; }
+@media (max-width: 640px) { .label-body { margin-left: 0; } .label-form .seg { flex-wrap: wrap; } }
+.grid.side-right > *, .grid.side > * { min-width: 0; }
+
+/* ------------------------------------------------------------ Laya's probabilities (Admin -> Laya) */
+.laya-probs { margin: 10px 0 4px; display: grid; gap: 4px; }
+.prob-list { display: grid; gap: 4px; margin-top: 2px; max-width: 520px; }
+.prob-row { display: grid; grid-template-columns: minmax(120px, 230px) 1fr 40px; align-items: center; gap: 8px; font-size: 12px; }
+.prob-name { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prob-track { position: relative; height: 8px; background: var(--surface-2); border-radius: 4px; }
+.prob-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--ink-3); opacity: 0.45; }
+.prob-fill.on { background: var(--accent); opacity: 1; }
+.prob-cut { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink-2); border-radius: 1px; }
+.prob-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+.q-list li { margin-bottom: 4px; }
+table.data tr.muted td { color: var(--ink-2); }

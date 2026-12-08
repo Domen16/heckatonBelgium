@@ -13,6 +13,9 @@ self. Six detectors, one question each:
 They run on single graphs, on forecast errors (measured minus day-ahead forecast) and on day-ahead price spreads between
 Belgium and its neighbours.
 
+More techniques (daily cycle, lasting steps, distributions, weekly bands, extreme hours, persistence, prices against
+their fundamentals, market coupling, and several graphs at once) live in app/ai/techniques.py and follow the same contract.
+
 Calibration. Every statistic is computed for every day of the last ~13 months of the same graph, and a finding says how
 rare the current value is in that history: "about once every 45 days". This puts every graph and every detector on one
 scale, so a profile chooses how rare something must be before it is told, and the number can be checked. A finding
@@ -24,7 +27,7 @@ import logging
 import math
 import warnings
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
@@ -80,6 +83,8 @@ class Signal:
     detectors: tuple[str, ...]
     r_norm: float | None = None   # pair: usual correlation of hourly changes
     lag: int = 0                  # pair: b follows a by this many hours
+    members: tuple[str, ...] = ()  # model, coupling, pack: every graph the signal reads
+    extra: dict | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -252,22 +257,22 @@ def signals(now: datetime) -> list[Signal]:
     for sid, r in ok.items():
         forecast = ".forecast" in sid
         out.append(Signal(sid, "series", sid, None, r["name"], r["unit"], r["category"],
-                          ("record",) if forecast else SERIES_DETECTORS))
+                          ("record",) if forecast else SERIES_DETECTORS + _T.for_series(sid, r["category"])))
     for a, b, label in FORECAST_ERRORS:
         if a in ok and b in ok:
             out.append(Signal(f"{a}-{b}", "error", a, b, f"{label} forecast error (measured minus day-ahead)", "MW",
-                              ok[a]["category"], ("shift", "volatility", "record")))
+                              ok[a]["category"], ("shift", "volatility", "record") + _T.FOR_ERROR))
     for a, b, label in SPREADS:
         if a in ok and b in ok:
             out.append(Signal(f"{a}-{b}", "spread", a, b, f"Day-ahead price spread, Belgium minus {label}", "€/MWh", "Prices",
-                              ("shift", "record")))
+                              ("shift", "record") + _T.FOR_SPREAD))
     for r in _rows("SELECT a, b, r, lag_hours FROM series_links WHERE abs(r) >= 0.5"):
         a, b = ok.get(r["a"]), ok.get(r["b"])
         if a and b and a["category"] == b["category"] and a["category"] in DECOUPLE_CATEGORIES \
                 and ".forecast" not in r["a"] + r["b"]:
             out.append(Signal(f"{r['a']}~{r['b']}", "pair", r["a"], r["b"], f"{a['name']} and {b['name']}", "r", a["category"],
                               ("decouple",), r_norm=float(r["r"]), lag=int(r["lag_hours"])))
-    return out
+    return out + _T.multi_signals(ok)
 
 
 # ---------------------------------------------------------------- detectors
@@ -416,6 +421,8 @@ def trend(c: Ctx) -> list[Hit]:
     SL[TREND - 1:] = slope
     AG = np.full(D, np.nan)
     AG[TREND - 1:] = agree
+    NV = np.full(D, np.nan)   # days with data in the window, for the Mann-Kendall test
+    NV[TREND - 1:] = np.isfinite(Y).sum(axis=1)
     last = c.last_complete()
     out = []
     if last is None:
@@ -437,16 +444,29 @@ def trend(c: Ctx) -> list[Hit]:
             first3, last3 = float(np.nanmean(y[:3])), float(np.nanmean(y[-3:]))
         u = c.sig.unit
         pct = int(round(abs(AG[i]) * 50 + 50))
+        p_mk = mann_kendall(AG[i], int(NV[i]))
         title = (f"{c.sig.name} {'rising' if up else 'falling'} for two weeks: from {num(first3, u)} to {num(last3, u)} "
                  f"(daily average)")
         detail = (f"From {_span(d0, d1)} the daily average {'rose' if up else 'fell'} by about {num(abs(SL[i]), u)} a day: "
                   f"{num(first3, u)} over the first 3 days, {num(last3, u)} over the last 3. {pct}% of pairs of days agree on "
-                  f"the direction. A trend this steep {happens(every, beyond, n)}.")
+                  f"the direction (Mann-Kendall test: p {p_mk}). A trend this steep {happens(every, beyond, n)}.")
         fit = {"label": "Trend (Theil-Sen)", "t": [c.ax.ts(i - TREND + 1) + 43200, c.ax.ts(i) + 43200],
                "v": [round(start_v, 3), round(end_v, 3)], "dash": True}
         chart = c.daily_chart(c.m, i, "Daily average", u, [], (i - TREND + 1, i), [fit])
         out.append(Hit("trend", c.sig, 1 if up else -1, d0, d1, d1, float(SL[i]), None, every, beyond, n, title, detail, chart))
     return out
+
+
+def mann_kendall(agree: float, n: int) -> str:
+    """p-value of the Mann-Kendall trend test from the share of agreeing pairs (S = agree x pairs), as text."""
+    if n < 4:
+        return "not computed"
+    pairs = n * (n - 1) / 2
+    s = agree * pairs
+    var = n * (n - 1) * (2 * n + 5) / 18
+    z = (abs(s) - 1) / math.sqrt(var)
+    p = math.erfc(max(z, 0) / math.sqrt(2))
+    return "< 0.001" if p < 0.001 else f"= {p:.3f}"
 
 
 def shape(c: Ctx) -> list[Hit]:
@@ -629,7 +649,7 @@ def detect(now: datetime | None = None, only: list[str] | None = None, n_eval: i
     ax = _axis(start, end)
     today = ax.days.index(now.astimezone(BXL).date())
     sigs = [s for s in signals(now) if not only or s.key in only or s.a in only]
-    ids = sorted({i for s in sigs for i in (s.a, s.b) if i})
+    ids = sorted({i for s in sigs for i in (s.a, s.b, *s.members) if i})
     raw = _hourly(ids, ax)
     t_load = (datetime.now(UTC) - t0).total_seconds()
     hits: list[Hit] = []
@@ -638,12 +658,19 @@ def detect(now: datetime | None = None, only: list[str] | None = None, n_eval: i
             if s.kind == "pair":
                 hits += decouple(s, raw[s.a], raw[s.b], ax, today, n_eval)
                 continue
+            if s.kind in _T.MULTI:
+                hits += _T.MULTI[s.kind](s, raw, ax, today, n_eval)
+                continue
             x = raw[s.a] - raw[s.b] if s.kind in ("error", "spread") else raw[s.a]
             c = Ctx(s, x, ax, today, n_eval)
-            for d in s.detectors:
-                hits += SINGLE[d](c)
         except Exception:
             log.exception("detectors failed on %s", s.key)
+            continue
+        for d in s.detectors:
+            try:
+                hits += SINGLE[d](c)
+            except Exception:
+                log.exception("detector %s failed on %s", d, s.key)
     return hits, {"signals": len(sigs), "load_s": round(t_load, 2), "total_s": round((datetime.now(UTC) - t0).total_seconds(), 2)}
 
 
@@ -672,6 +699,17 @@ def _episodes(hits: list[Hit]) -> list[Hit]:
     return out
 
 
+def _json_safe(v):
+    """NaN or infinity is not JSON (Postgres rejects the whole run): store null instead."""
+    if isinstance(v, dict):
+        return {k: _json_safe(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_json_safe(x) for x in v]
+    if isinstance(v, (float, np.floating)):
+        return float(v) if np.isfinite(v) else None
+    return v
+
+
 def store(hits: list[Hit]) -> int:
     changed = 0
     with db.pool.connection() as conn:
@@ -686,7 +724,7 @@ def store(hits: list[Hit]) -> int:
                 vals = dict(detector=h.detector, signal=h.signal.key, kind=h.signal.kind, a=h.signal.a, b=h.signal.b,
                             dir=h.direction, d0=h.day_from, d1=h.day_to, pk=h.peak_day, value=h.value, base=h.baseline,
                             every=round(h.every, 2), beyond=h.beyond, hist=h.history, title=h.title, detail=h.detail,
-                            chart=Jsonb(h.chart) if h.chart else None, cat=h.signal.category)
+                            chart=Jsonb(_json_safe(h.chart)) if h.chart else None, cat=h.signal.category)
                 if old is None:
                     cur.execute("""INSERT INTO findings (detector, signal, signal_kind, series_id, other_series, category, direction,
                                        day_from, day_to, peak_day, value, baseline, every_days, beyond, history_days, title, detail, chart)
@@ -735,10 +773,14 @@ def calibration(days: int = 180) -> dict:
             n_sig[d] = n_sig.get(d, 0) + 1
     rows = []
     for det in DETECTORS:
-        dirs = 1 if det in ("volatility", "shape", "decouple") else 2
+        dirs = 1 if det in ("volatility", "shape", "decouple") or det in _T.ONE_WAY else 2
         for cut in (10, 30, 90):
             fired = sum(1 for h in hits if h.detector == det and h.every >= cut)
             promised = n_sig.get(det, 0) * dirs * days / cut
             rows.append({"detector": det, "cut": cut, "fired": fired, "promised": round(promised),
                          "ratio": round(fired / promised, 2) if promised else 0.0})
     return {"days": days, "computed_at": now.isoformat(), "rows": rows}
+
+
+# The other techniques register themselves into DETECTORS, EPISODE_GAP and SINGLE when this import completes.
+from . import techniques as _T  # noqa: E402

@@ -24,8 +24,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from . import anomalies, catalog, config, db, outages as plants
-from .ai import (chat, classifier, composer, dataset, detectors, embed, links, llm, newsmatch, notify, options, taxonomy,
-                 thresholds)
+from .ai import (agents as agent_reg, chat, classifier, composer, dataset, detectors, embed, evidence, investigate, laya,
+                 laya_label, links, llm, newsmatch, notify, options, taxonomy, thresholds)
 from .ai import profile as profiles
 from .sources import entsoe, news
 
@@ -43,6 +43,7 @@ MAX_IDS = 40
 async def lifespan(_app: FastAPI):
     db.open_pool()
     db.init_schema()
+    agent_reg.seed()
     yield
     db.pool.close()
 
@@ -348,9 +349,15 @@ def ai_stats():
 
 
 @app.get("/api/ai/training-data")
-def training_data(split: Literal["train", "valid", "test", "dpo"]):
-    """JSONL for the LoRA trainer (mlx_lm.lora chat format) or DPO pairs. Public news + labels only."""
-    return StreamingResponse(dataset.export(split), media_type="application/x-ndjson",
+def training_data(split: Literal["train", "valid", "test", "dpo"], task: Literal["news", "laya", "all"] = "news"):
+    """JSONL for the LoRA trainer (mlx_lm.lora chat format) or DPO pairs. task=news: news labels; task=laya: Laya's
+    triage and routing decisions (Claude, colleagues and thumbs); all: both, so one adapter learns both jobs."""
+    def gen():
+        if task in ("news", "all"):
+            yield from dataset.export(split)
+        if task in ("laya", "all"):
+            yield from laya_label.export(split)
+    return StreamingResponse(gen(), media_type="application/x-ndjson",
                              headers={"Content-Disposition": f'attachment; filename="{split}.jsonl"'})
 
 
@@ -619,7 +626,7 @@ class ProfileIn(BaseModel):
     news_alerts: bool = True
     change_alerts: bool = True
     change_sensitivity: Literal["rare", "normal", "more"] = "normal"
-    muted_detectors: list[Literal["shift", "volatility", "trend", "shape", "record", "decouple"]] = Field(default_factory=list)
+    muted_detectors: list[str] = Field(default_factory=list, max_length=40)
     items: list[ItemIn] = Field(default_factory=list, max_length=400)
     watches: list[WatchIn] = Field(default_factory=list, max_length=30)
     suggestion: dict | None = None
@@ -636,8 +643,15 @@ def _safe(fn, *a):
         logging.getLogger(__name__).exception("background job failed")
 
 
+def _check_detectors(body: ProfileIn) -> None:
+    bad = [d for d in body.muted_detectors if d not in detectors.DETECTORS]
+    if bad:
+        raise HTTPException(400, f"unknown detectors {bad}")
+
+
 @app.post("/api/profiles")
 def profile_create(body: ProfileIn):
+    _check_detectors(body)
     try:
         pid = profiles.save(body.model_dump())
     except profiles.ProfileError as e:
@@ -656,6 +670,7 @@ def profile_get(profile_id: UUID):
 
 @app.put("/api/profiles/{profile_id}")
 def profile_update(profile_id: UUID, body: ProfileIn):
+    _check_detectors(body)
     try:
         pid = profiles.save(body.model_dump(exclude={"suggestion"}), str(profile_id))
     except profiles.ProfileError as e:
@@ -695,9 +710,14 @@ def profile_alerts(profile_id: UUID, unread: bool = False, limit: int = Query(10
             cur.execute(f"""SELECT a.*, coalesce(w.series_id, f.series_id) AS series_id, coalesce(w.minus_series, f.other_series) AS minus_series,
                                    w.op, w.level, n.url, n.source AS news_source,
                                    f.detector, f.direction, f.signal_kind, f.every_days, f.beyond, f.history_days, f.day_from, f.day_to, f.peak_day,
-                                   f.chart
+                                   f.chart,
+                                   CASE WHEN d.id IS NOT NULL THEN jsonb_build_object('id', d.id, 'source', d.source, 'mode', d.mode,
+                                       'model', d.model, 'important', d.important, 'rules_important', d.rules_important,
+                                       'score', d.score, 'reason', d.reason, 'agents', d.agents) END AS decision,
+                                   (SELECT jsonb_build_object('id', i.id, 'status', i.status, 'headline', i.conclusion->>'headline')
+                                    FROM investigations i WHERE i.alert_id = a.id ORDER BY i.id DESC LIMIT 1) AS investigation
                             FROM alerts a LEFT JOIN watches w ON w.id = a.watch_id LEFT JOIN news_items n ON n.id = a.news_id
-                            LEFT JOIN findings f ON f.id = a.finding_id
+                            LEFT JOIN findings f ON f.id = a.finding_id LEFT JOIN laya_decisions d ON d.id = a.decision_id
                             WHERE a.profile_id = %s {"AND a.read_at IS NULL" if unread else ""}
                             ORDER BY coalesce(a.peak_ts, a.ts_start, a.created_at) DESC, a.id DESC LIMIT %s""", (str(profile_id), limit))
             items = cur.fetchall()
@@ -742,7 +762,173 @@ def alert_rating(profile_id: UUID, alert_id: int, body: RatingIn):
                          (body.rating or None, alert_id, str(profile_id))).rowcount
     if not n:
         raise HTTPException(404, "alert not found")
+    laya.on_rating(alert_id, body.rating)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- investigations (specialist agents)
+
+def _alert(profile_id: UUID, alert_id: int) -> dict:
+    r = _rows("SELECT * FROM alerts WHERE id = %s AND profile_id = %s", (alert_id, str(profile_id)))
+    if not r:
+        raise HTTPException(404, "alert not found")
+    return r[0]
+
+
+@app.get("/api/profiles/{profile_id}/alerts/{alert_id}/investigation")
+def alert_investigation(profile_id: UUID, alert_id: int):
+    """The latest investigation of a change alert: evidence, each agent's interpretation, the lead's conclusion."""
+    a = _alert(profile_id, alert_id)
+    inv = investigate.latest(alert_id)
+    dec = _rows("SELECT id, source, mode, model, important, rules_important, score, reason, agents, latency_ms, error, created_at "
+                "FROM laya_decisions WHERE id = %s", (a["decision_id"],)) if a.get("decision_id") else []
+    return {"investigation": inv, "decision": dec[0] if dec else None, "llm": llm.describe(),
+            "agents": {r["id"]: r["name"] for r in agent_reg.all_agents()}}
+
+
+@app.post("/api/profiles/{profile_id}/alerts/{alert_id}/investigate")
+def alert_investigate(profile_id: UUID, alert_id: int):
+    """Run the specialist agents on a change alert now (with Laya's plan, or the rules' plan if Laya did not decide)."""
+    a = _alert(profile_id, alert_id)
+    if not a.get("finding_id"):
+        raise HTTPException(400, "only change alerts can be investigated")
+    if llm.get() is None:
+        raise HTTPException(503, "no hosted LLM is configured (GEMINI_API_KEY or ANTHROPIC_API_KEY)")
+    cur = investigate.latest(alert_id)
+    if cur and cur["status"] in ("queued", "running"):
+        if cur["status"] == "queued":
+            threading.Thread(target=lambda: _safe(investigate.run, cur["id"]), daemon=True).start()
+        return {"id": cur["id"], "status": "running"}
+    lead = _rows("SELECT * FROM findings WHERE id = %s", (a["finding_id"],))
+    if not lead:
+        raise HTTPException(404, "the change no longer exists")
+    dec = _rows("SELECT * FROM laya_decisions WHERE id = %s", (a["decision_id"],)) if a.get("decision_id") else []
+    ids = (a.get("context") or {}).get("findings") or [a["finding_id"]]
+    inv_id = investigate.queue(alert_id, dec[0] if dec else None, lead[0], ids, trigger="manual")
+    threading.Thread(target=lambda: _safe(investigate.run, inv_id), daemon=True).start()
+    return {"id": inv_id, "status": "running"}
+
+
+@app.get("/api/evidence/products")
+def evidence_products():
+    return {"items": evidence.catalogue()}
+
+
+# ---------------------------------------------------------------- agents
+
+class AgentIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    specialty: str = Field(min_length=20, max_length=1200)
+    focus: list[str] = Field(default_factory=list, max_length=12)
+    enabled: bool = True
+
+
+@app.get("/api/agents")
+def agents_list():
+    return {"items": agent_reg.all_agents(), "categories": catalog.CATEGORIES}
+
+
+@app.post("/api/agents")
+def agents_create(body: AgentIn):
+    try:
+        return agent_reg.save(None, body.name, body.specialty, body.focus, body.enabled)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.put("/api/agents/{agent_id}")
+def agents_update(agent_id: str, body: AgentIn):
+    if agent_reg.get(agent_id) is None:
+        raise HTTPException(404, "agent not found")
+    try:
+        return agent_reg.save(agent_id, body.name, body.specialty, body.focus, body.enabled)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.delete("/api/agents/{agent_id}")
+def agents_delete(agent_id: str):
+    try:
+        if not agent_reg.delete(agent_id):
+            raise HTTPException(404, "agent not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"deleted": True}
+
+
+# ---------------------------------------------------------------- Laya
+
+@app.get("/api/laya")
+def laya_status():
+    """Laya's server, mode, and how its decisions compare with the rules and with the labels."""
+    return {"status": laya.status(), "stats": laya.stats(), "system_prompt": laya.SYSTEM, "agent_p": config.LAYA_AGENT_P,
+            "heldout_rules": laya_label.heldout("valid"),
+            "investigations": _rows("""SELECT status, trigger, count(*) AS n FROM investigations
+                                       WHERE created_at > now() - interval '7 days' GROUP BY 1, 2"""),
+            "per_day": config.INVESTIGATIONS_PER_DAY, "auto": config.INVESTIGATE_AUTO, "relax": config.LAYA_RELAX}
+
+
+class ModeIn(BaseModel):
+    mode: Literal["rules", "shadow", "live"]
+
+
+@app.post("/api/laya/mode")
+def laya_mode(body: ModeIn):
+    return {"mode": laya.set_mode(body.mode)}
+
+
+@app.get("/api/laya/decisions")
+def laya_decisions(queue: bool = False, limit: int = Query(50, ge=1, le=200)):
+    """Recent decisions with their labels. queue=true: those without a colleague's label, disagreements first."""
+    rows = _rows(f"""SELECT d.id, d.profile_id, p.label AS profile_label, d.finding_id, f.title, f.detector, f.every_days, f.beyond,
+                            d.source, d.mode, d.model, d.important, d.rules_important, d.score, d.reason, d.agents, d.error,
+                            d.latency_ms, d.created_at,
+                            coalesce((SELECT jsonb_object_agg(l.labeler, jsonb_build_object('important', l.important,
+                                'agents', l.agents, 'reason', l.reason)) FROM laya_labels l WHERE l.decision_id = d.id), '{{}}') AS labels
+                     FROM laya_decisions d LEFT JOIN findings f ON f.id = d.finding_id LEFT JOIN profiles p ON p.id = d.profile_id
+                     {"WHERE NOT EXISTS (SELECT 1 FROM laya_labels l WHERE l.decision_id = d.id AND l.labeler = 'human')" if queue else ""}
+                     ORDER BY {"(d.important <> d.rules_important) DESC, " if queue else ""}d.id DESC LIMIT %s""", (limit,))
+    return {"items": rows}
+
+
+@app.get("/api/laya/decisions/{decision_id}")
+def laya_decision(decision_id: int):
+    r = _rows("SELECT * FROM laya_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    r[0]["labels"] = _rows("SELECT * FROM laya_labels WHERE decision_id = %s", (decision_id,))
+    return r[0]
+
+
+class LayaLabelIn(BaseModel):
+    important: bool
+    agents: list[dict] = Field(default_factory=list, max_length=3)
+    reason: str | None = Field(None, max_length=500)
+
+
+@app.post("/api/laya/decisions/{decision_id}/label")
+def laya_label_human(decision_id: int, body: LayaLabelIn):
+    """A colleague's label: the gold standard Laya is judged on and trained towards."""
+    if not _rows("SELECT 1 FROM laya_decisions WHERE id = %s", (decision_id,)):
+        raise HTTPException(404, "decision not found")
+    known = {a["id"] for a in agent_reg.all_agents()}
+    plan = [{"id": a.get("id"), "evidence": [e for e in a.get("evidence", []) if e in evidence.PRODUCTS][:4],
+             "question": str(a.get("question") or "")[:240]} for a in body.agents if a.get("id") in known]
+    laya.label(decision_id, "human", body.important, plan if body.important else [], body.reason)
+    return {"ok": True}
+
+
+@app.post("/api/laya/decisions/{decision_id}/retry")
+def laya_retry(decision_id: int):
+    """Ask Laya again on a stored card (to try a new model or prompt). Does not change the stored decision."""
+    r = _rows("SELECT card FROM laya_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    try:
+        got, raw, ms = laya.ask(r[0]["card"])
+    except Exception as e:
+        raise HTTPException(502, f"Laya: {type(e).__name__}: {str(e)[:200]}") from None
+    return {"answer": got, "raw": raw, "latency_ms": ms}
 
 
 @app.get("/api/profiles/{profile_id}/news")

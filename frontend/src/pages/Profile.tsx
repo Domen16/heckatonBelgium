@@ -5,7 +5,7 @@ import {
   api, type Backtest, type ChangePreview, type DetectorId, type ItemKind, type ItemState, type Op, type Option, type Profile,
   type ProfileIn, type ProfileItem, type Sensitivity, type SeriesLink, type Suggestion, type Watch,
 } from '../api'
-import { DETECTOR_LABEL, DETECTOR_TEXT, detectorIcon, Rarity } from '../components/Changes'
+import { DETECTOR_LABEL, DETECTOR_ORDER, DETECTOR_TEXT, detectorIcon, Rarity } from '../components/Changes'
 import { Card, ErrorNote } from '../components/ui'
 import { fmtDayTime, fmtNum } from '../format'
 import { usePoll } from '../hooks'
@@ -209,7 +209,6 @@ const SENSITIVITY: { key: Sensitivity; label: string; every: number }[] = [
   { key: 'normal', label: 'Normal', every: 30 },
   { key: 'more', label: 'More', every: 10 },
 ]
-const DETECTOR_ORDER: DetectorId[] = ['shift', 'record', 'trend', 'volatility', 'shape', 'decouple']
 
 function ChangesCard({ on, setOn, sens, setSens, muted, setMuted, series, maybe }: {
   on: boolean; setOn: (v: boolean) => void; sens: Sensitivity; setSens: (v: Sensitivity) => void

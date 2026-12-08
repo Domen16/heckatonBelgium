@@ -1,0 +1,76 @@
+{
+  "important": {
+    "type": "choice",
+    "instructions": "You triage change alerts for the colleague described at the top of the card. Should this change story be sent to them now?",
+    "criteria": {
+      "yes": "send it: rare, real and relevant to their work",
+      "no": "leave it out: routine, seasonal, a copy, or not their field"
+    }
+  },
+  "level": {
+    "type": "score",
+    "instructions": "How important is this change story for this colleague?",
+    "criteria": [
+      "routine, leave out",
+      "worth a look",
+      "important",
+      "urgent, act today"
+    ]
+  },
+  "agent_balancing": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Balancing analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_grid": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Grid, flows and outages analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_news": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? News and regulation analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_prices": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Day-ahead price analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_renewables": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Renewables and forecasting analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_reserves": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Reserves and ancillary services analyst",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  },
+  "agent_statistician": {
+    "type": "choice",
+    "instructions": "This change story will be investigated. Should this specialist look at it? Time-series statistician",
+    "criteria": {
+      "yes": "yes, their field explains or is affected by it",
+      "no": "no, not their field"
+    }
+  }
+}

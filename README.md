@@ -10,6 +10,7 @@ On top sits an AI layer (see [docs/AI-PLAN.md](docs/AI-PLAN.md)):
 - **Writer and verifier:** an LLM writes the briefing, and a verifier drops any sentence whose numbers do not match its sources.
 - **Chat:** a chat assistant answers questions with read-only tools and cites every figure.
 - **Local classifier:** a small model fine-tuned with LoRA on Claude's labels and colleagues' corrections tags news by importance and product. Training is in [training/](training/README.md).
+- **Laya:** [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya), a local decision model with heads fitted on Claude's and colleagues' labels, decides per colleague which change stories to send and which specialist agents look ([training/README.md](training/README.md#laya)).
 
 Without any API key the app still runs facts-only.
 
@@ -91,13 +92,15 @@ opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the ch
   - every outage now, coming up (30 days) or ended (14 days): unit, fuel, MW, planned or unplanned, start, end, stated reason
 - **News**: every collected news item, filterable by source and scope, with search, labels per item (importance and products), a "My focus" filter and "Ranked for me" (the last 14 days ranked for the profile, the same story in other languages shown once).
 - **Inbox** (`/inbox`): personal alerts, each with "why you see this" and Useful / Not for me:
-  - changes in the graphs the colleague follows (see `docs/NOTIFICATIONS.md`), with a chart, the rarity ("about 1 in 45 days"), what changed at the same time on connected graphs, power plants unavailable in those days, news from those days, and "Ask why", which hands the change to the chat agent;
+  - changes in the graphs the colleague follows (see `docs/NOTIFICATIONS.md`), with a chart, the rarity ("about 1 in 45 days"), what changed at the same time on connected graphs, power plants unavailable in those days, news from those days, the specialist agents' analysis (Laya's verdict, the lead's conclusion, each agent's findings and the evidence charts they read), and "Ask why", which hands the change to the chat agent;
   - graphs crossing the colleague's levels;
   - serious or critical events of the rules they follow;
   - news that fits their setup.
 - **My setup** (`/me`): edit everything the onboarding suggested, including how often to hear about changes (with a 30-day preview) and which detectors to use; see `docs/PERSONALISATION.md`.
 - **Admin** (`/admin`):
   - **Change detectors:** how notifications are decided, the live calibration check, every finding with its chart, and "Run now".
+  - **Laya:** rules / shadow / live, how Laya compares with the rules, Claude and colleagues, and the label queue (important or not, which agents should look).
+  - **Agents:** the built-in specialist agents and the ones colleagues add.
   - **News labels:** the label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
   - **Data sources:** collector job health, backfill progress, series catalogue (coverage, source, licence), news feed status, database stats.
 
@@ -144,21 +147,34 @@ Consecutive flagged intervals merge into one event with a start, end, peak and s
 | `fcr_price_jump` | BE FCR price ≥ k × median of the previous 30 days | 2.5× |
 | `forced_outage` | capacity unavailable in Belgium through unplanned outages ≥ X (needs `ENTSOE_TOKEN`) | 400 MW |
 
-## Change detectors (no AI)
+## Changes: statistics detect, Laya triages, agents explain
 
-Six detectors check every graph, the wind, solar and load forecast errors, and the price spreads between Belgium and
-its neighbours every 15 minutes:
-- level shift;
-- wider swings;
-- steady trend;
-- unusual daily pattern;
-- long-time high or low;
-- a broken link between two graphs that normally move together.
+**Detect (no AI).** Every 15 minutes, fifteen statistical techniques check about 100 graphs, the wind, solar and
+load forecast errors, the price spreads between Belgium and its neighbours, and one group of graphs per role:
+- level shift, lasting step (change point), steady trend (Theil–Sen, Mann–Kendall);
+- wider swings, daily cycle changed, different spread of values (Wasserstein), more extreme hours;
+- outside the usual range for the time of week, unusual daily pattern, long-time high or low;
+- persistence changed (autocorrelation);
+- a broken link between two graphs, a price apart from its fundamentals (regression), price coupling changed;
+- an unusual combination of a role's graphs (Mahalanobis).
 
 Each change is ranked against the graph's own last 13 months, so every finding carries one comparable number: "about
-1 in N days". A check on 180 days shows the detectors fire as often as that number promises, or less. Each profile
-chooses how rare a change must be to reach its inbox, and its thumbs tune that per graph. Why statistics rather than
-an LLM or the local model, and how routing, grouping and context work: `docs/NOTIFICATIONS.md`.
+1 in N days". A live check on 180 days shows how often each technique fires against that promise.
+
+**Triage (Laya).** Per colleague, the changes that pass their rarity setting are grouped into stories. Laya, a small
+local model, reads one card per story (the change, the colleague's role, graphs and thumbs, outages, news) and
+decides: is it important? which specialist agents should look? which statistics and plots does each one get? It runs
+in shadow mode by default: the rules decide and Laya's answers are stored and compared.
+
+**Explain (agents).** Seven built-in specialist agents, plus any a colleague adds in Admin → Agents, read the evidence
+Laya chose (ACF and PACF, MSTL decomposition, PELT change points, distributions, drivers, outages, news…), can ask for
+more, and interpret it with citations. A lead agent concludes: what happened, likely causes with a confidence, what
+is not explained, what to watch. Every number they write is checked against the evidence.
+
+**Learn.** Claude labels Laya's cards as a teacher; colleagues' labels (Admin → Laya) and thumbs on alerts make it
+personal. Laya's heads are fitted on those labels on the Mac (`training/README.md#laya`).
+
+Why it is built this way, every technique, the calibration table and the measurements: `docs/NOTIFICATIONS.md`.
 
 ## API
 
@@ -193,6 +209,13 @@ an LLM or the local model, and how routing, grouping and context work: `docs/NOT
 | `POST /api/findings/preview` | `{series, maybe, muted}` → how many change alerts each sensitivity would have sent in 30 days, with examples |
 | `POST /api/findings/scan` | run the detectors now, then route to every profile |
 | `GET /api/findings/calibration` | how often each detector fired over 180 days against what its rarity promises (cached 6 h) |
+| `GET /api/profiles/{id}/alerts/{alert_id}/investigation`, `POST …/investigate` | the agents' latest investigation of an alert (Laya's plan, agents, conclusion, evidence, checks); start a new one |
+| `GET /api/evidence/products` | the evidence products agents can get |
+| `GET`/`POST /api/agents`, `PUT`/`DELETE /api/agents/{id}` | specialist agents (built-in ones can be edited or switched off, not deleted) |
+| `GET /api/laya`, `POST /api/laya/mode` | Laya's status, statistics and system prompt; switch rules / shadow / live |
+| `GET /api/laya/decisions?queue=1`, `GET /api/laya/decisions/{id}` | decisions, with the label queue first; one with its card and raw answer |
+| `POST /api/laya/decisions/{id}/label`, `POST …/retry` | a colleague's label; ask Laya again |
+| `GET /api/ai/training-data?split=&task=news\|laya\|all` | training data for the local model |
 
 Timestamps are UTC (ISO 8601). Each observation is stamped with the start of its interval. The UI shows Brussels time.
 
@@ -220,6 +243,10 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `alerts` | the personal inbox; a change alert links to its finding and carries its context (grouped changes, same-time changes, news) |
 | `embeddings` | Gemini text embeddings of news, the options catalogue and profiles |
 | `series_links` | pairs of graphs that move together, recomputed daily |
+| `laya_decisions` | Laya's (or the rules') answer per story and profile: card, raw answer, important, score, agents and evidence, the rules' answer |
+| `laya_labels` | labels for those decisions from `claude`, `human` and `thumb` |
+| `agents` | specialist agents: name, specialty, categories, built in or added, on or off |
+| `investigations` | one agents' run per alert: evidence, each agent's findings, the lead's conclusion, sources, number checks |
 | `outages` | power plant outage reports (ENTSO-E A80): one row per report and generation unit, the newest revision kept. Plants only, no personal data. |
 
 Example query: the 20 most expensive quarter-hours of 2026.
@@ -249,6 +276,10 @@ ORDER BY value DESC LIMIT 20;
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | empty, `claude-opus-5-5` | chat and briefing alternative; also the teacher that labels news (`LABEL_MODEL`) |
 | `LLM_MAX_CALLS_PER_MIN`, `BRIEFING_LLM_PER_HOUR` | `10`, `6` | spending guards |
 | `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |
+| `LAYA_API`, `LAYA_URL`, `LAYA_MODEL`, `LAYA_MODE` | `laya`, `http://host.docker.internal:8765/v1`, `laya-fitted`, `shadow` | Laya's server (`training/laya/serve_laya.py`; `LAYA_API=openai` for a generative model); `rules`, `shadow` or `live` (also in Admin → Laya) |
+| `LAYA_AGENT_P` | `0.5` | how sure Laya must be to send a specialist |
+| `LAYA_TIMEOUT_S`, `LAYA_MAX_PER_RUN`, `LAYA_RELAX` | `90`, `20`, `3` | per call; calls per profile and run; how much less rare a story Laya may still see |
+| `INVESTIGATE_AUTO`, `INVESTIGATIONS_PER_DAY`, `AGENT_MAX_STEPS` | `1`, `10`, `3` | agents start on their own when Laya says important; cap per day; tool steps per agent |
 | `EMBED_MODEL`, `EMBED_PER_MIN` | `gemini-embedding-001`, `90` | embeddings for profiles and news (needs `GEMINI_API_KEY`); each text counts against the per-minute quota (free tier: 100) |
 | `ALERT_BACKFILL_DAYS`, `NEWS_ALERTS_PER_DAY`, `CHANGE_ALERTS_PER_DAY` | `3`, `8`, `6` | how far back a new inbox is filled; caps on news and change alerts per profile and day |
 
@@ -265,7 +296,7 @@ cd ../frontend && npm install && API_PROXY=http://localhost:8000 npm run dev
 
 ## Next steps (planned)
 
-1. Teacher labels with Claude, a gold set on Admin → News labels, and the first LoRA run (see `training/README.md`).
+1. Gold labels from colleagues on Admin → News labels and Admin → Laya (Claude's teacher labels are in), the first news LoRA run, and Laya in live mode once its fitted heads beat the rules on the gold set (see `training/README.md`).
 2. Delivery of the inbox to Teams or e-mail, and a weekly digest of the rarest changes per profile.
 3. Sources on market parties (consultation responses, press releases) for "I meet Company X" questions.
 4. Same-story grouping (done for the personal feed and alerts) also on the main News page.

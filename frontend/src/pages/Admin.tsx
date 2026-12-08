@@ -1,23 +1,25 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
-import { ArrowRight, BellRing, Database, Gauge, MessageSquareText, Play, Radar, Search, ShieldCheck, Tags } from 'lucide-react'
+import { ArrowRight, Bot, Database, Gauge, Microscope, Play, Radar, Search, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { api, type DetectorId, type Finding } from '../api'
-import { DETECTOR_LABEL, DETECTOR_TEXT, detectorIcon, FindingChartView, FindingSummary, rarityText } from '../components/Changes'
+import { DETECTOR_LABEL, DETECTOR_ORDER, DETECTOR_TEXT, detectorIcon, FindingChartView, FindingSummary, rarityText } from '../components/Changes'
 import { Badge, Card, ErrorNote } from '../components/ui'
 import { fmtAgo, fmtNum, fmtSpan } from '../format'
 import { useNow, usePoll } from '../hooks'
 
 const Review = lazy(() => import('./Review'))
 const Sources = lazy(() => import('./Sources'))
+const LayaAdmin = lazy(() => import('./LayaAdmin'))
+const AgentsAdmin = lazy(() => import('./AgentsAdmin'))
 
-const ORDER: DetectorId[] = ['shift', 'record', 'trend', 'volatility', 'shape', 'decouple']
+const ORDER: DetectorId[] = DETECTOR_ORDER
 
 function Pipeline({ signals }: { signals?: number }) {
   const steps = [
     { icon: <Database />, title: 'Collect', text: 'Elia, Energy-Charts, regelleistung.net and news feeds, every 1 to 30 minutes.' },
-    { icon: <Radar />, title: 'Detect', text: `Six detectors on ${signals ? `${signals} ` : ''}graphs, forecast errors and price spreads, every 15 minutes. Each change is measured against the graph's own last 13 months.` },
-    { icon: <BellRing />, title: 'Route', text: 'Per colleague: only graphs they follow, as rare as they asked for, tuned by their thumbs. Changes on one graph in the same days become one alert.' },
-    { icon: <MessageSquareText />, title: 'Explain', text: 'Each alert carries what changed at the same time on connected graphs and news from those days. “Ask why” hands it to the chat agent.' },
+    { icon: <Radar />, title: 'Detect', text: `Fifteen statistical techniques on ${signals ? `${signals} ` : ''}graphs, forecast errors, spreads and groups of graphs, every 15 minutes: shifts, steps, trends, cycles, distributions, tails, persistence, fundamentals. Each is calibrated on the graph's own last 13 months.` },
+    { icon: <Sparkles />, title: 'Triage (Laya)', text: 'Per colleague, the local model Laya reads a card of the change story and decides: important? which specialists? which statistics and plots for each? In shadow mode the rarity rules still decide.' },
+    { icon: <Microscope />, title: 'Investigate', text: 'The chosen specialist agents read their evidence (ACF, decomposition, change points, drivers, outages…), may ask for more, and interpret; a lead agent concludes, with every number checked.' },
   ]
   return (
     <div className="pipeline">
@@ -107,7 +109,7 @@ function Changes() {
       <div className="page-head">
         <div>
           <h1>Change detectors</h1>
-          <p>How the app decides what to notify. Statistics find the changes and measure how rare each one is; simple rules route them to the people who follow those graphs; language models only label news (the local classifier) and explain on request (the chat). No model decides on its own what reaches anyone, so every alert can be traced to a number and checked.</p>
+          <p>How the app decides what to notify. Statistics find the changes and measure how rare each one is. Laya, a small local model, triages each change story per colleague and picks the specialist agents and the evidence they get; the agents interpret, and a lead agent concludes. Every alert starts from a number that can be recomputed, and every number the agents write is checked against the evidence.</p>
         </div>
       </div>
       <Pipeline />
@@ -162,7 +164,7 @@ function Changes() {
             <button className="btn primary" onClick={run}><Play /> Run the detectors now</button>
             {scan && <p className="small muted">{scan}</p>}
           </Card>
-          <Card title="The six detectors">
+          <Card title={`The ${ORDER.length} techniques`}>
             <ul className="det-list">
               {ORDER.map((k) => {
                 const Icon = detectorIcon(k)
@@ -174,9 +176,9 @@ function Changes() {
           <Card title="Why not an LLM or Laya for detection?">
             <ul className="small tight">
               <li><b>Checkable.</b> “About 1 in 45 days” can be recomputed and backtested; a model's “this looks unusual” cannot.</li>
-              <li><b>Cheap and always on.</b> 52 graphs every 15 minutes run in about 6 seconds, with no quota and no cost per check.</li>
+              <li><b>Cheap and always on.</b> About 100 graphs every 15 minutes run in about 13 seconds, with no quota and no cost per check.</li>
               <li><b>No invented numbers.</b> Every figure in an alert comes from the database.</li>
-              <li><b>Models where they are good.</b> The local classifier (Laya) labels the news that alerts link to; the chat agent explains a change with sources when someone asks.</li>
+              <li><b>Models where they are good.</b> Laya judges what matters to whom and routes it; the agents interpret evidence that code computed; the chat explains on request.</li>
             </ul>
           </Card>
         </aside>
@@ -188,6 +190,8 @@ function Changes() {
 export default function Admin() {
   const tabs = [
     { to: 'changes', icon: <Radar />, label: 'Change detectors' },
+    { to: 'laya', icon: <Sparkles />, label: 'Laya' },
+    { to: 'agents', icon: <Bot />, label: 'Agents' },
     { to: 'labels', icon: <Tags />, label: 'News labels' },
     { to: 'sources', icon: <Database />, label: 'Data sources' },
   ]
@@ -196,16 +200,18 @@ export default function Admin() {
       <div className="admin-bar">
         <span className="eyebrow"><ShieldCheck /> Admin</span>
         <nav className="tabs" aria-label="Admin sections">
-          {tabs.map((t) => <NavLink key={t.to} to={t.to} className={({ isActive }) => `tab ${isActive ? 'on' : ''}`}>{t.icon}{t.label}</NavLink>)}
+          {tabs.map((t) => <NavLink key={t.to} to={`/admin/${t.to}`} className={({ isActive }) => `tab ${isActive ? 'on' : ''}`}>{t.icon}{t.label}</NavLink>)}
         </nav>
       </div>
       <Suspense fallback={<div className="thinking-line" style={{ padding: 40 }}><span className="spinner" /> Loading…</div>}>
         <Routes>
-          <Route index element={<Navigate to="changes" replace />} />
+          <Route index element={<Navigate to="/admin/changes" replace />} />
           <Route path="changes" element={<Changes />} />
+          <Route path="laya" element={<LayaAdmin />} />
+          <Route path="agents" element={<AgentsAdmin />} />
           <Route path="labels" element={<Review />} />
           <Route path="sources" element={<Sources />} />
-          <Route path="*" element={<Navigate to="changes" replace />} />
+          <Route path="*" element={<Navigate to="/admin/changes" replace />} />
         </Routes>
       </Suspense>
     </>

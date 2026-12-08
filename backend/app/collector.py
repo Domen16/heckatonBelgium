@@ -14,7 +14,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import anomalies, config, db
-from .ai import classifier, composer, detectors, embed, links, notify
+from .ai import agents, classifier, composer, detectors, embed, investigate, links, notify
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
 log = logging.getLogger("collector")
@@ -48,6 +48,7 @@ def main() -> None:
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
     db.open_pool()
     db.init_schema()
+    agents.seed()
     db.mark_interrupted()
     log.info("collector starting; backfill from %s, ENTSO-E %s, classifier %s", config.BACKFILL_START.date(),
              "enabled" if entsoe.enabled() else "disabled (no ENTSOE_TOKEN)",
@@ -87,6 +88,7 @@ def main() -> None:
     # Change detectors: what changed in each graph over the past days, calibrated on its own history (then routed per profile)
     add("detectors", detectors.run, minutes=15, first=100)
     add("alerts.personal", notify.run, minutes=3, first=120)
+    add("investigations", investigate.run_queued, minutes=2, first=150)   # specialist agents on new change alerts
     # Backfill (resumable; re-run every 6 h to retry failed chunks)
     if config.ENABLE_BACKFILL:
         add("backfill.elia", lambda: elia.backfill(stop), hours=6, first=30)

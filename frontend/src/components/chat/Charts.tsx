@@ -89,11 +89,12 @@ function Legend({ items }: { items: { label: string; color: string; kind?: 'line
 }
 
 /* ------------------------------------------------------------------ bar */
-function BarFig({ c }: { c: BarChartSpec }) {
+export function BarFig({ c, height = H }: { c: BarChartSpec; height?: number }) {
+  const H = height
   const [ref, w] = useWidth()
   const [tip, setTip] = useState<Tip>(null)
   const colors = c.series.map((_, i) => slotColor(i + 1))
-  const [lo, hi] = extent(c.series.flatMap((s) => s.v), true)
+  const [lo, hi] = extent([...c.series.flatMap((s) => s.v), ...(c.reference_lines ?? [])], true)
   const ticks = niceTicks(lo, hi, 4)
   const y = lin(ticks[0] ?? lo, ticks[ticks.length - 1] ?? hi, H - M.bottom, M.top)
   const n = c.categories.length
@@ -135,6 +136,9 @@ function BarFig({ c }: { c: BarChartSpec }) {
             </g>
           )
         })}
+        {(c.reference_lines ?? []).map((r) => (
+          <line key={r} x1={M.left} x2={w - M.right} y1={y(r)} y2={y(r)} stroke="var(--ink-2)" strokeDasharray="4 3" strokeWidth={1} />
+        ))}
         {allZero && <text x={(M.left + w - M.right) / 2} y={(M.top + H - M.bottom) / 2} textAnchor="middle" style={{ fill: 'var(--ink-2)', fontSize: 13 }}>
           {c.agg.startsWith('hours') ? `No ${c.agg} in this period` : 'All values are zero in this period'}</text>}
       </svg>

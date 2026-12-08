@@ -77,4 +77,20 @@ CLASSIFIER_BATCH = int(_env("CLASSIFIER_BATCH", "20"))
 # Teacher labels (python -m app.ai.label_claude). Uses ANTHROPIC_API_KEY.
 LABEL_MODEL = _env("LABEL_MODEL", "claude-opus-5-5")
 
+# Laya: the local triage model. It decides per colleague whether a change is important, which specialist agents look at
+# it, and which evidence each one gets. LAYA_API=laya: convaiinnovations/laya with heads fitted on our labels, served on
+# the Mac by training/laya/serve_laya.py. LAYA_API=openai: any OpenAI-compatible server with a generative model.
+LAYA_API = _env("LAYA_API", "laya")
+LAYA_URL = _env("LAYA_URL", "http://host.docker.internal:8765/v1" if LAYA_API == "laya" else CLASSIFIER_URL).rstrip("/")
+LAYA_MODEL = _env("LAYA_MODEL", "laya-fitted" if LAYA_API == "laya" else CLASSIFIER_MODEL)
+LAYA_AGENT_P = float(_env("LAYA_AGENT_P", "0.5"))  # LAYA_API=laya: a specialist is sent when Laya is at least this sure
+LAYA_MODE = _env("LAYA_MODE", "shadow")            # rules | shadow (rules decide, Laya is logged) | live (Laya decides)
+LAYA_TIMEOUT_S = int(_env("LAYA_TIMEOUT_S", "90"))
+LAYA_MAX_PER_RUN = int(_env("LAYA_MAX_PER_RUN", "20"))   # Laya calls per profile and run (the rest wait for the next run)
+LAYA_RELAX = float(_env("LAYA_RELAX", "3"))         # Laya also sees changes up to this many times less rare than the setting
+# Specialist agents (hosted LLM, LLM_PROVIDER) and the lead agent that concludes.
+INVESTIGATE_AUTO = _env("INVESTIGATE_AUTO", "1") == "1"
+INVESTIGATIONS_PER_DAY = int(_env("INVESTIGATIONS_PER_DAY", "10"))   # automatic ones; "Investigate" in the inbox always works
+AGENT_MAX_STEPS = int(_env("AGENT_MAX_STEPS", "3"))
+
 LOG_LEVEL = _env("LOG_LEVEL", "INFO")

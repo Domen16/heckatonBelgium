@@ -43,6 +43,16 @@ x-backend-env: &backend-env
   CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-llama3.1:latest}
   CLASSIFIER_RESPONSE_FORMAT: ${CLASSIFIER_RESPONSE_FORMAT:-json_schema}
   CLASSIFIER_BATCH: ${CLASSIFIER_BATCH:-20}
+  # Laya, the local triage model: convaiinnovations/laya with fitted heads, served on this Mac (training/laya/serve_laya.py).
+  LAYA_API: ${LAYA_API:-laya}
+  LAYA_URL: ${LAYA_URL:-http://host.docker.internal:8765/v1}
+  LAYA_MODEL: ${LAYA_MODEL:-laya-fitted}
+  LAYA_AGENT_P: ${LAYA_AGENT_P:-0.5}
+  LAYA_MODE: ${LAYA_MODE:-shadow}
+  LAYA_TIMEOUT_S: ${LAYA_TIMEOUT_S:-90}
+  LAYA_MAX_PER_RUN: ${LAYA_MAX_PER_RUN:-20}
+  INVESTIGATE_AUTO: ${INVESTIGATE_AUTO:-1}
+  INVESTIGATIONS_PER_DAY: ${INVESTIGATIONS_PER_DAY:-10}
 
 services:
   db:

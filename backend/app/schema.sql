@@ -318,3 +318,79 @@ CREATE TABLE IF NOT EXISTS outages (
 CREATE INDEX IF NOT EXISTS outages_zone_time_idx ON outages (zone, ts_start, ts_end);
 CREATE INDEX IF NOT EXISTS outages_end_idx ON outages (ts_end);
 CREATE INDEX IF NOT EXISTS outages_published_idx ON outages (published_at DESC);
+
+-- Laya (app/ai/laya.py): the local model that triages each change story for each colleague: is it important, which
+-- specialist agents should look at it, and which evidence (statistics and plots) each one gets.
+CREATE TABLE IF NOT EXISTS laya_decisions (
+    id              BIGSERIAL PRIMARY KEY,
+    profile_id      UUID REFERENCES profiles(id) ON DELETE CASCADE,
+    finding_id      BIGINT REFERENCES findings(id) ON DELETE CASCADE,   -- the story's lead change
+    findings        BIGINT[] NOT NULL,
+    card            TEXT NOT NULL,                   -- the template text Laya read
+    prompt_version  TEXT NOT NULL,
+    source          TEXT NOT NULL,                   -- laya | rules (Laya off, unreachable or unparseable)
+    model           TEXT,
+    mode            TEXT NOT NULL,                   -- rules | shadow | live | offline (built for labelling)
+    rules_important BOOLEAN NOT NULL,                -- what the rarity rules said
+    important       BOOLEAN NOT NULL,
+    score           SMALLINT,
+    reason          TEXT,
+    agents          JSONB NOT NULL DEFAULT '[]',     -- [{id, evidence: [product], question}]
+    raw             TEXT,
+    error           TEXT,
+    latency_ms      INT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS laya_decisions_profile_idx ON laya_decisions (profile_id, finding_id);
+CREATE INDEX IF NOT EXISTS laya_decisions_created_idx ON laya_decisions (created_at DESC);
+-- Labels that train Laya: Claude (teacher), colleagues on the admin page (human), and thumbs on alerts (thumb).
+CREATE TABLE IF NOT EXISTS laya_labels (
+    decision_id BIGINT NOT NULL REFERENCES laya_decisions(id) ON DELETE CASCADE,
+    labeler     TEXT NOT NULL,       -- claude | human | thumb
+    important   BOOLEAN NOT NULL,
+    score       SMALLINT,
+    agents      JSONB,               -- null: no opinion on routing (thumbs)
+    reason      TEXT,
+    model       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (decision_id, labeler)
+);
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS decision_id BIGINT REFERENCES laya_decisions(id) ON DELETE SET NULL;
+
+-- Specialist agents (app/ai/agents.py). Built-in ones are seeded; colleagues can add their own and switch any off.
+-- They differ only in name and specialty (their role prompt).
+CREATE TABLE IF NOT EXISTS agents (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    specialty  TEXT NOT NULL,
+    focus      TEXT[] NOT NULL DEFAULT '{}',   -- graph categories it covers (used when Laya is off)
+    builtin    BOOLEAN NOT NULL DEFAULT false,
+    enabled    BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- One investigation of an alert: the evidence Laya chose, each agent's interpretation, the lead agent's conclusion.
+CREATE TABLE IF NOT EXISTS investigations (
+    id          BIGSERIAL PRIMARY KEY,
+    alert_id    BIGINT REFERENCES alerts(id) ON DELETE CASCADE,
+    decision_id BIGINT REFERENCES laya_decisions(id) ON DELETE SET NULL,
+    finding_id  BIGINT REFERENCES findings(id) ON DELETE CASCADE,
+    target      JSONB NOT NULL,
+    plan        JSONB NOT NULL,                  -- [{id, evidence, question}]
+    status      TEXT NOT NULL DEFAULT 'queued',  -- queued | running | done | failed
+    trigger     TEXT NOT NULL DEFAULT 'auto',    -- auto | manual
+    evidence    JSONB,
+    agents      JSONB,
+    conclusion  JSONB,
+    sources     JSONB,
+    checks      JSONB,
+    provider    TEXT,
+    model       TEXT,
+    error       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS investigations_alert_idx ON investigations (alert_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS investigations_status_idx ON investigations (status, created_at);

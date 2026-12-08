@@ -26,6 +26,9 @@ export function prepare(md: string, charts: ChartSpec[]): string {
       .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, (_m, f: string) => `$$\n${f.trim()}\n$$`)
       .replace(/[ \t]+([.,;:!?])(?=\s|$)/g, '$1')
       .replace(/\[\[chart:(\d+)\]\]/g, (_m, n) => { placed.add(Number(n)); return `\n\n\`\`\`chart\n${n}\n\`\`\`\n\n` })
+      // "[1, 3]" or "[1, Change]" from a model: one marker per source number.
+      .replace(/\[(\d{1,3}(?:\s*[,;]\s*(?:\d{1,3}|[A-Za-z][A-Za-z ]*))+)\](?!\()/g, (_m, s: string) =>
+        s.split(/[,;]/).map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map((x) => `[${x}]`).join(''))
       .replace(/\[(\d{1,3})\](?!\()/g, '[$1](#cite-$1)')
       // Units written as maths ($MW$, $€/MWh$) read better as plain text.
       .replace(/\$\s*((?:k|M|G|T)?Wh?|€(?:\/[MGk]?Wh)?|EUR\/[MGk]?Wh|%|MW\/min)\s*\$/g, (_m, u) => u)

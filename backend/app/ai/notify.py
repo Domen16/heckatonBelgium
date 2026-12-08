@@ -16,6 +16,11 @@ profile when it concerns a graph the profile follows and is rarer than the profi
 alerts raise or lower the bar for that detector on that graph (and a little for the detector overall). Several changes
 on one graph in the same days become one alert. Each alert carries what else changed at the same time on connected
 graphs, and news from those days.
+
+Laya (app/ai/laya.py) then reads each new story with the colleague's card. It also sees stories up to LAYA_RELAX times
+less rare than the setting. In shadow mode (the default) the rules above still decide who is told and Laya's decision
+is stored beside them; in live mode Laya decides. Either way the decision names the specialist agents and evidence for
+the story's investigation (app/ai/investigate.py), queued when the alert is created.
 """
 from __future__ import annotations
 
@@ -28,7 +33,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .. import config, db, outages as plants
-from . import embed, newsmatch, profile as profiles, thresholds
+from . import embed, investigate, laya, newsmatch, profile as profiles, thresholds
 from .analysts import BXL
 from .taxonomy import IMPORTANCE
 
@@ -249,16 +254,28 @@ def _relevance(f: dict, follow: dict, maybe: dict, moves: dict, names: dict) -> 
     return None
 
 
-def _feedback(pid: str) -> tuple[dict, dict]:
+def _thumbs(pid: str) -> dict:
     rows = _rows("""SELECT f.detector, f.signal, count(*) FILTER (WHERE a.rating = 1) AS up,
                            count(*) FILTER (WHERE a.rating = -1) AS down
                     FROM alerts a JOIN findings f ON f.id = a.finding_id
                     WHERE a.profile_id = %s AND a.rating IS NOT NULL GROUP BY 1, 2""", (pid,))
-    sig = {(r["detector"], r["signal"]): r["down"] - r["up"] for r in rows}
+    return {(r["detector"], r["signal"]): (r["up"], r["down"]) for r in rows}
+
+
+def _feedback(pid: str, thumbs: dict | None = None) -> tuple[dict, dict]:
+    thumbs = _thumbs(pid) if thumbs is None else thumbs
+    sig = {k: down - up for k, (up, down) in thumbs.items()}
     det: dict[str, int] = {}
     for (d, _), v in sig.items():
         det[d] = det.get(d, 0) + v
     return sig, det
+
+
+def _thumb_card(f: dict, thumbs: dict) -> dict:
+    up, down = thumbs.get((f["detector"], f["signal"]), (0, 0))
+    du = sum(u for (d, _), (u, _) in thumbs.items() if d == f["detector"])
+    dd = sum(x for (d, _), (_, x) in thumbs.items() if d == f["detector"])
+    return {"up": up, "down": down, "det_up": du, "det_down": dd}
 
 
 def feedback_factor(f: dict, sig: dict, det: dict) -> float:
@@ -371,11 +388,14 @@ def run_changes(p: dict, now: datetime) -> int:
     muted = set(p.get("muted_detectors") or [])
     follow, maybe, moves = _follow_map(p)
     names = {r["id"]: r["name"] for r in _rows("SELECT id, name FROM series")}
-    fb_sig, fb_det = _feedback(pid)
+    thumbs = _thumbs(pid)
+    fb_sig, fb_det = _feedback(pid, thumbs)
+    run_mode = laya.mode()
+    relax = config.LAYA_RELAX if run_mode != "rules" and config.LAYA_URL else 1.0
     sent = _rows("SELECT count(*) AS n FROM alerts WHERE profile_id = %s AND kind = 'change' AND created_at > now() - interval '1 day'",
                  (pid,))[0]["n"]
     budget = config.CHANGE_ALERTS_PER_DAY * (config.ALERT_BACKFILL_DAYS if since is None else 1) - sent
-    passing = []
+    passing, rules_ok, cuts = [], {}, {}
     for f in rows:
         if f["detector"] in muted:
             continue
@@ -384,8 +404,9 @@ def run_changes(p: dict, now: datetime) -> int:
             continue
         fb = feedback_factor(f, fb_sig, fb_det)
         cut = base * rel[0] * fb
-        if f["every_days"] < cut:
+        if f["every_days"] < cut / relax:   # Laya also sees changes somewhat below the setting
             continue
+        rules_ok[f["id"]], cuts[f["id"]] = f["every_days"] >= cut, cut
         why = (f"{rel[1]}; your setting lets through changes rarer than about 1 in {int(round(cut))} days"
                + (" (3 times rarer for graphs you do not follow directly)" if rel[0] > 1 else ""))
         if fb > 1.05:
@@ -396,10 +417,11 @@ def run_changes(p: dict, now: datetime) -> int:
 
     recent = _rows("""SELECT id, finding_id, score, context, ts_start, ts_end FROM alerts WHERE profile_id = %s AND kind = 'change'
                       AND created_at > now() - interval '10 days'""", (pid,))
-    n = 0
+    n, laya_calls, to_investigate = 0, 0, []
     for story in _stories(passing):
         lead, _, why = max(story, key=_lead_key)
         ids = [f["id"] for f, _, _ in story]
+        rules_important = any(rules_ok.get(f["id"]) for f, _, _ in story)
         series = {i for f, _, _ in story for i in (f["series_id"], f["other_series"]) if i}
         t0 = _midnight(min(f["day_from"] for f, _, _ in story))
         t1 = _midnight(max(f["day_to"] for f, _, _ in story)) + timedelta(days=1)
@@ -429,22 +451,45 @@ def run_changes(p: dict, now: datetime) -> int:
                                         (Jsonb(ctx), t1, own["id"]))
                             own["context"] = ctx
                     continue
-                if budget <= 0:
+                if budget <= 0 or (run_mode == "rules" and not rules_important):
                     continue
+                prev = laya.recent(pid, lead["id"])
+                use_model = laya_calls < config.LAYA_MAX_PER_RUN
+                if prev is None and not use_model and not rules_important:
+                    continue   # a near miss, and Laya has had enough calls this run
                 ctx = context(lead, ids)
-                cur.execute("""INSERT INTO alerts (profile_id, kind, finding_id, title, detail, why, ts_start, ts_end, peak_ts, score, context)
-                               VALUES (%s, 'change', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                if prev is not None:
+                    dec = {**prev, "rules": None}
+                else:
+                    dec = laya.decide(p, [f for f, _, _ in story], lead, why, ctx, rules_important=rules_important,
+                                      run_mode=run_mode, feedback=_thumb_card(lead, thumbs), sent_today=sent,
+                                      cut=cuts.get(lead["id"], base), use_model=use_model)
+                    laya_calls += int(use_model and dec["source"] == "laya")
+                by_laya = run_mode == "live" and dec["source"] == "laya"
+                if not (dec["important"] if by_laya else rules_important):
+                    continue
+                if by_laya and dec.get("reason"):
+                    why = f"{why}. Laya: {dec['reason']}"
+                cur.execute("""INSERT INTO alerts (profile_id, kind, finding_id, title, detail, why, ts_start, ts_end, peak_ts, score,
+                                                   context, decision_id)
+                               VALUES (%s, 'change', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                                ON CONFLICT (profile_id, finding_id) WHERE finding_id IS NOT NULL DO NOTHING RETURNING id""",
                             (pid, lead["id"], lead["title"], lead["detail"], why, t0, t1, _day_end(lead["peak_day"]),
-                             lead["every_days"], Jsonb(ctx)))
+                             lead["every_days"], Jsonb(ctx), dec["id"]))
                 row = cur.fetchone()
                 if row:
                     n += 1
                     budget -= 1
+                    to_investigate.append((row[0], dec, lead, ids))
                     recent.append({"id": row[0], "finding_id": lead["id"], "score": lead["every_days"], "context": ctx,
                                    "ts_start": t0, "ts_end": t1})
     with db.pool.connection() as conn:
         conn.execute("UPDATE profiles SET findings_checked_to = %s WHERE id = %s", (newest, pid))
+    for alert_id, dec, lead, ids in to_investigate:   # after the alerts are committed
+        try:
+            investigate.queue(alert_id, dec, lead, ids)
+        except Exception:
+            log.exception("queueing the investigation of alert %s failed", alert_id)
     return n
 
 

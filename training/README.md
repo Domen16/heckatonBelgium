@@ -1,8 +1,12 @@
-# Training the local news classifier
+# Training the local model (news labels and Laya)
 
-Runs on the Mac (Apple Silicon), not in Docker: MLX needs the GPU. The app only talks to the result over HTTP.
+Runs on the Mac (Apple Silicon), not in Docker: both models need the GPU. The app only talks to them over HTTP.
 
-Claude labels news items (the teacher). Colleagues correct a sample on Admin → News labels, which gives the gold test set. A 4B model learns the labels with LoRA (the student). We then check it against the gold set and serve it locally.
+Two models, two jobs:
+- **News labels** (sections 0–6): importance and products of each news item. A LoRA adapter on a 4B model.
+- **Laya's triage** ([Laya](#laya) below): for a change story and a colleague, is it important and which specialist agents should look (`docs/NOTIFICATIONS.md`, sections 4 and 7). Laya is [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya), a decision model; we fit its heads on the labels, we do not fine-tune it.
+
+For news, Claude labels news items (the teacher). Colleagues correct a sample on Admin → News labels, which gives the gold test set. A 4B model learns the labels with LoRA (the student). We then check it against the gold set and serve it locally.
 
 ## 0. Setup (once)
 
@@ -23,7 +27,21 @@ docker compose exec api python -m app.ai.label_claude                # Batch API
 
 On the laptop without Docker, `ant auth login` also works: set `DATABASE_URL=postgresql://gridintel:<password>@localhost:5433/gridintel` and run the same module from `backend/`.
 
+**Laya's cards**, with the same key:
+
+```bash
+docker compose exec api python -m app.ai.laya_label --build 30 --dry-run   # store cards for 30 days of stories, show the cost
+docker compose exec api python -m app.ai.laya_label --build 30             # Claude answers each card (Batch API)
+```
+
+`--build` also stores cards for stories the rules did not send, so Laya learns what to leave out.
+
 ## 2. Gold labels (colleagues)
+
+**Laya:** Admin → Laya (`/admin/laya`). For each decision: important for this colleague or not, which agents should
+have looked, and why. Thumbs on alerts count as that colleague's label too. Colleagues' labels form `test_laya.jsonl`.
+
+**News:**
 
 Open http://localhost:8080/admin/labels (Admin → News labels) and label 150–200 items: 1–4 sets importance, Enter saves. Disagreements between the local model and Claude come first. These items form `test.jsonl`, and the model is never trained on them.
 
@@ -62,6 +80,9 @@ CLASSIFIER_URL=http://host.docker.internal:8088/v1
 CLASSIFIER_MODEL=default_model
 ```
 
+(A generative model can also triage: `LAYA_API=openai`, `LAYA_URL=http://host.docker.internal:8088/v1`,
+`LAYA_MODEL=default_model`, and `eval.py --task laya` scores it. The default is Laya, below.)
+
 Then run `docker compose up -d`. The collector labels new news every 5 minutes, and re-labels older items with the new model in small batches.
 
 ## 6. Learning from feedback (optional DPO round)
@@ -74,6 +95,38 @@ ADAPTER=adapters_dpo ./serve.sh
 ```
 
 Until there are enough pairs, retraining with `train.sh` already uses every correction, because human labels override Claude's.
+
+## Laya
+
+[convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya) (`pip install laya`) reads a state and answers
+typed questions with calibrated probabilities; it does not write text. Its default engine reads with a frozen
+Qwen3.5 0.8B (73,728-token context, so a whole card fits). `fit` learns one small head per question on the reader's
+features, keeps a head only if it beats the shipped model in 5-fold cross-validation, and calibrates on a held-out
+quarter. Nothing in the reader changes, so a fit takes minutes and the result is a few MB in `laya/policy/`.
+
+The card (`backend/app/ai/laya.py`) is the state. The questions (`laya/fit_laya.py`):
+
+| Question | Type | Label |
+|---|---|---|
+| `important` | yes / no | send this story to this colleague now? |
+| `level` | score, 4 steps | routine, worth a look, important, urgent (the label's 0–100 score, binned) |
+| `agent_<id>` | yes / no, one per specialist | should this specialist look? (only stories labelled important) |
+
+The reason and each specialist's question come from templates in the app, and the evidence from the technique.
+
+```bash
+./get_data.sh                                  # data/train.jsonl, valid.jsonl: the labelled cards
+cd laya
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once; also installs torch and transformers
+.venv/bin/python fit_laya.py --zero-shot       # the shipped model on the validation cards, nothing learned
+.venv/bin/python fit_laya.py                   # fit on train, save to policy/, score on valid
+.venv/bin/python serve_laya.py                 # 127.0.0.1:8765; the app's default LAYA_URL points here
+```
+
+Both write `results/laya-*.json`: accuracy, precision and recall of "important", how often it says yes, the agents'
+F1 on stories both call important, the score error and the seconds per card. Compare them with the rules on the same
+cards. The validation cards carry Claude's labels; colleagues' labels (`test_laya.jsonl`) are the real test once there
+are some. Keep Admin → Laya on "Shadow" until Laya beats the rules there, then switch it to "Live".
 
 ## Smoke test, 5 December 2026
 

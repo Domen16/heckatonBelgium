@@ -139,6 +139,8 @@ export type LineChartSpec = ChartBase & {
 }
 export type BarChartSpec = ChartBase & {
   kind: 'bar'; categories: string[]; agg: string; group_by: string; series: { id: string; label: string; v: (number | null)[] }[]
+  /** dashed horizontal lines, e.g. the 95% band of a partial autocorrelation */
+  reference_lines?: number[]
 }
 export type ScatterChartSpec = ChartBase & {
   kind: 'scatter'; count: number
@@ -309,13 +311,15 @@ export type Profile = {
 }
 export type ProfileIn = Omit<Profile, 'id' | 'unread' | 'created_at' | 'updated_at'> & { suggestion?: unknown }
 export type DetectorId = 'shift' | 'volatility' | 'trend' | 'shape' | 'record' | 'decouple'
+  | 'cycle' | 'step' | 'distribution' | 'band' | 'extremes' | 'persistence' | 'fundamentals' | 'convergence' | 'joint'
 /** A chart stored with a finding: daily or hourly values over time, or a pattern over the 24 hours. */
 export type FindingChart =
   | { type: 'time'; unit: string; lines: { label: string; t: number[]; v: number[]; dash?: boolean }[]
       ref: { value: number; label: string }[]; highlight: [number, number] }
   | { type: 'profile'; unit: string; lines: { label: string; v: (number | null)[]; lo?: (number | null)[]; hi?: (number | null)[] }[] }
+  | { type: 'bars'; unit: string; categories: string[]; series: { label: string; v: (number | null)[] }[] }
 export type Finding = {
-  id: number; detector: DetectorId; signal: string; signal_kind: 'series' | 'error' | 'spread' | 'pair'
+  id: number; detector: DetectorId; signal: string; signal_kind: 'series' | 'error' | 'spread' | 'pair' | 'model' | 'coupling' | 'pack'
   series_id: string; other_series: string | null; category: string | null; direction: number
   day_from: string; day_to: string; peak_day: string; value: number | null; baseline: number | null
   every_days: number; beyond: boolean; history_days: number; title: string; detail: string; chart: FindingChart | null
@@ -355,7 +359,69 @@ export type Alert = {
   detector?: DetectorId | null; direction?: number | null; signal_kind?: Finding['signal_kind'] | null; every_days?: number | null; beyond?: boolean | null
   history_days?: number | null; day_from?: string | null; day_to?: string | null; peak_day?: string | null
   chart?: FindingChart | null; context?: AlertContext | null; group?: FindingRef[]
+  decision?: LayaBrief | null
+  investigation?: { id: number; status: InvestigationStatus; headline: string | null } | null
 }
+/** One specialist agent in Laya's plan, with the evidence products it gets and Laya's question. */
+export type PlanItem = { id: string; evidence: string[]; question: string }
+export type LayaBrief = {
+  id: number; source: 'laya' | 'rules'; mode: 'rules' | 'shadow' | 'live' | 'offline'; model: string | null
+  important: boolean; rules_important: boolean; score: number | null; reason: string | null; agents: PlanItem[]
+  latency_ms?: number | null; error?: string | null; created_at?: string
+}
+export type InvestigationStatus = 'queued' | 'running' | 'done' | 'failed'
+export type EvidenceItem = {
+  key: string; product: string; series: string; title: string; text: string; numbers: Record<string, number | null>
+  charts: ChartSpec[]; cite: string; requested_by: string; error?: boolean
+}
+export type AgentRun = {
+  id: string; name: string; question: string | null; evidence: string[]; text: string; steps: ChatStep[]
+  model: string | null; ms: number; error: string | null
+}
+export type Conclusion = {
+  headline: string; what_happened: string; not_explained: string; disagreements: string; watch_next: string[]
+  confidence: 'low' | 'medium' | 'high'
+  causes: { cause: string; confidence: 'low' | 'medium' | 'high'; support: string; agents: string[] }[]
+}
+export type Investigation = {
+  id: number; alert_id: number; status: InvestigationStatus; trigger: 'auto' | 'manual'; plan: PlanItem[]
+  evidence: EvidenceItem[] | null; agents: AgentRun[] | null; conclusion: Conclusion | null; sources: ChatSource[] | null
+  checks: { ok: boolean; unverified_numbers: Record<string, string[]> } | null
+  provider: string | null; model: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null
+}
+export type InvestigationResp = { investigation: Investigation | null; decision: LayaBrief | null; llm: LlmInfo; agents: Record<string, string> }
+export type Agent = { id: string; name: string; specialty: string; focus: string[]; builtin: boolean; enabled: boolean; created_at: string; updated_at: string }
+export type AgentIn = { name: string; specialty: string; focus: string[]; enabled: boolean }
+export type LayaVs = { n: number; accuracy: number | null; precision: number | null; recall: number | null
+  said_important: number | null; gold_important: number | null; agents_f1: number | null }
+/** One who decided: a Laya model (by name) or "rules". vs: against each labeller's labels. */
+export type LayaWho = { who: string; n: number; important: number; agree_rules: number | null; last: string | null; vs: Record<string, LayaVs> }
+/** One typed question Laya answers (convaiinnovations/laya). */
+export type LayaQuestion = { type: 'choice' | 'score'; instructions: string; criteria: Record<string, string> | string[] }
+/** training/results/laya-*.json: the fitted Laya on the held-out cards. */
+export type LayaFit = { items: number; important_accuracy: number | null; important_precision: number | null; important_recall: number | null
+  said_important: number | null; gold_important: number | null; agents_f1: number | null
+  score_mae: number | null; median_seconds: number | null; model: string; device: string
+  fit?: { n_rows: number; n_fit: number; n_calibrate: number; serving: string[]; kept: string[]; seconds: number
+    heads: Record<string, { fitted: boolean; used_by_auto: boolean; cv_accuracy: number | null; engine_accuracy: number | null; examples: number }> } }
+export type LayaServer = { id: string; engine: string; questions: Record<string, LayaQuestion>; fitted_at: string | null; fit: LayaFit | null }
+export type LayaResp = {
+  status: { mode: 'rules' | 'shadow' | 'live'; api: 'laya' | 'openai'; url: string | null; model: string | null; reachable: boolean | null
+    prompt_version: string; server?: LayaServer | null }
+  stats: { decisions: number; models: LayaWho[]; labels: Record<string, number> }
+  heldout_rules: LayaVs; agent_p: number
+  system_prompt: string; investigations: { status: InvestigationStatus; trigger: string; n: number }[]
+  per_day: number; auto: boolean; relax: number
+}
+/** What serve_laya.py answers for one card (stored as the decision's raw answer). */
+export type LayaRaw = { model: string; important: boolean; p_important: number; level: number; level_name: string; score: number
+  agents: { id: string; p: number }[]; seconds: number }
+export type LayaLabel = { important: boolean; agents: PlanItem[] | null; reason: string | null }
+export type LayaDecisionRow = LayaBrief & {
+  profile_id: string | null; profile_label: string | null; finding_id: number; title: string | null; detector: DetectorId | null
+  every_days: number | null; beyond: boolean | null; labels: Partial<Record<'claude' | 'human' | 'thumb', LayaLabel>>
+}
+export type LayaDecisionFull = LayaBrief & { card: string; raw: string | null; prompt_version: string; labels: (LayaLabel & { labeler: string; model: string | null })[] }
 export type Sensitivity = 'rare' | 'normal' | 'more'
 export type FindingsResp = {
   items: Finding[]; counts: Record<string, { detector: string; n: number; n30: number; n90: number }>
@@ -464,6 +530,20 @@ export const api = {
   deleteConversation: (profileId: string, id: string) => send<{ deleted: string }>('DELETE', `/api/profiles/${profileId}/conversations/${id}`),
   outages: (p: { zone?: string; state?: OutageState; fuel?: string; kind?: 'planned' | 'forced'; q?: string }, signal?: AbortSignal) =>
     get<OutagesResp>('/api/outages', { zone: p.zone || undefined, state: p.state, fuel: p.fuel || undefined, kind: p.kind, q: p.q || undefined }, signal),
+  investigation: (profileId: string, alertId: number, signal?: AbortSignal) =>
+    get<InvestigationResp>(`/api/profiles/${profileId}/alerts/${alertId}/investigation`, {}, signal),
+  investigate: (profileId: string, alertId: number) => post<{ id: number; status: string }>(`/api/profiles/${profileId}/alerts/${alertId}/investigate`, {}),
+  evidenceProducts: (signal?: AbortSignal) => get<{ items: { id: string; title: string; text: string }[] }>('/api/evidence/products', {}, signal),
+  agents: (signal?: AbortSignal) => get<{ items: Agent[]; categories: string[] }>('/api/agents', {}, signal),
+  createAgent: (a: AgentIn) => post<Agent>('/api/agents', a),
+  updateAgent: (id: string, a: AgentIn) => send<Agent>('PUT', `/api/agents/${encodeURIComponent(id)}`, a),
+  deleteAgent: (id: string) => send<{ deleted: boolean }>('DELETE', `/api/agents/${encodeURIComponent(id)}`),
+  laya: (signal?: AbortSignal) => get<LayaResp>('/api/laya', {}, signal),
+  setLayaMode: (mode: 'rules' | 'shadow' | 'live') => post<{ mode: string }>('/api/laya/mode', { mode }),
+  layaDecisions: (queue: boolean, signal?: AbortSignal) => get<{ items: LayaDecisionRow[] }>('/api/laya/decisions', { queue: queue ? 'true' : undefined, limit: 60 }, signal),
+  layaDecision: (id: number, signal?: AbortSignal) => get<LayaDecisionFull>(`/api/laya/decisions/${id}`, {}, signal),
+  layaLabel: (id: number, body: { important: boolean; agents: PlanItem[]; reason: string | null }) => post<{ ok: boolean }>(`/api/laya/decisions/${id}/label`, body),
+  layaRetry: (id: number) => post<{ answer: { important: boolean; score: number; reason: string; agents: PlanItem[] }; raw: string; latency_ms: number }>(`/api/laya/decisions/${id}/retry`, {}),
   seriesLinks: (seriesId: string, signal?: AbortSignal) => get<{ series: string; links: SeriesLink[]; method: string }>(`/api/series/${encodeURIComponent(seriesId)}/links`, {}, signal),
 }
 

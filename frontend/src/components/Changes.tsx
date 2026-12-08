@@ -3,18 +3,23 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  Activity, ArrowDownToLine, ArrowUpFromLine, ChevronsDown, ChevronsUp, Clock3, Factory, Newspaper, Sparkles, TrendingDown, TrendingUp, Unlink,
-  type LucideIcon,
+  Activity, ArrowDownToLine, ArrowUpFromLine, ChartColumn, ChevronsDown, ChevronsUp, Clock3, Combine, Factory, Flame, Link2, MoveDownRight,
+  MoveUpRight, Newspaper, Repeat, Scale, Sparkles, TrendingDown, TrendingUp, Unlink, Waves, type LucideIcon,
 } from 'lucide-react'
-import type { Alert, DetectorId, Finding, FindingChart, FindingRef, ProfileChartSpec } from '../api'
+import type { Alert, BarChartSpec, DetectorId, Finding, FindingChart, FindingRef, ProfileChartSpec } from '../api'
 import { digitsFor, fmtDate, fmtDayTimeY, fmtNum } from '../format'
+import { useProfile } from '../profile'
 import { cssVar, slotColor, useThemeVersion } from '../theme'
-import { ProfileFig } from './chat/Charts'
+import Analysis from './Analysis'
+import { BarFig, ProfileFig } from './chat/Charts'
 import TimeChart from './TimeChart'
 
 export const DETECTOR_LABEL: Record<DetectorId, string> = {
   shift: 'Level shift', volatility: 'Wider swings', trend: 'Steady trend', shape: 'Unusual daily pattern',
   record: 'Long-time high or low', decouple: 'Usual link broke',
+  cycle: 'Daily cycle changed', step: 'Lasting step', distribution: 'Different spread of values', band: 'Outside the usual range',
+  extremes: 'More extreme hours', persistence: 'Persistence changed', fundamentals: 'Apart from fundamentals',
+  convergence: 'Price coupling changed', joint: 'Unusual combination',
 }
 
 export const DETECTOR_TEXT: Record<DetectorId, string> = {
@@ -24,7 +29,20 @@ export const DETECTOR_TEXT: Record<DetectorId, string> = {
   shape: "One day's pattern over the hours against the same kind of day in the 4 weeks before.",
   record: 'The highest or lowest hourly value in N days.',
   decouple: 'Two graphs that move together over 90 days stopped doing so over the last 3 days.',
+  cycle: "The swing between the average day's highest and lowest hour, last 7 days against the 4 weeks before.",
+  step: 'A step in the daily average that has held for 4 to 14 days (change-point test over 3 weeks).',
+  distribution: 'Hourly values of the last 7 days against the 4 weeks before (Wasserstein distance between distributions).',
+  band: 'One day against the same hours of the week over the 8 weeks before.',
+  extremes: 'Hours beyond the 2.5% tails of the year before, counted over the last 7 days.',
+  persistence: "How much an hour's deviation carries into the next (autocorrelation), last 7 days against the 4 weeks before.",
+  fundamentals: "A day-ahead price against what residual load and neighbours' nuclear and wind output explain (regression).",
+  convergence: 'Share of hours with the same day-ahead price in Belgium and a neighbour, last 7 days against the 4 weeks before.',
+  joint: "Several graphs of one field together on one day (Mahalanobis distance) against the 90 days before.",
 }
+
+/** Display order: the first six, then the newer techniques. */
+export const DETECTOR_ORDER: DetectorId[] = ['shift', 'record', 'trend', 'volatility', 'shape', 'decouple', 'step', 'band',
+  'distribution', 'extremes', 'cycle', 'persistence', 'fundamentals', 'convergence', 'joint']
 
 export function detectorIcon(d: DetectorId | null | undefined, direction = 1): LucideIcon {
   switch (d) {
@@ -34,6 +52,15 @@ export function detectorIcon(d: DetectorId | null | undefined, direction = 1): L
     case 'shape': return Clock3
     case 'record': return direction < 0 ? ChevronsDown : ChevronsUp
     case 'decouple': return Unlink
+    case 'cycle': return Repeat
+    case 'step': return direction < 0 ? MoveDownRight : MoveUpRight
+    case 'distribution': return ChartColumn
+    case 'band': return Waves
+    case 'extremes': return Flame
+    case 'persistence': return Link2
+    case 'fundamentals': return Scale
+    case 'convergence': return Combine
+    case 'joint': return Combine
     default: return Activity
   }
 }
@@ -79,6 +106,13 @@ export function FindingChartView({ chart, height = 190 }: { chart: FindingChart;
     }
     return <ProfileFig c={spec} height={height} />
   }
+  if (chart.type === 'bars') {
+    const spec: BarChartSpec = {
+      kind: 'bar', n: 0, title: chart.series.map((l) => l.label).join(' vs '), cite: '', window: ['', ''], unit: chart.unit,
+      agg: '', group_by: '', categories: chart.categories, series: chart.series.map((l, i) => ({ id: String(i), label: l.label, v: l.v })),
+    }
+    return <BarFig c={spec} height={height} />
+  }
   const lines = chart.lines.map((l, i) => ({
     id: String(i), label: l.label, dash: l.dash, color: l.dash ? cssVar('--ink-2') : slotColor(i + 1),
     data: { t: l.t, v: l.v, lo: null, hi: null, aggregated: false },
@@ -109,6 +143,7 @@ export function explorerFor(ids: (string | null | undefined)[], from?: string | 
 /** Chart, grouped changes, what changed at the same time, news, and actions. */
 export function ChangeDetails({ a }: { a: Alert }) {
   const nav = useNavigate()
+  const { id: profileId } = useProfile()
   const [all, setAll] = useState(false)
   const group = (a.group ?? []).filter((g) => g.id !== a.finding_id).sort((x, y) => y.every_days - x.every_days)
   const same = a.context?.same_time ?? []
@@ -142,6 +177,7 @@ export function ChangeDetails({ a }: { a: Alert }) {
           <Link className="small" to="/outages">All outages</Link>
         </div>
       )}
+      {profileId && <Analysis profileId={profileId} alert={a} />}
       {news.length > 0 && (
         <div className="change-sec">
           <h4>News from those days</h4>
