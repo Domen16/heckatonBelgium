@@ -3,8 +3,10 @@
   python -m agent graph build [--limit N] [--code-only]   build lines (code first, then the extractor)
   python -m agent graph summary                           counts, top bubbles, example lines
   python -m agent graph show NAME                         one bubble and all its lines
-  python -m agent graph clean [--dry-run]                 hide people, places and descriptions already in the
-                                                          graph (flags, liftable); queue publisher kind fixes
+  python -m agent graph clean [--dry-run]                 hide people, roles, e-mail addresses, web pages and
+                                                          descriptions already in the graph (flags, liftable);
+                                                          queue kind fixes (publishers that are not regulators)
+  python -m agent graph classify|check|wiki               ontology types, quality checks, wiki versions (kg.py)
 
 Pipeline per document chunk:
   1. code lines ($0): publisher -publishes-> document; document -about_product-> aFRR/mFRR/... when the text
@@ -30,17 +32,20 @@ from decimal import Decimal
 
 import litellm
 
+from common import ontology
+
 from . import citations, llm, quality, verify
 
-KINDS = ("regulator", "tso", "organisation", "product", "regulation")
+KINDS = ("regulator", "tso", "organisation", "product", "regulation", "place", "commodity", "technology", "project")
 # documents the graph is built from: regulators, EU bodies and industry associations (not trade press)
 PUBLISHERS = ("CREG", "ACER", "European Commission", "CWaPE", "EU DSO Entity", "Energy Storage Europe", "WindEurope", "smartEn", "Coreso")
-PREDICATES = ("decides_on", "approves", "consults_on", "fines", "applies_to", "concerns", "publishes", "mentions")
+PREDICATES = ("decides_on", "approves", "consults_on", "fines", "applies_to", "concerns", "publishes", "mentions",
+              *ontology.NEW_PREDICATES)        # supplies, located_in, invests_in, ... (migration 46)
 DATA_RULES = ("price_spike", "negative_price", "daily_move", "imbalance_extreme", "revision", "validation")
 SAFETY_USD = 0.02          # stop this far below the daily cap, so answers keep working
 
 PROMPT = """You extract a knowledge graph from ONE text about the energy market. Return JSON only:
-{"entities":[{"name":"...","kind":"regulator|tso|organisation|product|regulation|person"}],
+{"entities":[{"name":"...","kind":"regulator|tso|organisation|product|regulation|place|commodity|technology|project|person"}],
  "relations":[{"subject":"name","predicate":"...","object":"name","detail":"max 12 words or empty",
                "quote":"exact words","happened_on":"YYYY-MM-DD or null"}]}
 
@@ -48,8 +53,11 @@ Kinds: regulator = energy regulators and law makers (CREG, ACER, E-Control, Euro
 tso = grid operators (Elia, TenneT); organisation = a company, association or public body WITH A NAME
 (Fluxys Belgium, WindEurope, TED); product = balancing or market products (aFRR, mFRR, FCR, imbalance,
 day-ahead, intraday); regulation = a law, network code, guideline, methodology or decision WITH A TITLE OR
-NUMBER (Directive (EU) 2024/1711, Decision (B)658E/99, CACM); person = a named person or a job title
-(ministers, commissioners, directors): list them as person, they are never kept.
+NUMBER (Directive (EU) 2024/1711, Decision (B)658E/99, CACM, Cyber Resilience Act); place = a country, region or
+sea (Belgium, Flanders, North Sea); commodity = natural gas, LNG, hydrogen, copper, lithium ...; technology = HVDC,
+battery storage, heat pumps, offshore wind ...; project = a NAMED infrastructure project (Princess Elisabeth Island,
+Ventilus, Nautilus interconnector); person = a named person or a job title (ministers, commissioners, directors):
+list them as person, they are never kept.
 News sites and magazines that publish the text are organisations, never regulators.
 
 Predicates (subject -> object):
@@ -60,6 +68,15 @@ Predicates (subject -> object):
   applies_to   a regulation applies to an organisation or product
   concerns     a decision, report or regulation is about a product or organisation
   publishes    publishes a report, guidance or regulation
+  supplies / produces           a company supplies or produces a commodity, product or equipment
+  depends_on                    something depends on a commodity, technology, supplier or approval
+  located_in / operates_in      an organisation or project is in / active in a place or market
+  connected_to                  two grids, projects or countries are physically connected
+  invests_in / owns             an organisation invests in or owns a project or company (detail: amount)
+  regulated_by / affects        something is regulated by a regulator; a rule or event affects something
+  participates_in               an organisation takes part in a market, project or body
+  uses_technology               a project or organisation uses a technology
+  supported_by                  a project or rule is supported (funded, backed) by an organisation
   mentions     only if nothing more specific fits
 
 Rules:
@@ -67,7 +84,7 @@ Rules:
 - Subjects and objects must be NAMED things listed in "entities": an organisation, regulator, grid operator,
   product or regulation with a name. Never a description, activity, group or role ("reporting energy data",
   "market abuse", "market participants", "generators", "a balancing service provider", "consultation"),
-  never a place ("France"), never a person.
+  never a person. Places are fine as places ("France" in located_in / operates_in / connected_to).
 - Do NOT return "<publisher> publishes <this document>": that line is added automatically.
 - The quote comes from the TEXT, never from the PUBLISHER/TITLE lines.
 - quote: 6 to 30 words copied EXACTLY from the text (same words, same order) that prove the relation.
@@ -387,7 +404,10 @@ def clean(conn, dry_run: bool = False) -> int:
     a flag can be lifted), and queue a kind fix for publishers stored as regulators (a merge needs an approver,
     so it goes to the review queue). Code only, $0."""
     pubs = quality.publishers(conn)
-    rows = conn.execute("""SELECT e.id, e.name, e.kind FROM entities e
+    # a flag someone lifted stays lifted: the cleanup never flags that entity again by itself
+    rows = conn.execute("""SELECT e.id, e.name, e.kind,
+                                  EXISTS (SELECT 1 FROM entity_flags x WHERE x.entity_id = e.id AND x.lifted) AS lifted
+                           FROM entities e
                            WHERE e.kind NOT IN ('document', 'event') AND canonical_entity(e.id) = e.id
                              AND NOT EXISTS (SELECT 1 FROM flagged_entities f WHERE f.entity_id = e.id)
                            ORDER BY e.id""").fetchall()
@@ -395,17 +415,21 @@ def clean(conn, dry_run: bool = False) -> int:
     typed = dict(conn.execute("""SELECT entity_id, org_type FROM current_org_types
                                  WHERE org_type IN ('person_or_role', 'place')""").fetchall())
     flags, kind_fixes = [], []
-    for eid, name, kind in rows:
-        hit = quality.problem(name, kind, pubs)
-        if not hit and typed.get(eid) == "person_or_role":
+    for eid, name, kind, lifted in rows:
+        hit = None if lifted else quality.problem(name, kind, pubs)
+        if not hit and not lifted and typed.get(eid) == "person_or_role":
             hit = ("person_or_role", f"'{name}' is a person or a role (company typing), not an organisation")
-        if not hit and typed.get(eid) == "place":
-            hit = ("not_an_entity", f"'{name}' is a place (company typing), not an organisation")
+        if not hit and not lifted and typed.get(eid) == "place" and not ontology.place_of(name):
+            # a known country or region is kept; a 'place' that is not one (a stadium) is not an energy entity
+            hit = ("not_an_entity", f"'{name}' is a site (company typing), not a country, region or organisation")
         if hit:
             flags.append((eid, name, kind, *hit))
-        elif kind == "regulator" and quality.publisher_kind(name) != "regulator" and "_" not in name:
+        elif kind == "regulator" and "_" not in name:
             # ("REGULATOR_CREG" is CREG with its kind in the name: the resolver merges it, see resolver.key)
-            kind_fixes.append((eid, name, quality.publisher_kind(name)))
+            c = ontology.classify(name, kind, typed.get(eid))
+            if c.type not in ("regulator", "eu_institution", "government_body"):
+                kind_fixes.append((eid, name, "place" if c.family == "place" else
+                                   "tso" if c.type == "tso" else "organisation"))
 
     by: dict = {}
     for eid, name, kind, flag, reason in flags:
@@ -447,6 +471,14 @@ def main(argv: list[str]) -> int:
             return clean(conn, "--dry-run" in argv)
         if argv[:1] == ["show"] and len(argv) > 1:
             return show(conn, " ".join(argv[1:]))
+        from . import kg
+        if argv[:1] == ["classify"]:
+            return kg.classify(conn, "--dry-run" in argv)
+        if argv[:1] == ["check"]:
+            label = argv[argv.index("--label") + 1] if "--label" in argv else None
+            return kg.check(conn, label, "--no-save" not in argv)
+        if argv[:1] == ["wiki"]:
+            return kg.wiki_refresh(conn, "--dry-run" in argv)
     print(__doc__)
     return 2
 

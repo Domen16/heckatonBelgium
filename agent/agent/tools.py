@@ -369,6 +369,31 @@ def technology_signals(cur, a: dict):
     return cur
 
 
+def geopolitical_signals(cur, a: dict):
+    from . import geopolitics
+    """Verified geopolitical signals (events, measures, agreements, supply figures, risks), Belgium first."""
+    sql = """
+      WITH k AS (SELECT key FROM topics WHERE parent = 'geopolitics' AND (lower(key) = lower(%(t)s)
+                 OR lower(name) = lower(%(t)s) OR %(t)s ILIKE ANY (keywords)) LIMIT 1)
+      SELECT g.theme, g.theme_key, g.kind, g.title, trim_scale(g.value)::text AS value, g.unit,
+             g.event_date, g.date_precision,
+             g.regions, g.quote, g.chunk_id, g.source_id, g.publisher, g.document AS title_of_document, g.url,
+             g.published_at
+      FROM approved_geo_signals g
+      WHERE g.chunk_id IS NOT NULL
+        AND (lower(coalesce(%(t)s, 'all')) IN ('all', 'geopolitics', 'geopolitical') OR g.theme_key IN (SELECT key FROM k))
+        AND (%(r)s::text IS NULL OR upper(%(r)s) = ANY(g.regions))
+        AND (%(kd)s::text IS NULL OR g.kind = %(kd)s)
+      ORDER BY ('BE' = ANY(g.regions)) DESC, coalesce(g.published_at, g.learned_at) DESC, g.id LIMIT 15"""
+    args = {"t": geopolitics.alias(a.get("theme")) or "all", "r": a.get("country"), "kd": a.get("kind")}
+    cur.execute(sql, args)
+    # The model often guesses a kind or country too narrowly: when that finds nothing, the optional filters are
+    # dropped (the theme stays), so the answer rests on the theme's verified signals instead of "no data".
+    if cur.rowcount == 0 and (args["r"] or args["kd"]):
+        cur.execute(sql, {**args, "r": None, "kd": None})
+    return cur
+
+
 def consultations(cur, a: dict):
     """Public consultations (CREG, ACER) with status and deadline; open ones first, nearest deadline first."""
     status = (a.get("status") or "open").lower()
@@ -397,6 +422,7 @@ RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
            "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
            "outages_active": outages_active, "technology_signals": technology_signals,
+           "geopolitical_signals": geopolitical_signals,
            "consultations": consultations, "company_financials": company_financials,
            "generation_mix": generation_mix, "news_stories": news_stories}
 
@@ -563,6 +589,24 @@ SCHEMAS = [
             "kind": {"type": "string", "enum": ["milestone", "capacity", "cost", "policy", "innovation"]}},
             "required": ["technology"]}}},
     {"type": "function", "function": {
+        "name": "geopolitical_signals",
+        "description": ("Verified geopolitical developments that reach energy, from approved news and policy "
+                        "documents: events (attacks, sabotage, supply cuts), measures (sanctions, tariffs, export "
+                        "controls, emergency rules), agreements (energy deals between countries), supply figures "
+                        "(import shares, volumes, storage levels) and official risk warnings. Themes: gas supply and "
+                        "LNG, sanctions and trade, critical materials and supply chains, infrastructure security, "
+                        "wars and conflicts, energy security and EU policy. Each row has a ready [doc:ID] citation, "
+                        "the exact quote, the countries named (set by code) and a fixed note on why the theme "
+                        "matters to a TSO. Use for 'how does Russia / China / the war / sanctions affect ...', "
+                        "'any sabotage of subsea cables', 'geopolitical risks'."),
+        "parameters": {"type": "object", "properties": {
+            "theme": {"type": "string", "description": "gas supply, sanctions, supply chain, infrastructure security, "
+                                                       "conflict, energy security, or 'all'"},
+            "country": {"type": "string", "description": "optional: BE, NL, FR, DE, LU, GB, NO, EU, RU, UA, CN, US, "
+                                                         "QA or MIDEAST"},
+            "kind": {"type": "string", "enum": ["event", "measure", "agreement", "supply", "risk"]}},
+            "required": ["theme"]}}},
+    {"type": "function", "function": {
         "name": "consultations",
         "description": ("Public consultations of CREG (Belgium, titles in French) and ACER (EU): code, title, status "
                         "(open / closed), opening date, deadline, policy area, link. Open ones first, nearest "
@@ -689,6 +733,14 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
                                          + (f", project {r['project']}" if r.get("project") else "")
                                          + f": {r['title']}{val}{when}; regions {', '.join(r['regions']) or 'none'}. "
                                            f"Quote: {r['quote']}")]
+    if name == "geopolitical_signals":
+        from .geopolitics import WHY
+        val = f"; value {r['value']} {r['unit'] or ''}".rstrip() if r.get("value") is not None else ""
+        when = f"; date {r['event_date']} ({r['date_precision']})" if r.get("event_date") else ""
+        return [(f"doc:{r['chunk_id']}", f"{r['publisher']} '{r['title_of_document']}', published {r['published_at']}; "
+                                         f"{r['theme']} {r['kind']}: {r['title']}{val}{when}; countries "
+                                         f"{', '.join(r['regions']) or 'none'}. Quote: {r['quote']}. (Fixed note, "
+                                         f"not from the document: {WHY.get(r['theme_key'], '')})")]
     if name == "market_stats":
         day, ser, u = r["day_utc"], r["series"], r["unit"] or ""
         flags = "; ".join(f"{f['flag']} ({f['severity']}): {f['reason']}" for f in r.get("flags") or []) or "no flags"

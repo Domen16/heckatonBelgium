@@ -3,6 +3,7 @@ import { BookOpenText } from "lucide-react";
 import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import type { DigestSummary, Watch } from "@/lib/api/models";
 import { PageHeader } from "@/components/page-header";
+import { MadeBy } from "@/components/agents/made-by";
 import { Panel } from "@/components/panel";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorPanel } from "@/components/error-panel";
@@ -26,7 +27,12 @@ export default async function DigestsPage() {
     <>
       <PageHeader
         title="Digests"
-        description="One-page briefings per watch. A model writes them; code picks the evidence, and every sentence is checked."
+        description={
+          <>
+            One-page briefings per watch. A model writes them; code picks the evidence, and every sentence is checked.
+            <MadeBy agents={["digest", "verifier"]} linkable={can(me, "manage_users")} className="mt-2" />
+          </>
+        }
       />
 
       {canWrite && (

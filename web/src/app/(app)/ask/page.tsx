@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Lock } from "lucide-react";
 import { getMe, can } from "@/lib/api/server";
 import { PageHeader } from "@/components/page-header";
+import { MadeBy } from "@/components/agents/made-by";
 import { AskClient } from "./ask-client";
 import { EmptyState } from "@/components/empty-state";
 
@@ -16,7 +17,12 @@ export default async function AskPage({ searchParams }: PageProps<"/ask">) {
     <>
       <PageHeader
         title="Ask"
-        description="Questions are answered only from approved sources. Every sentence is checked twice: by code (citations and numbers) and by a second model (meaning)."
+        description={
+          <>
+            Questions are answered only from approved sources. Every sentence is checked twice: by code (citations and numbers) and by a second model (meaning).
+            <MadeBy agents={["ask", "verifier"]} linkable={can(me, "manage_users")} className="mt-2" />
+          </>
+        }
       />
       {can(me, "ask") ? (
         <AskClient initialQuestion={initial} />

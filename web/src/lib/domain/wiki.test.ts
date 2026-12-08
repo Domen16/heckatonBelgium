@@ -80,6 +80,9 @@ describe("buildLead", () => {
   });
   it("says so when there is nothing verified", () => {
     expect(buildLead(detail([]), 0)).toMatch(/No verified fact about it yet\.$/);
+    // the ontology type wins over the stored kind; a country is not "in" itself
+    expect(buildLead({ ...detail([]), name: "Belgium", country: "BE" }, 0, "Country")).toMatch(/^Belgium is a country tracked/);
+    expect(buildLead(detail([]), 0, "Media or publication platform")).toMatch(/ is a media or publication platform/);
   });
 });
 

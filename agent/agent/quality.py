@@ -1,11 +1,13 @@
 """What may be a bubble in the knowledge graph. Code only ($0), shared by the extractor (checked before a
 line is stored) and by `python -m agent graph clean` (for bubbles already in the graph).
 
-A bubble is a NAMED organisation, regulator, grid operator, product or rule. Not:
+A bubble is a NAMED organisation, regulator, grid operator, product, rule, place, commodity, technology or project.
+Places ("France", "Flanders", "North Sea") are KEPT since ontology v1 (2026-12-08): they matter for geopolitics and
+grid planning, and common/ontology.py types them as country or region. Not a bubble:
   - a person or a job title ("Valérie Vandegaart", "Commissioner Jørgensen", "managing director of ...")
-  - a place ("France", "Poland")
-  - a description or a role ("market participants", "consultation publique", "data centres")
+  - a description or a role ("market participants", "consultation publique", "data centres", "Gas/H2 DSOs")
   - a rule without a name ("Consultation", "Politique en matière de vie privée": a privacy page)
+  - an e-mail address, a link or a page of a website (cookies, privacy, legal notice)
   - a value ("€150,000", "8 countries": see resolver.is_value)
 And a publisher is a regulator only if it is one: the trade press and TED publish, they do not regulate.
 """
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from common import ontology
 from common.names import norm
 
 # energy regulators and the public authorities that make energy law (normalised names)
@@ -73,11 +76,17 @@ def names_a_rule(name: str) -> bool:
     return (any(ch.isdigit() for ch in name)
             or any(sum(c.isupper() for c in t) >= 2 for t in toks)          # CACM, REMIT, RfG
             or any(t[:1].isupper() for t in toks[1:])
-            or bool(EU_INSTRUMENT.search(name)))
+            or bool(EU_INSTRUMENT.search(name)) or bool(NAMED_INSTRUMENT.match(name.strip())))
 
 
 # EU instruments usually written in lower case: "network code on demand response", "framework guideline on ..."
 EU_INSTRUMENT = re.compile(r"\b(?:network code|framework guideline)\b(?!s)", re.I)
+# A named instrument without a number, in any case: two or more words, then what it is ("cyber resilience act",
+# "electricity market design reform", "Grid Action Plan"). One word before is too vague ("governance framework").
+NAMED_INSTRUMENT = re.compile(
+    r"^(?:[\w'’-]+\s+){2,9}(?:act|directive|regulation|code|guideline|methodology|package|strategy|action plan|plan|"
+    r"reform|mechanism|roadmap|pact|deal|initiative|programme|program)(?:\s+(?:for|on|of|in)(?:\s+[\w'’-]+){1,4})?$",
+    re.I)
 
 
 def problem(name: str, kind: str, publishers: frozenset[str] = frozenset()) -> tuple[str, str] | None:
@@ -92,15 +101,19 @@ def problem(name: str, kind: str, publishers: frozenset[str] = frozenset()) -> t
         return "not_an_entity", f"'{n}' is a value (amount, date or count), not a thing"
     if TITLE.search(n) or (kind in ("organisation", "regulator", "tso") and looks_like_person(n)):
         return "person_or_role", f"'{n}' is a person or a job title, not an organisation; companies and public bodies only"
-    if norm(n) in PLACES:
-        return "not_an_entity", f"'{n}' is a place, not an organisation"
-    if kind == "product":
+    junk = ontology.not_an_entity(n)
+    if junk:
+        return "not_an_entity", junk
+    if ontology.place_of(n):
+        return None                     # a country or a region: kept, typed by the ontology
+    if kind in ("product", "place", "commodity", "technology"):
         return None
     if norm(n) in GENERIC:
         return "not_an_entity", f"'{n}' is a general word, not a named thing"
     # lower case: a description or a role; but "arrêté royal du 28 avril 2021", "prd2773" and
     # "network code on demand response" are specific rules (a number, or an EU instrument)
-    specific_rule = kind == "regulation" and (any(ch.isdigit() for ch in n) or bool(EU_INSTRUMENT.search(n)))
+    specific_rule = kind == "regulation" and (any(ch.isdigit() for ch in n) or bool(EU_INSTRUMENT.search(n))
+                                              or bool(NAMED_INSTRUMENT.match(n)))
     if n[:1].islower() and norm(n) not in publishers and not specific_rule:
         return "not_an_entity", f"'{n}' is a description or a role, not a named thing"
     if kind == "regulation" and not names_a_rule(n):

@@ -411,6 +411,16 @@ First build (5 Dec), over 102 CREG and ACER document parts, cost $0.048:
 - Visible now: 170 lines between 100 bubbles.
 - Example: E-Control → fines → managing director of a balancing service provider, quoting "E-Control, has fined the managing director of a balancing service provider (BSP) €150,000" [ACER, published 13 Nov 2026, link].
 
+## Knowledge graph ontology, entity wiki, graph quality (2026-12-08)
+
+Typed entities (25 types: companies, TSOs, regulators, countries and regions in EN/FR/NL/DE, commodities,
+technologies, projects, regulations, documents, events …) with canonical ids (`country:BE`, `org:elia`,
+`regulation:2019/943`), 14 relation types with a verification status (confirmed / verified / inferred) and sources on
+every line, a wiki page per entity (`GET /kg/entity/{id}`, `/wiki/{id}`), subgraph exploration with filters
+(`GET /kg/subgraph`, Knowledge Graph → Explore) and deterministic quality runs (`GET /kg/quality`, Knowledge Graph →
+Quality). Merges and retyping still need an approver. Full description, commands, the review list and limits:
+[docs/knowledge-graph.md](docs/knowledge-graph.md).
+
 ## Resolver agent: one thing, one bubble (Domen, 2026-12-05)
 
 `agent/agent/resolver.py`, migration `19_resolver.sql`. It compares every pair of visible bubbles.
@@ -969,16 +979,16 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Market Intelligence | Markets agent (Elia data; World Bank monthly prices) | built |
 | Regulatory | Topics agent (deadlines, consultations, decisions) | built |
 | Competitor / Company | Companies agent (positions, stance changes) | built |
-| Infrastructure & procurement | TED agent | built; waits for approval of source 42 |
+| Infrastructure & procurement | TED agent | built; source 42 approved |
 | Validation | verifier (gpt-5-mini) + code checks (citations, extremes, numbers) | built |
 | Knowledge Graph | graph + resolver | built |
-| Reporting | briefer (digests) + intel cards | built |
-| Energy: outages | Outages agent (Elia ods202/ods203; ENTSO-E slot) | built; waits for approval of source 46 |
-| Energy: generation mix | Grid mix agent (ENTSO-E A75 per fuel; shares, low-carbon, residual load) | built (2026-12-07); waits for approval of source 76 |
-| Demand | Grid mix agent (ENTSO-E A65 actual load and day-ahead forecast; peak, forecast error) | built (2026-12-07); waits for approval of source 76 |
+| Reporting & Recommendation | Reporting agent: numbered weekly / monthly editions from verified cards and Strategic Impact items, recommendation register with status history, blind spots, Markdown export (`docs/reporting.md`); plus the briefer (digests) | built (2026-12-08); $0 |
+| Energy: outages | Outages agent (Elia ods202/ods203; ENTSO-E slot) | built; source 46 approved |
+| Energy: generation mix | Grid mix agent (ENTSO-E A75 per fuel; shares, low-carbon, residual load) | built (2026-12-07); source 76 approved (2026-12-08) |
+| Demand | Grid mix agent (ENTSO-E A65 actual load and day-ahead forecast; peak, forecast error) | built (2026-12-07); source 76 approved (2026-12-08) |
 | Technology (storage, hydrogen, HVDC) | Technology agent (7 technologies as topics; verified signals from news and regulator documents) | built (2026-12-07) |
-| Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source is proposed |
-| Geopolitical | needs approved news / policy sources | future |
+| Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source (72, Elia investor newsroom) approved (2026-12-08) |
+| Geopolitical | Geopolitical agent (6 themes as topics: gas supply, sanctions and trade, critical materials, infrastructure security, conflicts, EU energy security; verified events, measures, agreements, supply figures and risks) | built (2026-12-08); coverage grows with dedicated policy / geopolitics sources |
 | News | News agent (stories, rule-based ranking for Elia with reasons, verified one-line briefs) | built (2026-12-07) |
 | Business impact & risk | Strategic Impact Intelligence (business areas, cross-source patterns, risks / opportunities, checked recommendations, executive briefing; `docs/strategic-impact.md`) | built (2026-12-08) |
 
@@ -1070,6 +1080,91 @@ docker compose run --rm agent technology run                     # classify ($0)
 docker compose run --rm agent technology overview
 docker compose run --rm agent technology list hydrogen --region BE
 docker compose run --rm --entrypoint python agent -m agent.selftest_technology   # 47 checks, $0
+```
+
+## Reporting & Recommendation agent: the weekly report and what was done with each recommendation (Domen, 2026-12-08)
+
+Migration `48_reports.sql`, `agent/agent/report.py`, `api/api/report_routes.py`, web **Research → Reports**. Step 7 of
+`scripts\run_daily.ps1` (`report build --period week --if-due`). No model, $0. Details: `docs/reporting.md`.
+
+- **Editions** (`reports`, append-only): per area the period's verified cards (best first, with sources), top
+  developments, what is coming up in the next 30 days, the latest Strategic Impact risks and opportunities, the
+  recommendations, and blind spots (failing / stale / proposed sources, empty areas). JSON for the app, Markdown to
+  export or send (`report send --to ana --channel teams`).
+- **Recommendation register**: each checked Strategic Impact action gets a stable key; people mark it accepted, in
+  progress, done or dismissed (a reason is required), append-only with who and when. An action the latest run no
+  longer holds shows as "no longer supported", never deleted.
+- **Connected**: the Strategic impact header links to the report, and its suggestions carry their status badge.
+  The register is synced every day in step 7, and the Agents page lists the agent.
+- **First edition (8 Dec)**: 313 verified cards in 8 areas, 12 dates coming up, 3 risks, 3 opportunities,
+  20 recommendations, 13 blind spots. Self-test 18/18; API smoke 71/71.
+
+## Geopolitical agent: world events that reach the grid (Domen, 2026-12-08)
+
+Migration `45_geopolitics.sql`, `agent/agent/geopolitics.py`. Step 1e2 of `scripts\run_daily.ps1` (`geopolitics run`).
+Built on the Technology agent's machinery (same template stripping, number / date / quote checks, verifier).
+
+- **Themes are topics** under a new parent `geopolitics`: `gas_supply` (Russian gas phase-out, LNG, pipelines, storage
+  levels), `sanctions_trade` (sanctions packages, trade tariffs, CBAM, export controls), `supply_chain` (critical raw
+  materials, rare earths, dependence on China, equipment shortages), `infrastructure_security` (sabotage, subsea
+  cables, cyber attacks, hybrid threats), `conflict` (Ukraine, Middle East, Red Sea, Hormuz), `energy_security`
+  (security of supply, REPowerEU, North Sea and UK/Norway cooperation). Rules place documents ($0), EN/FR/DE/NL words.
+  Ambiguous words are left out on purpose: plain "tariff" (CREG network tariffs), French "sanction" (a fine),
+  "price cap", "stockage de gaz" (domestic tariff decisions) and plain "supply chain".
+- **Today's rules decide what is read.** `document_topics` is append-only, so a row placed by an older keyword list
+  stays; `signals` re-applies the current rules ($0) and pays only for documents they still place.
+- **Signals** (`geo_signals`, append-only): gpt-5-nano reads each theme document once and proposes up to 4:
+  `event` (attack, sabotage, supply cut), `measure` (sanction, tariff, ban, emergency rule), `agreement` (deal between
+  countries / the EU), `supply` (import share, volume, storage level), `risk` (an official warning). Code checks:
+  quote in the text; numbers in the title are in the quote; value and date written in the quote (else dropped, never
+  converted); theme named in the quote or title; the quote or title touches energy (`ENERGY_TERMS`). Then gpt-5-mini
+  checks the meaning. The model is told never to name people.
+- **Countries are set by code** from the quote and title: BE, NL, FR, DE, LU, GB, EU (Technology agent's list) plus the
+  outside actors NO, RU, UA, CN, US (as a word, so "us" is not the US), QA, MIDEAST.
+- **Why it matters to a TSO** is one fixed sentence per theme (`WHY`), shown next to the signals and labelled as a fixed
+  note, never a model's reading of an event.
+- **Severity (code)**: major = an infrastructure-security event naming Belgium; notable = names Belgium, or an event /
+  measure about the EU or a neighbour, or an infrastructure-security event / risk in Europe; else info.
+- **Alerts**: `geo_signal` (documents of the last 30 days). Watch template `geopolitics`; watches can follow
+  `topic_keys` such as `gas_supply`.
+- **Show and ask**:
+  - Geopolitics tab in `/intel/cards` (each card carries `ref.why_it_matters`), also part of the Summary.
+  - `GET /geopolitics` (per theme: documents, signals, signals about BE, latest, why).
+  - `GET /geopolitics/signals?theme=LNG&region=RU&kind=measure&since=` (everyday words work: LNG, sanctions,
+    tariffs, rare earths, sabotage, cyber, Ukraine, Red Sea, REPowerEU). Each row has its severity.
+  - Document wiki pages list the document's geopolitical signals.
+  - Ask route `geopolitics` with the tool `geopolitical_signals` (cites `[doc:ID]`). When the model's optional
+    kind / country filter finds nothing, the tool drops those filters and keeps the theme.
+  - Web: Areas > Geopolitics (`/areas/geopolitics`): themes with bars, the fixed note, kind and country filters.
+    The Agents page shows it as "Geopolitical agent".
+- **First run (8 Dec)**: 23 documents placed by the rules and read. 71 signals proposed, 43 refused by code (22 no
+  energy link, 10 quote not in the text, 7 theme not named, 2 bad, 2 duplicates), 2 refused by the verifier,
+  26 visible. Cost $0.014, about $0.0006 per document.
+- **Sources (8 Dec)**: besides the energy trade news, regulators and the EC, three feeds for this agent, checked by the
+  Onboarding agent and approved by Domen (`scripts/propose_geopolitics_sources.sql`): LNG Prime (78, LNG supply and
+  shipping), Industrial Cyber (79, grid / OT cybersecurity), OilPrice.com (80, energy geopolitics). Checked and not
+  taken: Council of the EU and MINING.COM (403), Offshore Energy (429), ENTSOG (feed lists static pages), NATO / ENISA /
+  IEA / EEAS / Energy Community (no working feed), The Record, Carbon Brief, Bruegel (off-subject).
+- **v2 (8 Dec, with the new feeds)**: 51 documents read, 156 proposed, 102 refused by code (46 no energy link or LNG
+  as a ship fuel, 25 theme not named, 23 quote not in the text, 8 bad), 9 by the verifier, 45 visible (21 gas supply,
+  including the 8 Dec Hormuz strike on a Qatari LNG carrier). $0.029.
+- **v3 code checks (8 Dec, after review)**: infrastructure security must name energy infrastructure (grid, cable,
+  pipeline, substation, control systems ...); a `supply` figure needs a number in the quote (a year alone is not one)
+  and may not be a forecast or opinion; page breadcrumbs and reporting-indicator definitions are refused. `recheck`
+  applies them to visible signals at $0: a failing signal is superseded by a correction row in the same reading
+  (append-only). 11 of 45 superseded (6 about the LG Energy Solution cyber attack on a battery maker, 3 indicator
+  definitions from one consultation, 2 supply items without a figure): **34 visible**. Runs in the daily step.
+- **Limits**:
+  - Critical materials and sanctions still have few sources: no working feed from the Council, IEA or a minerals site.
+  - gpt-5-nano picks different signals from run to run (conflict had 5 signals in v1, 2 in v2).
+  - `kind` is the model's label and is not verified (the fact is). An analyst's forecast can pass as `supply`.
+
+```powershell
+docker compose run --rm agent geopolitics run                      # classify ($0) + signals; --no-llm = rules only
+docker compose run --rm agent geopolitics overview
+docker compose run --rm agent geopolitics list gas_supply --region RU
+docker compose run --rm agent geopolitics recheck                  # today's code checks on visible signals, $0
+docker compose run --rm --entrypoint python agent -m agent.selftest_geopolitics   # 51 checks, $0
 ```
 
 ## News agent: the week's top stories for Elia (Domen, 2026-12-07)
@@ -1398,6 +1493,7 @@ Rule: every number comes from a real, verifiable publisher; each value keeps the
      positions. A per-chunk pass would have been 391 calls.
   3. other organisations acting in the text: the existing mention path (code picks sentences; $0 where none).
 - `python -m agent.selftest_matrix`: respondent parser and merge rules (15 cases), $0.
+
 
 ## Strategic Impact Intelligence (Domen, 2026-12-08)
 

@@ -15,6 +15,10 @@
 #   1e technology Technology agent: technology topics per document (rules, $0); each new technology
 #               document read once for signals (milestone, capacity, cost, policy, innovation), quote +
 #               numbers + date checked by code, then the verifier                       LLM (rules only at the cap)
+#   1e2 geopolitics Geopolitical agent: themes per document (gas supply, sanctions, supply chain, infrastructure
+#               security, conflict, energy security; rules, $0); each new theme document read once for signals
+#               (event, measure, agreement, supply, risk), quote + numbers + date + energy link checked by code,
+#               then the verifier                                                       LLM (rules only at the cap)
 #   1f financials Financial agent: company releases and financial news read once each for results, guidance,
 #               capital increases, bonds, ratings; quote + value + period checked by code, then the verifier  LLM
 #   1g news       News agent: the week's articles grouped into stories (local embeddings), ranked for Elia by
@@ -33,6 +37,8 @@
 #   5 digests   a verified one-page briefing for each watch that is due                 LLM
 #   6 strategy  Strategic Impact: business areas, cross-source patterns, risks / opportunities from the
 #               verified cards (rules, $0); checked narratives for the top items (cached per evidence)  LLM
+#   7 report    Reporting & Recommendation: the register of recommendations from step 6 (every day) and the
+#               weekly numbered report (when a week has passed); copied from verified cards, no model   free
 # Paid steps stop by themselves at the daily cap (LLM_DAILY_BUDGET_USD); when one does (exit 3),
 # the pipeline still runs the free steps and skips the paid ones. Nothing is lost: the next run
 # picks up where this one stopped (done document parts are never read or paid for twice).
@@ -88,6 +94,7 @@ Invoke-Step "1b sources check" "collector" ("health --probe" + $(if ((Get-Date).
 Invoke-Step "1c topics" "agent"     ("topics run" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "1d markets" "collector" "markets run --quiet" $false
 Invoke-Step "1e technology" "agent" ("technology run" + $(if ($capped) { " --no-llm" } else { "" })) $false
+Invoke-Step "1e2 geopolitics" "agent" ("geopolitics run" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "1f financials" "agent" "financials run" $true
 Invoke-Step "1g news" "agent" "news run" $true
 Invoke-Step "2 graph"   "agent"     "graph build" $true
@@ -99,6 +106,7 @@ Invoke-Step "3d consultations" "agent" "positions consultations" $true
 Invoke-Step "4 detect"  "collector" "detect --quiet" $false
 Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
 Invoke-Step "6 strategy" "agent"    ("strategy run" + $(if ($capped) { " --narratives 0" } else { "" })) $true
+Invoke-Step "7 report"  "agent"     "report build --period week --if-due" $false
 
 Write-Log "PIPELINE END    spent today after: `$$(Get-Spent)"
 $results | Format-Table -AutoSize | Out-String | ForEach-Object { Write-Log $_ }

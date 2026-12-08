@@ -14,6 +14,8 @@ import { fixMojibake } from "@/lib/text";
 import { safeHttpUrl } from "@/lib/url";
 import { wikiHref } from "@/lib/wiki-links";
 import { CATEGORY, KIND, PATTERN, evidenceAnchor, type StrategyItemDetail } from "@/lib/domain/strategy";
+import type { RecommendationsResponse } from "@/lib/api/models";
+import { REC_STATUS_LABEL, REC_STATUS_TONE, recKey } from "@/lib/domain/reports";
 import { CitedText, LevelBadges, StatusLabel } from "../parts";
 
 export const metadata: Metadata = { title: "Strategic item" };
@@ -22,10 +24,13 @@ export default async function StrategyItemPage({ params }: PageProps<"/strategy/
   const { id } = await params;
   const n = Number(id);
   if (!Number.isInteger(n)) notFound();
-  const [me, r] = await Promise.all([
+  const [me, r, recs] = await Promise.all([
     getMe(),
     toResult(() => unwrap<StrategyItemDetail>(api().GET("/strategy/items/{iid}", { params: { path: { iid: n } } }))),
+    toResult(() => unwrap<RecommendationsResponse>(api().GET("/recommendations"))),
   ]);
+  // each suggestion's entry in the Reporting agent's register (status, who acted), matched on function + text
+  const reg = new Map(recs.ok ? recs.data.recommendations.map((x) => [recKey(x.department, x.action), x]) : []);
   if (!r.ok) {
     if (r.status === 404) notFound();
     return <ErrorPanel title="Could not load this item" message={r.message} />;
@@ -78,11 +83,19 @@ export default async function StrategyItemPage({ params }: PageProps<"/strategy/
           {!!it.consider?.length && (
             <Panel title="What to look into" icon={BriefcaseBusiness}
                    actions={<span className="flex gap-1"><StatusLabel status="prediction" labels={L} /><StatusLabel status="assumption" labels={L} /></span>}
-                   hint="Suggestions for expert review, per generic TSO function.">
+                   hint="Suggestions for expert review, per generic TSO function. The badge is its status in the weekly report's recommendation list.">
               <ul className="space-y-2 text-sm">
                 {it.consider.map((c, i) => (
                   <li key={i}>
                     <span className="font-semibold">{c.department}:</span> <CitedText text={c.action} order={order} />
+                    {(() => {
+                      const x = reg.get(recKey(c.department, c.action));
+                      return x ? (
+                        <Link href={`/reports#rec-${x.id}`} className="ml-1.5 inline-flex align-middle" title="Open in the weekly report to change its status">
+                          <ToneBadge tone={REC_STATUS_TONE[x.status]}>{REC_STATUS_LABEL[x.status]}</ToneBadge>
+                        </Link>
+                      ) : null;
+                    })()}
                   </li>
                 ))}
               </ul>

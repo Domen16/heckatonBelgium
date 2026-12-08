@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BriefcaseBusiness, FileText, Gauge, Info, LayoutGrid, ListChecks, Sparkles, Target } from "lucide-react";
-import { api, toResult, unwrap } from "@/lib/api/server";
+import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import { PageHeader } from "@/components/page-header";
+import { MadeBy } from "@/components/agents/made-by";
 import { StatTiles } from "@/components/area/stat-tiles";
 import { Panel } from "@/components/panel";
 import { PillTabs, hrefWith } from "@/components/pill-tabs";
@@ -27,11 +28,22 @@ const HORIZONS: Horizon[] = ["now", "months", "years"];
 export default async function StrategyPage({ searchParams }: PageProps<"/strategy">) {
   const sp = await searchParams;
   const view = sp.view === "briefing" ? "briefing" : "dashboard";
+  const me = await getMe();
   return (
     <>
       <PageHeader
         title="Strategic impact"
-        description="What the verified market, regulatory, company, grid and geopolitical intelligence could mean for a TSO like Elia: business areas touched, cross-source patterns, risks and opportunities, and what to look into."
+        description={
+          <>
+            What the verified market, regulatory, company, grid and geopolitical intelligence could mean for a TSO like Elia: business areas touched, cross-source patterns, risks and opportunities, and what to look into.
+            <MadeBy agents={["strategy", "verifier"]} linkable={can(me, "manage_users")} className="mt-2" />
+          </>
+        }
+        actions={
+          <Link href="/reports" className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-accent">
+            <FileText className="size-4" aria-hidden /> Weekly report and recommendation status
+          </Link>
+        }
       />
       <UnderlineTabs
         label="Strategic impact views"

@@ -28,7 +28,8 @@ for n in ("Engie Electrabel", "Fluxys Belgium", "Clean Energy Wire", "Eustream",
     check(f"company kept: {n}", flag(n, "organisation") is None, problem(n, "organisation"))
 
 # places, descriptions, roles, e-mail addresses, web pages
-for n, k in (("France", "organisation"), ("Poland", "regulator"), ("market participants", "organisation"),
+# (places are kept since ontology v1: see selftest_ontology)
+for n, k in (("market participants", "organisation"),
              ("consultation publique", "regulation"), ("Consultation", "regulation"), ("NRAs", "regulator"),
              ("Politique en matière de vie privée", "regulation"), ("Cookie policy", "regulation"),
              ("consult.3276@creg.be", "organisation"), ("data centres", "organisation"), ("Directive", "regulation"),

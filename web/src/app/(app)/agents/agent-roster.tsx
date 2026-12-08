@@ -32,7 +32,9 @@ export function AgentRoster({ agents, hrefs, selected, now }: { agents: AgentSum
               <div className="flex items-start gap-2">
                 <AgentIcon agent={a.key} />
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold">{info.name}</h3>
+                  <h3 className="text-sm font-semibold">
+                    <Link href={`/agents/${a.key}`} className="hover:text-primary hover:underline">{info.name}</Link>
+                  </h3>
                   <p className="text-xs text-muted-foreground">{info.does}</p>
                 </div>
                 <ToneBadge tone={HEALTH_TONE[a.health.state]}>{a.health.label}</ToneBadge>
@@ -73,6 +75,9 @@ export function AgentRoster({ agents, hrefs, selected, now }: { agents: AgentSum
                     Activity <ArrowRight className="size-3" aria-hidden />
                   </Link>
                 )}
+                <Link href={`/agents/${a.key}`} className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline">
+                  Open <ArrowRight className="size-3" aria-hidden />
+                </Link>
               </div>
             </li>
           );

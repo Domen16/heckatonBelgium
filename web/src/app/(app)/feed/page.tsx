@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { BellOff, Eye } from "lucide-react";
-import { api, toResult, unwrap } from "@/lib/api/server";
+import { api, can, getMe, toResult, unwrap } from "@/lib/api/server";
 import type { FeedItem, Severity } from "@/lib/api/models";
 import { PageHeader } from "@/components/page-header";
+import { MadeBy } from "@/components/agents/made-by";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorPanel } from "@/components/error-panel";
 import { MarkAllReadButton } from "./feed-buttons";
@@ -13,6 +14,7 @@ export const metadata: Metadata = { title: "Feed" };
 
 export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   const filter = parseFeedFilter(await searchParams);
+  const me = await getMe();
   const r = await toResult(() =>
     unwrap<FeedItem[]>(api().GET("/feed", { params: { query: { unread: filter.unread === "1", limit: 200 } } })),
   );
@@ -27,7 +29,12 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
     <>
       <PageHeader
         title="Feed"
-        description="Alerts from your watches, most severe first. Every alert links to the approved source it came from."
+        description={
+          <>
+            Alerts from your watches, most severe first. Every alert links to the approved source it came from.
+            <MadeBy agents={["detector", "delivery"]} linkable={can(me, "manage_users")} className="mt-2" />
+          </>
+        }
         actions={<MarkAllReadButton disabled={unread === 0} />}
       />
       <FeedFilters filter={filter} total={items.length} counts={counts} unread={unread} />

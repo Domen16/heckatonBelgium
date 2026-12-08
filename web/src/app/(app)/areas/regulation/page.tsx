@@ -60,7 +60,7 @@ export default async function RegulationArea({ searchParams }: PageProps<"/areas
 
   return (
     <>
-      <AreaHeader area={area} canAsk={canAsk} ask={open[0] ? `What does ${fixMojibake(open[0].title)} change for Elia, and should we answer it?` : undefined} />
+      <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={open[0] ? `What does ${fixMojibake(open[0].title)} change for Elia, and should we answer it?` : undefined} />
       <StatTiles
         stats={[
           { label: "Open consultations", value: open.length, sub: open[0]?.headline ? `next ${open[0].headline}` : "none open" },

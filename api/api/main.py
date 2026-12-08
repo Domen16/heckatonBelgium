@@ -726,6 +726,55 @@ def technology_signals(tech: str | None = None, region: str | None = None,
             "note": "Values and dates are copied from the quote; regions come from the quote and title (code)."}
 
 
+# ------------------------------------------------------------------ Geopolitical agent (migration 45, read-only)
+GEO_COLS = """id, theme_key, theme, kind, title, value, unit, event_date, date_precision, regions, quote, source_id,
+              chunk_id, publisher, document, url, published_at, learned_at"""
+
+
+@app.get("/geopolitics", tags=["geopolitics"],
+         summary="The geopolitical themes (gas supply and LNG, sanctions and trade, critical materials, infrastructure "
+                 "security, wars and conflicts, energy security) with documents, verified signals, signals about "
+                 "Belgium, the latest signal date and a fixed note on why the theme matters to a TSO")
+def geopolitics_list(user=Depends(require("read")), conn=Depends(db)):
+    from agent.geopolitics import WHY
+    rows = conn.execute("""
+        SELECT t.key, t.name, t.description, t.keywords,
+               (SELECT count(*) FROM approved_document_topics d WHERE d.topic_key = t.key) AS documents,
+               (SELECT count(*) FROM approved_geo_signals g WHERE g.theme_key = t.key) AS signals,
+               (SELECT count(*) FROM approved_geo_signals g WHERE g.theme_key = t.key AND 'BE' = ANY(g.regions))
+                   AS signals_be,
+               (SELECT max(coalesce(g.published_at, g.learned_at)) FROM approved_geo_signals g
+                 WHERE g.theme_key = t.key) AS latest
+        FROM topics t WHERE t.parent = 'geopolitics' ORDER BY signals DESC, documents DESC, t.key""").fetchall()
+    return [{**r, "why": WHY.get(r["key"])} for r in rows]
+
+
+@app.get("/geopolitics/signals", tags=["geopolitics"],
+         summary="Verified geopolitical signals (event | measure | agreement | supply | risk), newest first; each "
+                 "with its exact quote, value and date as written, countries (set by code), severity and source")
+def geopolitics_signals(theme: str | None = None, region: str | None = None,
+                        kind: Literal["event", "measure", "agreement", "supply", "risk"] | None = None,
+                        since: str | None = None, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
+    from agent import geopolitics as geo
+    try:
+        with _llm_conn() as c:
+            k = geo.resolve_key(c, theme)             # key, name, keyword or an everyday word ("LNG", "sanctions")
+    except ValueError:
+        raise HTTPException(404, "Unknown geopolitical theme (see GET /geopolitics)")
+    rows = conn.execute(f"""
+        SELECT {GEO_COLS} FROM approved_geo_signals
+        WHERE (%(k)s::text IS NULL OR theme_key = %(k)s) AND (%(r)s::text IS NULL OR upper(%(r)s) = ANY(regions))
+          AND (%(kd)s::text IS NULL OR kind = %(kd)s)
+          AND (%(s)s::date IS NULL OR coalesce(published_at, learned_at) >= %(s)s::date)
+        ORDER BY coalesce(published_at, learned_at) DESC, ('BE' = ANY(regions)) DESC, id LIMIT %(n)s""",
+                        {"k": k, "r": region, "kd": kind, "s": since, "n": max(1, min(limit, 500))}).fetchall()
+    rows = [{**r, "severity": geo.severity(r["theme_key"], r["kind"], r["regions"])} for r in rows]
+    return {"theme": k, "region": region, "kind": kind, "count": len(rows), "signals": rows,
+            "why": geo.WHY.get(k) if k else None, "country_names": geo.REGION_NAMES,
+            "note": "Values and dates are copied from the quote; countries come from the quote and title (code). "
+                    "'Why it matters' is a fixed note per theme, not a model's reading of the event."}
+
+
 # ------------------------------------------------------------------ Markets agent (read-only)
 @app.get("/markets", tags=["markets"],
          summary="Tracked market series: what is live (Elia), what waits for a source or the ENTSO-E token, "
@@ -844,13 +893,13 @@ def market_compare(market: str = "day_ahead", days: int = 14, user=Depends(requi
 # ------------------------------------------------------------------ Intel cards (one format, 4 categories + summary)
 @app.get("/intel/cards", tags=["intel"],
          summary="Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | "
-                 "technology | "
+                 "technology | geopolitics | "
                  "outages | summary. "
                  "Each has a title, a headline number or trend, short text, sources with dates, a status "
                  "(verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, "
                  "companies and products")
 def intel_cards(category: Literal["market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure",
-                                  "technology",
+                                  "technology", "geopolitics",
                                   "outages", "summary"]
                 | None = None,
                 mine: bool = False, limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
@@ -1119,6 +1168,8 @@ def document(sid: int, user=Depends(require("read")), conn=Depends(db)):
         ORDER BY a.happened_from DESC LIMIT 30""", (sid,)).fetchall()
     d["tech_signals"] = conn.execute(f"""SELECT {TECH_COLS} FROM approved_tech_signals WHERE source_id = %s
                                          ORDER BY event_date NULLS LAST, id""", (sid,)).fetchall()
+    d["geo_signals"] = conn.execute(f"""SELECT {GEO_COLS} FROM approved_geo_signals WHERE source_id = %s
+                                        ORDER BY event_date NULLS LAST, id""", (sid,)).fetchall()
     return d
 
 
@@ -1256,7 +1307,7 @@ def graph_neighbourhood(entity: str, depth: int = 1, as_of: str | None = None, p
 
 
 MAP_MIN_SHARED_DOCS = 2      # two entities named together in fewer documents than this are not linked on the map
-MAP_FAMILIES = {"technology"}  # parents that are families, not subjects: their children stay separate clusters
+MAP_FAMILIES = {"technology", "geopolitics"}  # parents that are families, not subjects: their children stay separate clusters
 
 
 def _junk_entity(name: str) -> bool:
@@ -1454,6 +1505,18 @@ def graph_rejected(limit: int = 100, user=Depends(require("read")), conn=Depends
 # Every decision, merge and undo is a new row (append-only); the database checks the role (app.actor).
 @app.get("/graph/resolver/queue", tags=["resolver"], summary="Open review queue: pairs that may be the same thing")
 def resolver_queue(user=Depends(require("read")), conn=Depends(db)):
+    """Each pair carries `advice` (accept / reject / unsure + why) from the ontology's rules (common/ontology.py):
+    code only, $0, and advice only: the database lets only an approver decide."""
+    from common.ontology import review_advice
+    rows = _resolver_queue_rows(conn)
+    for r in rows:
+        v, why = review_advice(r["merge_this"]["name"], r["merge_this"]["kind"], r["into_this"]["name"],
+                               r["into_this"]["kind"], r["method"])
+        r["advice"], r["advice_reason"] = v, why
+    return rows
+
+
+def _resolver_queue_rows(conn):
     return conn.execute("""
         SELECT q.id, q.created_at, q.score, q.method, q.evidence,
                json_build_object('id', ea.id, 'name', ea.name, 'kind', ea.kind) AS merge_this,
@@ -1826,15 +1889,16 @@ def meeting_brief(bid: int, user=Depends(current_user), conn=Depends(db)):
 #   verifier_log    the verifier's verdict per sentence (call_id = llm_usage.run_id)
 #   collector_runs, changes, delivery_log, eval_runs, source_registry.onboarding_report
 # Admins only (manage_users), like /chat/messages: the trail holds every user's questions.
-AGENTS = ("onboarding", "collector", "detector", "graph", "positions", "companies", "resolver", "technology", "financial",
-          "news", "strategy",
+AGENTS = ("onboarding", "collector", "detector", "graph", "positions", "companies", "resolver", "technology",
+          "geopolitics", "financial",
+          "news", "strategy", "report",
           "ask", "digest", "briefer", "verifier", "evals", "delivery")
-LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "news", "strategy", "ask", "digest", "briefer", "verifier"}
+LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "geopolitics", "financial", "news", "strategy", "ask", "digest", "briefer", "verifier"}
 
 # Which agent made a model call, from the label it logged. Anchored patterns, so a user question that
 # happens to start with "verify" or "positions" stays with the Q&A agent.
 AGENT_OF_CALL = r"""CASE
-    WHEN question ~ '^verify (ask|digest|trap|graph|position|meeting|topic|technology|financial|news) ' THEN 'verifier'
+    WHEN question ~ '^verify (ask|digest|trap|graph|position|meeting|topic|technology|geopolitics|financial|news) ' THEN 'verifier'
     WHEN question ~ '^digest watch \d+ for '                         THEN 'digest'
     WHEN question ~ '^graph extract chunk \d+'                       THEN 'graph'
     WHEN question ~ '^resolver suggestions for \d+ pairs'            THEN 'resolver'
@@ -1844,6 +1908,7 @@ AGENT_OF_CALL = r"""CASE
     WHEN question ~ '^strategy narrative '                           THEN 'strategy'
     WHEN question ~ '^company types for \d+ names'                   THEN 'companies'
     WHEN question ~ '^technology signals (v\d+ )?doc \d+'          THEN 'technology'
+    WHEN question ~ '^geopolitics signals v\d+ doc \d+'            THEN 'geopolitics'
     WHEN question ~ '^financials (v\d+ doc \d+|dry-run )'           THEN 'financial'
     WHEN question ~ '^news v\d+ doc \d+'                             THEN 'news'
     ELSE 'ask' END"""
@@ -1851,7 +1916,8 @@ AGENT_OF_CALL = r"""CASE
 CHECK_TITLE = {"ask": "Checked an answer", "digest": "Checked a digest", "trap": "Trap test",
                "graph": "Checked extracted facts", "position": "Checked a position",
                "meeting": "Checked a meeting brief", "topic": "Checked dated events",
-               "technology": "Checked technology signals", "financial": "Checked financial facts",
+               "technology": "Checked technology signals", "geopolitics": "Checked geopolitical signals",
+               "financial": "Checked financial facts",
                "news": "Checked a news brief"}
 
 
@@ -1959,6 +2025,8 @@ def _llm_events(conn, since, until) -> list[dict]:
             title = "Classified " + q.removeprefix("company types for ")
         elif a == "technology":
             title = f"Read technology signals in document {q.rsplit(' ', 1)[-1]}"
+        elif a == "geopolitics":
+            title = f"Read geopolitical signals in document {q.rsplit(' ', 1)[-1]}"
         elif a == "news":
             title = f"Wrote the brief for news story {q.split(' doc ', 1)[-1]}"
         elif a == "financial":
@@ -2013,6 +2081,18 @@ def _agent_events(conn, since, until=None, agents: set[str] | None = None) -> li
             out.append(_ev("evals", r["at"], f"Evaluation: {r['passed']} of {r['questions']} questions passed",
                            "warning" if er > 0.2 else "ok", f"{er:.0%} errors", f"model {r['model']}",
                            cost_usd=r["cost_usd"], ref={"type": "eval", "id": r["id"]}, key=f"evals:{r['id']}"))
+    if "report" in want:                 # the Reporting & Recommendation agent ($0): editions and register changes
+        for r in conn.execute(f"""SELECT id, created_at, title, stats FROM reports
+                                  WHERE created_at >= {win.format(col='created_at')}""", p):
+            st = r["stats"] or {}
+            out.append(_ev("report", r["created_at"], f"Built {r['title']}", "ok", f"{st.get('cards', 0)} cards",
+                           f"{len(st.get('rec_keys') or [])} recommendations · no model",
+                           ref={"type": "report", "id": r["id"]}, key=f"report:{r['id']}"))
+        for r in conn.execute(f"""SELECT e.id, e.at, e.actor, e.status, e.note, e.recommendation_id
+                                  FROM recommendation_events e WHERE e.at >= {win.format(col='e.at')}""", p):
+            out.append(_ev("report", r["at"], f"Recommendation #{r['recommendation_id']} marked {r['status']}",
+                           "neutral", r["status"], f"by {r['actor']}" + (f": {r['note']}" if r["note"] else ""),
+                           ref={"type": "recommendation", "id": r["recommendation_id"]}, key=f"recev:{r['id']}"))
     if "onboarding" in want:
         # Only the latest check of each source is kept (it lives on the registry row).
         for r in conn.execute(f"""
@@ -2039,6 +2119,7 @@ def _last_seen(conn) -> dict:
                        ("detector", "SELECT max(detected_at) FROM changes"),
                        ("delivery", "SELECT max(at) FROM delivery_log"),
                        ("evals", "SELECT max(at) FROM eval_runs"),
+                       ("report", "SELECT max(created_at) FROM reports"),
                        ("onboarding", "SELECT max((onboarding_report->>'checked_at')::timestamptz) FROM source_registry")):
         seen[agent] = conn.execute(sql).fetchone()["max"]
     return seen
@@ -2084,6 +2165,13 @@ def _metrics(agent: str, evs: list[dict], conn, since) -> list[dict]:
     elif agent == "delivery":
         m += [{"label": "Failed", "value": sum(e["outcome"] == "error" for e in evs), "unit": "count"},
               {"label": "Simulated, stub or skipped", "value": sum(e["outcome"] == "neutral" for e in evs), "unit": "count"}]
+    elif agent == "report":
+        r = conn.execute("""SELECT count(*) FILTER (WHERE supported) AS sup,
+                                   count(*) FILTER (WHERE status IN ('accepted', 'in_progress', 'done')) AS acted,
+                                   count(*) FILTER (WHERE status = 'dismissed') AS dis FROM recommendation_status""").fetchone()
+        m += [{"label": "Recommendations still supported", "value": r["sup"], "unit": "count"},
+              {"label": "Acted on (accepted, in progress, done)", "value": r["acted"], "unit": "count"},
+              {"label": "Dismissed", "value": r["dis"], "unit": "count"}]
     elif agent == "evals":
         last = conn.execute("SELECT error_rate, model FROM eval_runs ORDER BY id DESC LIMIT 1").fetchone()
         if last:
@@ -2147,6 +2235,77 @@ def agents_activity(agent: str | None = None, days: int = 7, problems: bool = Fa
         evs = [e for e in evs if e["outcome"] in ("warning", "error")]
     page = evs[:limit]
     return {"items": page, "total": len(evs), "next_before": page[-1]["at"] if len(evs) > limit else None}
+
+
+# ------------------------------------------------------------------ agent jobs (admins start agents from the app)
+# The API only QUEUES a job by key; scripts/agent_runner.ps1 on the host runs it (migration 49).
+# The whitelist is common/agent_jobs.json, shared with the runner: no command ever comes from a request.
+def _agent_jobs_catalogue() -> list[dict]:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for base in (os.path.dirname(here), os.path.dirname(os.path.dirname(here))):   # /app (container) or the repo
+        path = os.path.join(base, "common", "agent_jobs.json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return [j for j in json.load(f)["jobs"] if j["agent"] in AGENTS]
+    return []
+
+
+def _job_row(r: dict, cat: dict) -> dict:
+    j = cat.get(r["job"], {})
+    return {**r, "label": j.get("label", r["job"]), "paid": bool(j.get("paid"))}
+
+
+class AgentJobIn(BaseModel):
+    job: str = Field(description="A key from GET /agents/jobs/catalogue")
+
+
+@app.get("/agents/jobs/catalogue", tags=["agents"],
+         summary="Agent operations (admins): the jobs an admin may start, per agent (a fixed whitelist)")
+def agent_jobs_catalogue(user=Depends(require("manage_users"))):
+    return {"jobs": [{k: j[k] for k in ("key", "agent", "label", "paid")} | {"command": f"{j['service']} {j['cmd']}"}
+                     for j in _agent_jobs_catalogue()]}
+
+
+@app.get("/agents/jobs", tags=["agents"],
+         summary="Agent operations (admins): started jobs, newest first, with their status and last output lines")
+def agent_jobs(agent: str | None = None, limit: int = 20, user=Depends(require("manage_users")), conn=Depends(db)):
+    if agent and agent not in AGENTS:
+        raise HTTPException(400, f"Unknown agent; one of {', '.join(AGENTS)}")
+    cat = {j["key"]: j for j in _agent_jobs_catalogue()}
+    rows = conn.execute("""SELECT id, job, agent, requested_by, requested_at, status, started_at, finished_at,
+                                  exit_code, output FROM agent_jobs
+                           WHERE (%(a)s::text IS NULL OR agent = %(a)s) ORDER BY id DESC LIMIT %(n)s""",
+                        {"a": agent, "n": max(1, min(limit, 100))}).fetchall()
+    # A runner that writes back within a few seconds is listening; without one, queued jobs just wait.
+    beat = conn.execute("""SELECT max(greatest(started_at, finished_at)) AS at FROM agent_jobs""").fetchone()["at"]
+    return {"items": [_job_row(r, cat) for r in rows], "runner_last_seen": beat}
+
+
+@app.post("/agents/{agent}/jobs", tags=["agents"], status_code=201,
+          summary="Agent operations (admins): queue one whitelisted job; the host runner starts it")
+def start_agent_job(agent: str, body: AgentJobIn, user=Depends(require("manage_users")), conn=Depends(db)):
+    cat = {j["key"]: j for j in _agent_jobs_catalogue()}
+    j = cat.get(body.job)
+    if not j or j["agent"] != agent:
+        raise HTTPException(400, f"{agent} has no job '{body.job}'")
+    busy = conn.execute("SELECT id FROM agent_jobs WHERE job = %s AND status IN ('queued', 'running') LIMIT 1",
+                        (body.job,)).fetchone()
+    if busy:
+        raise HTTPException(409, f"This job is already queued or running (job #{busy['id']})")
+    r = conn.execute("""INSERT INTO agent_jobs (job, agent, requested_by) VALUES (%s, %s, %s)
+                        RETURNING id, job, agent, requested_by, requested_at, status, started_at, finished_at,
+                                  exit_code, output""", (body.job, agent, user["username"])).fetchone()
+    return _job_row(r, cat)
+
+
+@app.post("/agents/jobs/{jid}/cancel", tags=["agents"],
+          summary="Agent operations (admins): cancel a job that has not started yet")
+def cancel_agent_job(jid: int, user=Depends(require("manage_users")), conn=Depends(db)):
+    r = conn.execute("""UPDATE agent_jobs SET status = 'cancelled', finished_at = now()
+                        WHERE id = %s AND status = 'queued' RETURNING id""", (jid,)).fetchone()
+    if not r:
+        raise HTTPException(409, "Only a queued job can be cancelled")
+    return {"id": jid, "status": "cancelled"}
 
 
 @app.get("/agents/runs/{run_id}", tags=["agents"],
@@ -2644,3 +2803,4 @@ def strategy_briefing(user=Depends(require("read")), conn=Depends(db)):
 
 # The knowledge graph through the ontology (/kg/*): its own module, registered on this app.
 from . import kg_routes  # noqa: E402,F401
+from . import report_routes  # noqa: E402,F401   (the Reporting & Recommendation agent: /reports, /recommendations)

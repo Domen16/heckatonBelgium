@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BellRing, Cpu, FileText, History, Network, ScrollText, Tags } from "lucide-react";
+import { BellRing, Cpu, FileText, Globe2, History, Network, ScrollText, Tags } from "lucide-react";
 import { api, toResult, unwrap } from "@/lib/api/server";
 import type { DocumentDetail, Severity } from "@/lib/api/models";
 import { ErrorPanel } from "@/components/error-panel";
@@ -159,6 +159,27 @@ export default async function DocumentPage({ params }: PageProps<"/wiki/doc/[id]
                     </span>
                   </p>
                   <QuoteBlock>{t.quote}</QuoteBlock>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {(d.geo_signals?.length ?? 0) > 0 && (
+          <Section id="geo" title="Geopolitical signals" icon={Globe2} count={d.geo_signals!.length}>
+            <ul className="space-y-3 text-sm">
+              {d.geo_signals!.map((g) => (
+                <li key={g.id}>
+                  <p>
+                    <span className="font-medium">{g.title}</span>{" "}
+                    <span className="text-muted-foreground">
+                      · {g.theme} · {g.kind}
+                      {g.value != null && <> · {g.value} {g.unit}</>}
+                      {g.event_date && <> · {fmtDate(g.event_date)}</>}
+                      {g.regions.length > 0 && <> · {g.regions.join(", ")}</>}
+                    </span>
+                  </p>
+                  <QuoteBlock>{g.quote}</QuoteBlock>
                 </li>
               ))}
             </ul>

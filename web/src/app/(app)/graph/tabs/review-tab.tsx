@@ -4,11 +4,12 @@ import type { ResolverProposal } from "@/lib/api/models";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorPanel } from "@/components/error-panel";
 import { EntityName } from "@/components/graph/kind-dot";
+import { ToneBadge } from "@/components/tone-badge";
 import { ProposalButtons } from "../resolver-buttons";
 
 /** Pairs the resolver was unsure about; approvers decide, everyone else reads along. */
 export async function ReviewTab({ canDecide }: { canDecide: boolean }) {
-  const r = await toResult(() => unwrap<ResolverProposal[]>(api().GET("/graph/resolver/queue")));
+  const r = await toResult(() => unwrap<(ResolverProposal & { advice?: "accept" | "reject" | "unsure"; advice_reason?: string })[]>(api().GET("/graph/resolver/queue")));
   if (!r.ok) return <ErrorPanel title="Could not load the review queue" message={r.message} />;
   if (!r.data.length) return <EmptyState icon={ListChecks} title="Nothing waiting for review" />;
   return (
@@ -31,6 +32,14 @@ export async function ReviewTab({ canDecide }: { canDecide: boolean }) {
               </span>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{q.evidence}</p>
+            {q.advice && (
+              <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                <ToneBadge tone={q.advice === "accept" ? "success" : q.advice === "reject" ? "danger" : "neutral"}>
+                  Rules advise: {q.advice}
+                </ToneBadge>
+                <span className="text-muted-foreground">{q.advice_reason} Advice only: an approver decides.</span>
+              </p>
+            )}
             {q.llm_suggestion && (
               <p className="mt-2 flex items-start gap-1.5 rounded-md bg-muted px-2.5 py-1.5 text-xs">
                 <Bot className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />

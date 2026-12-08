@@ -38,7 +38,7 @@ export default async function MarketsArea({ searchParams }: PageProps<"/areas/ma
 
   return (
     <>
-      <AreaHeader area={area} canAsk={canAsk} ask={major[0] ? `Why was there a ${major[0].title.toLowerCase()} on ${fmtShortDate(major[0].happened_at)}?` : undefined} />
+      <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={major[0] ? `Why was there a ${major[0].title.toLowerCase()} on ${fmtShortDate(major[0].happened_at)}?` : undefined} />
       <StatTiles
         stats={[
           {

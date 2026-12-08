@@ -36,6 +36,9 @@ INTENTS = {
     "technology": (["technology_signals", "topic_timeline"],
                    "technology developments: storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, "
                    "grid technology, nuclear; projects, capacities, costs, targets"),
+    "geopolitics": (["geopolitical_signals", "search_documents"],
+                    "geopolitics reaching energy: gas supply and LNG, Russia, sanctions, tariffs, export controls, "
+                    "critical raw materials, China, sabotage, cyber attacks, wars, EU security of supply"),
 }
 FALLBACK = "search_documents"
 MAX_INTENTS = 3
@@ -75,6 +78,14 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
                      r"vehicle-to-grid", r"SMRs?", r"small modular", r"dynamic line rating", r"digital twins?",
                      r"grid-forming", r"photovoltaics?", r"solar (?:parks?|farms?|PV|projects?)", r"pilot projects?",
                      r"electrolysers?", r"electrolyzers?")),
+    ("geopolitics", W(r"geopolitic\w*", r"sanctions? (?:package|against|on)", r"EU sanctions", r"embargo\w*",
+                      r"(?:import |trade |US )?tariffs? on", r"trade war", r"export controls?", r"CBAM",
+                      r"Russia\w*", r"Ukrain\w*", r"Kremlin", r"Gazprom", r"China", r"Chinese", r"LNG",
+                      r"gas supply", r"gas supplies", r"Russian gas", r"Norwegian gas", r"gas storage",
+                      r"rare earths?", r"critical raw materials", r"supply chains?", r"sabotage", r"subsea cables?",
+                      r"undersea cables?", r"critical infrastructure", r"cyber\w*", r"hybrid threats?",
+                      r"shadow fleet", r"wars?", r"conflicts?", r"Middle East", r"Red Sea", r"Hormuz", r"Iran",
+                      r"security of supply", r"energy security", r"REPowerEU", r"energy independence")),
     ("documents", W(r"report\w*", r"publication\w*", r"document\w*", r"said", r"says?", r"note", r"according",
                     r"study", r"paper", r"news")),
 ]

@@ -514,6 +514,44 @@ def tech_signal(conn, p: dict) -> list[Change]:
     return out
 
 
+# ------------------------------------------------------------------ Geopolitical agent
+GEO_NEAR = {"NL", "FR", "DE", "LU", "GB", "NO", "EU"}
+
+
+def geo_severity(theme: str, kind: str, regions) -> str:
+    """Same rule as agent.geopolitics.severity (the collector image does not ship the agent package)."""
+    regions = set(regions or [])
+    if theme == "infrastructure_security" and kind == "event" and "BE" in regions:
+        return "major"
+    if ("BE" in regions or (kind in ("event", "measure") and regions & GEO_NEAR)
+            or (theme == "infrastructure_security" and kind in ("event", "risk") and regions & (GEO_NEAR | {"BE"}))):
+        return "notable"
+    return "info"
+
+
+def geo_signal(conn, p: dict) -> list[Change]:
+    """A verified geopolitical signal from a document published in the last N days (once per signal)."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 30))
+    out = []
+    for (gid, key, theme, kind, title, value, unit, day, prec, regions, quote, sid, pub,
+         published, learned) in conn.execute("""
+            SELECT id, theme_key, theme, kind, title, value, unit, event_date, date_precision,
+                   regions, quote, source_id, publisher, published_at, learned_at
+            FROM approved_geo_signals WHERE coalesce(published_at, learned_at) >= %s
+            ORDER BY coalesce(published_at, learned_at), id""", (since,)):
+        regions = list(regions or [])
+        q = " ".join(quote.split()[:30])
+        val = f" ({float(value):g} {unit or ''})".replace(" )", ")") if value is not None else ""
+        out.append(Change(
+            "geo_signal", geo_severity(key, kind, regions), pub, kind, published or learned,
+            f"{theme}: {title}{val} (\"{q}\", {pub}" + (f", {published:%Y-%m-%d})" if published else ")"),
+            f"geo_signal:{gid}", title=title, new_value=float(value) if value is not None else None, unit=unit,
+            source_ids=[sid], publisher=pub, regions=regions,
+            baseline={"signal_id": gid, "kind": kind, "event_date": day.isoformat() if day else None,
+                      "date_precision": prec, "topics": [key, "geopolitics"]}))
+    return out
+
+
 # ------------------------------------------------------------------ Companies agent
 def _positions(conn) -> list[dict]:
     keys = ("id", "company_id", "company", "topic_key", "topic_name", "stance", "kind", "statement", "quote",
@@ -875,7 +913,7 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "market_anomaly": market_anomaly, "market_regime": market_regime,
          "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
          "outage_new": outage_new, "outage_update": outage_update, "gridintel_event": gridintel_event,
-         "tech_signal": tech_signal, "financial_fact": financial_fact,
+         "tech_signal": tech_signal, "geo_signal": geo_signal, "financial_fact": financial_fact,
          "grid_mix": grid_mix, "news_story": news_story,
          "consultation_open": consultation_open, "consultation_deadline": consultation_deadline}
 

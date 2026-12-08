@@ -206,10 +206,10 @@ def main() -> int:
     # Showcase: 4 categories + summary, one card format
     s, d = call("GET", "/intel/categories", tok["chloe"])
     results.append(step(f"intel tabs: {[(c['key'], c['count']) for c in d] if isinstance(d, list) else d}",
-                        s if isinstance(d, list) and [c["key"] for c in d] == ["market", "regulatory", "companies",
-                                                                               "infrastructure", "outages", "summary"]
-                        else 0, d, 200))
-    for cat in ("market", "regulatory", "companies", "infrastructure", "outages", "summary"):
+                        s if isinstance(d, list) and {"market", "regulatory", "companies", "infrastructure",
+                                                      "outages", "geopolitics", "summary"} <= {c["key"] for c in d}
+                        and d[-1]["key"] == "summary" else 0, d, 200))
+    for cat in [c["key"] for c in d] if isinstance(d, list) else ["summary"]:   # every tab the API lists
         s, d = call("GET", f"/intel/cards?category={cat}&limit=5", tok["chloe"])
         c0 = (d.get("cards") or [{}])[0] if isinstance(d, dict) else {}
         ok = isinstance(d, dict) and all(c.get("status") in ("verified", "estimate", "unconfirmed") and c.get("ask_prompt")
@@ -220,6 +220,14 @@ def main() -> int:
     results.append(step(f"ana's cards (mine): {d.get('count')} with filter {d.get('filter')}", s, d, 200))
     s, d = call("GET", "/intel/cards?category=nope", tok["ana"])
     results.append(step("unknown category -> 422", s, d, 422))
+
+    # Reporting & Recommendation agent (read-only here; editions are built by the agent)
+    s, d = call("GET", "/reports", tok["chloe"])
+    results.append(step(f"report editions: {len(d.get('reports', [])) if isinstance(d, dict) else d}", s, d, 200))
+    s, d = call("GET", "/recommendations", tok["chloe"])
+    results.append(step(f"recommendations: {d.get('by_status') if isinstance(d, dict) else d}", s, d, 200))
+    s, d = call("POST", "/recommendations/1/status", tok["chloe"], {"status": "dismissed"})
+    results.append(step("dismiss without a reason -> 422", s, d, 422 if s != 404 else 404))
 
     # Outages agent
     s, d = call("GET", "/outages?zone=BE&active=true&unplanned=true", tok["chloe"])

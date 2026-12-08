@@ -54,7 +54,7 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
 
   return (
     <>
-      <AreaHeader area={area} canAsk={canAsk} />
+      <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} />
       <StatTiles
         stats={[
           { label: "Unavailable now", value: MW(s.activeMw), sub: `${s.activeCount} units and grid elements`, href: "/areas/grid" },

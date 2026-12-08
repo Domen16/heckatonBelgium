@@ -15,6 +15,8 @@ How it decides, for every pair of bubbles of compatible kinds:
   uncertain (queued for a person with the approve permission):
     spelling    near-identical spelling (score 0.80-0.97), e.g. "REMIT Quarterly" / "REMIT Quarterlies"
     words       one name's words are all inside the other's ("BSP managing director" / "managing director of BSP")
+  never proposed: two names that both carry reference numbers and share none ("Projet de décision 3129" /
+    "Projet de décision 2687", "Directive 2024/1788" / "Directive (EU) 2024/1711"): different documents.
   The LLM (LLM_MODEL, gpt-5-nano) writes a suggestion next to each queued pair: same / different / unsure.
   It never merges anything. Nothing is deleted: merges and undos are rows in entity_merges.
 """
@@ -28,6 +30,8 @@ import re
 import sys
 import uuid
 
+from common.ontology import refs_conflict
+
 from .graph import norm
 
 LEGAL = {"sa", "nv", "bv", "bvba", "sprl", "srl", "gmbh", "ag", "se", "ltd", "plc", "inc", "llc", "spa", "oy", "ab",
@@ -36,7 +40,8 @@ STOP = {"the", "of", "for", "and", "de", "du", "des", "la", "le", "les", "l", "d
         "die", "a", "an", "on", "to", "in"}
 AUTO_METHODS = ("normalised", "acronym", "bracket")
 QUEUE_MIN = 0.80
-COMPATIBLE = [{"organisation", "regulator", "tso"}, {"regulation"}, {"product"}]
+COMPATIBLE = [{"organisation", "regulator", "tso", "project"}, {"regulation"}, {"product"}, {"place"}, {"commodity"},
+              {"technology"}]
 AGENT = "resolver-agent"
 
 
@@ -69,6 +74,8 @@ def compare(a: str, b: str) -> tuple[float, str, str] | None:
     """(score, method, evidence) when a and b may be the same thing, else None."""
     ka, kb = key(a), key(b)
     if not ka or not kb:
+        return None
+    if refs_conflict(a, b):            # different reference numbers: different documents, however alike the words
         return None
     if ka == kb:
         return 1.0, "normalised", f"'{a}' and '{b}' are the same name after normalising ('{ka}')"

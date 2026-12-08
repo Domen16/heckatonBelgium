@@ -10,6 +10,7 @@
   python -m agent strategy run|show [--estimate]      Strategic Impact: business impact, risks, opportunities
   python -m agent topics classify|events|run|timeline|upcoming|list   the Topics agent
   python -m agent technology classify|signals|run|list|overview       the Technology agent
+  python -m agent geopolitics classify|signals|run|list|overview      the Geopolitical agent
   python -m agent financials extract|run|list|dry-run                 the Financial agent
   python -m agent gridmix [DAY] [--days N]                            the Grid mix agent (generation, demand)
   python -m agent news rank|brief|run|list                            the News agent (top stories for Elia)
@@ -74,6 +75,10 @@ Rules:
 - For technology developments (storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, grid technology,
   nuclear: projects, capacities, costs, targets, pilots), use technology_signals (cite each as its [doc:ID]; copy
   value, unit and date as in the row; say which publisher reported it).
+- For geopolitics that reaches energy (gas supply and LNG, Russia, sanctions, tariffs, export controls, critical
+  raw materials and dependence on China, sabotage of subsea cables, cyber attacks, wars, EU security of supply),
+  use geopolitical_signals (cite each as its [doc:ID]; copy value, unit and date as in the row; say which publisher
+  reported it; "why it matters" is a fixed note per theme, not a fact about the event; never name people).
 - For Belgium's generation mix, demand, load forecast error or residual load, use generation_mix (cite each day as
   its [source:ID]; copy numbers exactly; generation minus load is an estimate, never a measured flow).
 - For company financials (revenue, EBITDA, net profit, capex, investment programme, RAB, net debt, dividend,
@@ -271,7 +276,8 @@ def usage(conn) -> int:
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
                                                    "resolve", "chat", "companies", "positions", "topics",
-                                                   "technology", "financials", "gridmix", "news", "strategy"):
+                                                   "technology", "geopolitics", "financials", "gridmix", "news", "strategy",
+                                                   "report"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -292,9 +298,15 @@ def main() -> int:
     if sys.argv[1] == "financials":               # the Financial agent: company financial facts
         from . import financials
         return financials.main(sys.argv[2:])
+    if sys.argv[1] == "geopolitics":              # the Geopolitical agent: themes per document, signals
+        from . import geopolitics
+        return geopolitics.main(sys.argv[2:])
     if sys.argv[1] == "technology":               # the Technology agent: technologies per document, signals
         from . import technology
         return technology.main(sys.argv[2:])
+    if sys.argv[1] == "report":                   # the Reporting & Recommendation agent: editions, register ($0)
+        from . import report
+        return report.main(sys.argv[2:])
     if sys.argv[1] == "strategy":                 # Strategic Impact Intelligence (business impact, risks)
         from . import strategy
         return strategy.main(sys.argv[2:])

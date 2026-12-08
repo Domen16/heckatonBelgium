@@ -129,7 +129,7 @@ export function GraphCanvas({
                   className={selectedEdge === l.id ? "stroke-primary" : "stroke-muted-foreground"}
                   strokeWidth={selectedEdge === l.id ? 2.5 : active ? 1.6 : 1}
                   strokeOpacity={faded ? 0.12 : active ? 0.9 : 0.4}
-                  strokeDasharray={l.edge.predicate === "mentions" ? "3 3" : undefined}
+                  strokeDasharray={l.edge.predicate === "mentions" || l.edge.predicate === "co_mentioned" ? "3 3" : undefined}
                 />
                 <line
                   data-hit

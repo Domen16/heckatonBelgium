@@ -1,9 +1,9 @@
-import { Building2, ChartColumnBig, Cpu, Scale, UtilityPole, type LucideIcon } from "lucide-react";
+import { Building2, ChartColumnBig, Cpu, Globe2, Scale, UtilityPole, type LucideIcon } from "lucide-react";
 import type { IntelCategory } from "@/lib/api/models";
 
-/** The five subject areas. Each has one working screen with the same sections. */
+/** The subject areas. Each has one working screen with the same sections. */
 export interface Area {
-  key: "markets" | "regulation" | "companies" | "grid" | "technology";
+  key: "markets" | "regulation" | "companies" | "grid" | "technology" | "geopolitics";
   label: string;
   href: string;
   icon: LucideIcon;
@@ -66,6 +66,16 @@ export const AREAS: Area[] = [
     blurb: "Storage, electrification, hydrogen and more: capacity, cost and milestones",
     categories: ["technology"],
     ask: "What are the most important new storage and flexibility projects near Belgium?",
+  },
+  {
+    key: "geopolitics",
+    label: "Geopolitics",
+    href: "/areas/geopolitics",
+    icon: Globe2,
+    color: "var(--kind-regulation)",
+    blurb: "Gas supply, sanctions, critical materials, infrastructure security and conflicts that reach the grid",
+    categories: ["geopolitics"],
+    ask: "Which geopolitical developments could affect Belgium's security of supply this winter?",
   },
 ];
 

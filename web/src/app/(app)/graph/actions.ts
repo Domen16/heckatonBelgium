@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { api, toResult, unwrap } from "@/lib/api/server";
 import { ok, type ActionResult } from "@/lib/api/result";
 import type { EntityDetail, EntitySummary, GraphPath } from "@/lib/api/models";
+import type { KgPage } from "@/lib/api/kg-models";
 
 export async function getEntity(id: number): Promise<ActionResult<EntityDetail>> {
   return toResult(() => unwrap<EntityDetail>(api().GET("/graph/entity/{eid}", { params: { path: { eid: id } } })));
@@ -37,4 +38,9 @@ export async function undoMerge(id: number, reason: string): Promise<ActionResul
   );
   revalidatePath("/graph");
   return r;
+}
+
+/** The ontology view of one entity (type, canonical id, relevance to Elia, evidence): the Explore side panel. */
+export async function getKgPage(id: number): Promise<ActionResult<KgPage>> {
+  return toResult(() => unwrap<KgPage>(api().GET("/kg/entity/{eid}", { params: { path: { eid: id } } })));
 }

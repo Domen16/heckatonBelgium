@@ -1,0 +1,25 @@
+{
+  "_comment": "The ONLY agent jobs an admin can start from the web app. Read by the API (to queue a job by key) and by scripts/agent_runner.ps1 (to run it). The command never comes from the database or the browser: only the key does. Same commands as scripts/run_daily.ps1. paid = may call a language model (stops by itself at LLM_DAILY_BUDGET_USD).",
+  "jobs": [
+    {"key": "collect-all",        "agent": "collector",   "label": "Collect all approved sources",              "service": "collector", "cmd": "collect all",                      "paid": false},
+    {"key": "sources-check",      "agent": "collector",   "label": "Check source health and robots.txt",        "service": "collector", "cmd": "health --probe",                   "paid": false},
+    {"key": "detect",             "agent": "detector",    "label": "Find changes and deliver them to watches",  "service": "collector", "cmd": "detect --quiet",                   "paid": false},
+    {"key": "graph-build",        "agent": "graph",       "label": "Read new documents into the graph",         "service": "agent",     "cmd": "graph build",                      "paid": true},
+    {"key": "resolve-rules",      "agent": "resolver",    "label": "Merge same-thing names (rules only)",       "service": "agent",     "cmd": "resolve run --no-llm",             "paid": false},
+    {"key": "resolve",            "agent": "resolver",    "label": "Merge names, with AI hints for unsure pairs","service": "agent",    "cmd": "resolve run",                      "paid": true},
+    {"key": "companies-rules",    "agent": "companies",   "label": "Type new organisations (rules only)",       "service": "agent",     "cmd": "companies classify --no-llm",      "paid": false},
+    {"key": "companies",          "agent": "companies",   "label": "Type new organisations",                    "service": "agent",     "cmd": "companies classify",               "paid": true},
+    {"key": "positions",          "agent": "positions",   "label": "Read company positions",                    "service": "agent",     "cmd": "positions extract all --mentions", "paid": true},
+    {"key": "consultations",      "agent": "positions",   "label": "Read consultation pages",                   "service": "agent",     "cmd": "positions consultations",          "paid": true},
+    {"key": "technology-rules",   "agent": "technology",  "label": "Tag technology documents (rules only)",     "service": "agent",     "cmd": "technology run --no-llm",          "paid": false},
+    {"key": "technology",         "agent": "technology",  "label": "Read new technology signals",               "service": "agent",     "cmd": "technology run",                   "paid": true},
+    {"key": "geopolitics-rules",  "agent": "geopolitics", "label": "Tag geopolitical documents (rules only)",    "service": "agent",     "cmd": "geopolitics run --no-llm",         "paid": false},
+    {"key": "geopolitics",        "agent": "geopolitics", "label": "Read new geopolitical signals",             "service": "agent",     "cmd": "geopolitics run",                  "paid": true},
+    {"key": "financials",         "agent": "financial",   "label": "Read new financial facts",                  "service": "agent",     "cmd": "financials run",                   "paid": true},
+    {"key": "news",               "agent": "news",        "label": "Rank this week's stories",                  "service": "agent",     "cmd": "news run",                         "paid": true},
+    {"key": "strategy-rules",     "agent": "strategy",    "label": "Rebuild risks and opportunities (no notes)","service": "agent",     "cmd": "strategy run --narratives 0",      "paid": false},
+    {"key": "strategy",           "agent": "strategy",    "label": "Rebuild risks, opportunities and notes",    "service": "agent",     "cmd": "strategy run",                     "paid": true},
+    {"key": "digests-due",        "agent": "digest",      "label": "Write the digests that are due",            "service": "agent",     "cmd": "due",                              "paid": true},
+    {"key": "evals",              "agent": "evals",       "label": "Run the test question set",                 "service": "agent",     "cmd": "eval",                             "paid": true}
+  ]
+}

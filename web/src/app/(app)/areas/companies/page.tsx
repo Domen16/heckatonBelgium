@@ -54,7 +54,7 @@ export default async function CompaniesArea({ searchParams }: PageProps<"/areas/
 
   return (
     <>
-      <AreaHeader area={area} canAsk={canAsk} />
+      <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} />
       <StatTiles
         stats={[
           { label: "Tracked organisations", value: companies.length, sub: kinds.map((k) => `${companies.filter((c) => c.kind === k).length} ${(KIND[k] ?? k).toLowerCase()}`).join(" · ") },

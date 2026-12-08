@@ -155,10 +155,13 @@ export function factText(e: GraphEdge, name: (id: number) => string): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A lead paragraph built by code from counts only, so every word is true by construction. */
-export function buildLead(d: EntityDetail, refs: number): string {
+export function buildLead(d: EntityDetail, refs: number, typeLabel?: string | null): string {
   const st = groupStyle(d.kind);
-  const article = /^[aeiou]/i.test(st.singular) ? "an" : "a";
-  const what = `${d.name} is ${article} ${st.singular.toLowerCase()}${d.country ? ` in ${d.country}` : ""} tracked in the knowledge graph.`;
+  // the ontology type when known ("country", "media or publication platform"), else the stored kind
+  const label = (typeLabel ?? st.singular).toLowerCase();
+  const article = /^[aeiou]/i.test(label) ? "an" : "a";
+  const where = d.country && !(typeLabel && /^country$/i.test(typeLabel)) ? ` in ${d.country}` : "";
+  const what = `${d.name} is ${article} ${label}${where} tracked in the knowledge graph.`;
   if (!d.lines.length) return `${what} No verified fact about it yet.`;
   const others = d.neighbours.filter((n) => n.id !== d.id);
   const count = (k: GroupKey) => others.filter((n) => groupStyle(n.kind).key === k).length;
@@ -178,11 +181,11 @@ export function buildLead(d: EntityDetail, refs: number): string {
   return `${what} It has ${plural(d.lines.length, "verified fact")} from ${plural(refs, "source")}.${linked}`;
 }
 
-export function buildArticle(d: EntityDetail, company?: CompanyTimelineItem[] | null): Article {
+export function buildArticle(d: EntityDetail, company?: CompanyTimelineItem[] | null, typeLabel?: string | null): Article {
   const nameOf = (id: number) => d.neighbours.find((n) => n.id === id)?.name ?? `#${id}`;
   const { refs, refOf } = buildRefs(d.lines);
   return {
-    lead: buildLead(d, refs.length),
+    lead: buildLead(d, refs.length, typeLabel),
     sections: buildSections(d.lines, refOf),
     timeline: company ? timelineFromCompany(company, refs) : timelineFromEdges(d.lines, refOf, nameOf),
     related: buildRelated(d),

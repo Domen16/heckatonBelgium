@@ -7,6 +7,9 @@ import { ErrorPanel } from "@/components/error-panel";
 import { PillTabs, hrefWith } from "@/components/pill-tabs";
 import { KpiTiles } from "./kpi-tiles";
 import { PipelineMap } from "./pipeline-map";
+import { Panel } from "@/components/panel";
+import { HandoffMap } from "@/components/agents/handoff-map";
+import { Workflow } from "lucide-react";
 import { ActivityHeatmap } from "./activity-heatmap";
 import { AgentRoster } from "./agent-roster";
 import { ActivityLog } from "./activity-log";
@@ -69,7 +72,17 @@ export default async function AgentsPage({ searchParams }: PageProps<"/agents">)
       <KpiTiles o={o.data} windowLabel={`last ${windowLabel}`} />
 
       <div className="space-y-4">
-        <PipelineMap agents={o.data.agents} hrefs={hrefs} selected={agent} />
+        <Panel
+          title="How the agents work together"
+          icon={Workflow}
+          hint="Each arrow is a hand-off; dashed arrows are checks. Point at an agent to see what it gets and passes on, click it to open its page and run it."
+          className="hidden lg:block"
+        >
+          <HandoffMap agents={o.data.agents} focus={agent} />
+        </Panel>
+        <div className="lg:hidden">
+          <PipelineMap agents={o.data.agents} hrefs={hrefs} selected={agent} />
+        </div>
         <ActivityHeatmap heat={o.data.heat} order={AGENT_KEYS} hrefs={hrefs} />
         <AgentRoster agents={o.data.agents} hrefs={hrefs} selected={agent} now={now} />
         <ActivityLog

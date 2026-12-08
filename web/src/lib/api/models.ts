@@ -370,7 +370,7 @@ export interface RejectedLine {
 
 // ---------------------------------------------------------------- agent operations (GET /agents*, admins)
 export type AgentKey =
-  | "onboarding" | "collector" | "detector" | "graph" | "positions" | "companies" | "resolver" | "technology" | "financial" | "news" | "strategy"
+  | "onboarding" | "collector" | "detector" | "graph" | "positions" | "companies" | "resolver" | "technology" | "geopolitics" | "financial" | "news" | "strategy" | "report"
   | "ask" | "digest" | "briefer" | "verifier" | "evals" | "delivery";
 export type HealthState = "healthy" | "attention" | "degraded" | "failing" | "idle";
 /** ok | warning | error drive health; neutral = simulated, stub, trap test, not checked */
@@ -417,7 +417,9 @@ export type AgentRef =
   | { type: "run"; id: string }
   | { type: "source"; id: number }
   | { type: "change"; id: number }
-  | { type: "eval"; id: number };
+  | { type: "eval"; id: number }
+  | { type: "report"; id: number }
+  | { type: "recommendation"; id: number };
 
 export interface AgentEvent {
   key: string;
@@ -710,6 +712,7 @@ export interface DocumentDetail extends DocumentRow {
   }[];
   alerts: { id: number; rule: string; severity: Severity; title: string; happened_from: string | null }[];
   tech_signals: TechSignal[];
+  geo_signals?: GeoSignal[];
 }
 
 export interface TopicRow {
@@ -843,7 +846,7 @@ export interface ChangeDetail {
 }
 
 // ------------------------------------------------------------------ areas (GET /intel/cards, /outages, /technology, /companies)
-export type IntelCategory = "market" | "regulatory" | "companies" | "infrastructure" | "technology" | "outages" | "summary";
+export type IntelCategory = "market" | "regulatory" | "companies" | "infrastructure" | "technology" | "geopolitics" | "outages" | "summary";
 
 export interface IntelCard {
   id: string;
@@ -924,6 +927,48 @@ export interface TechSignalsResponse {
   technology: string | null;
   count: number;
   signals: TechSignal[];
+}
+
+export type GeoKind = "event" | "measure" | "agreement" | "supply" | "risk";
+
+/** A geopolitical theme (GET /geopolitics). `why` is a fixed note per theme, not a model's reading. */
+export interface GeoTheme {
+  key: string;
+  name: string;
+  description: string;
+  documents: number;
+  signals: number;
+  signals_be: number;
+  latest: string | null;
+  why: string | null;
+}
+
+export interface GeoSignal {
+  id: number;
+  theme_key: string;
+  theme: string;
+  kind: GeoKind;
+  title: string;
+  value: number | null;
+  unit: string | null;
+  event_date: string | null;
+  date_precision: "day" | "month" | "year" | null;
+  regions: string[];
+  quote: string;
+  source_id: number;
+  publisher: string;
+  url: string | null;
+  published_at: string | null;
+  severity?: Severity;
+}
+
+export interface GeoSignalsResponse {
+  theme: string | null;
+  count: number;
+  signals: GeoSignal[];
+  why: string | null;
+  country_names: Record<string, string>;
+  note: string;
 }
 
 export interface CompanyRow {
@@ -1048,4 +1093,155 @@ export interface GraphPath {
   hops: { from: number; to: number; lines: GraphEdge[] }[];
   /** every line on the chain (plus documents naming both ends), oldest first */
   timeline: PathLine[];
+}
+
+// ---------------------------------------------------------------- reporting (GET /reports, /recommendations)
+export type RecStatus = "open" | "accepted" | "in_progress" | "done" | "dismissed";
+
+/** A card frozen inside a report edition, with up to 3 sources. */
+export interface ReportCard {
+  id: string;
+  category: string;
+  title: string;
+  text: string | null;
+  headline: string | null;
+  severity: Severity | null;
+  status: string;
+  happened_at: string | null;
+  sources: { publisher?: string | null; url?: string | null; published_at?: string | null }[];
+  /** not in the previous edition of the same period */
+  new: boolean;
+}
+
+export interface ReportRec {
+  id: number | null;
+  department: string;
+  action: string;
+  from: string;
+  kind: string;
+  cards: string[];
+  /** status when the edition was built */
+  status: RecStatus;
+  status_by: string | null;
+  status_note: string | null;
+  supported: boolean;
+  new: boolean;
+  /** the register's status now (added by the API) */
+  current?: { id: number; status: RecStatus; status_by: string | null; status_at: string | null; supported: boolean } | null;
+}
+
+export interface ReportContent {
+  title: string;
+  period: "week" | "month";
+  edition: number;
+  period_start: string;
+  period_end: string;
+  at_a_glance: {
+    verified_cards: number;
+    new_since_last: number | null;
+    areas_with_news: number;
+    coming_up: number;
+    risks: number;
+    opportunities: number;
+    open_recommendations: number;
+    previous_edition: number | null;
+  };
+  top: ReportCard[];
+  areas: { key: string; label: string; count: number; new?: number; cards: ReportCard[]; note: string | null }[];
+  coming_up: ReportCard[];
+  strategy: {
+    run: { id: number; finished_at: string; cards_read: number; items: number; window_days: number } | null;
+    items: { id: number; kind: "risk" | "opportunity"; title: string; summary: string; severity: string; confidence: string; horizon: string; why: string | null; cards: string[] }[];
+    note: string | null;
+  };
+  recommendations: ReportRec[];
+  no_longer_supported: ReportRec[];
+  blind_spots: { kind: string; what: string; detail: string | null }[];
+  labels: Record<string, string>;
+  caveats: string[];
+}
+
+export interface Report {
+  id: number;
+  edition: number;
+  period: "week" | "month";
+  period_start: string;
+  period_end: string;
+  created_at: string;
+  created_by: string;
+  title: string;
+  content: ReportContent;
+  stats: { cards: number; new: number; cost_usd: number };
+  strategy_run: number | null;
+}
+
+export interface ReportSummary {
+  id: number;
+  edition: number;
+  period: "week" | "month";
+  period_start: string;
+  period_end: string;
+  created_at: string;
+  title: string;
+  at_a_glance: ReportContent["at_a_glance"];
+  cards: number;
+  new: number;
+}
+
+export interface Recommendation {
+  id: number;
+  department: string;
+  action: string;
+  item_title: string;
+  item_kind: string;
+  card_ids: string[];
+  created_at: string;
+  status: RecStatus;
+  status_by: string | null;
+  status_at: string | null;
+  status_note: string | null;
+  supported: boolean;
+  editions: number;
+}
+
+export interface RecommendationsResponse {
+  count: number;
+  by_status: Partial<Record<RecStatus, number>>;
+  recommendations: Recommendation[];
+  labels: Record<string, string>;
+}
+
+// ---------------------------------------------------------------- agent jobs (GET/POST /agents/jobs*, admins)
+export interface AgentJobDef {
+  key: string;
+  agent: AgentKey;
+  label: string;
+  /** may call a language model (stops by itself at the daily budget) */
+  paid: boolean;
+  /** e.g. "agent strategy run": what the runner executes, for transparency */
+  command: string;
+}
+
+export type AgentJobStatus = "queued" | "running" | "ok" | "capped" | "failed" | "cancelled";
+
+export interface AgentJob {
+  id: number;
+  job: string;
+  agent: AgentKey;
+  label: string;
+  paid: boolean;
+  requested_by: string;
+  requested_at: string;
+  status: AgentJobStatus;
+  started_at: string | null;
+  finished_at: string | null;
+  exit_code: number | null;
+  /** the last lines the job printed */
+  output: string | null;
+}
+
+export interface AgentJobs {
+  items: AgentJob[];
+  /** when the host runner last started or finished a job; null = it never ran */
+  runner_last_seen: string | null;
 }

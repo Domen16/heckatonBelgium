@@ -5,6 +5,8 @@
   companies       Companies agent: verified positions, proposals, stance changes
   infrastructure  Procurement agent: TED tenders and awards for grid equipment          (once TED is approved)
   technology      Technology agent: storage, hydrogen, offshore wind / HVDC, solar, EVs, grid tech, nuclear
+  geopolitics     Geopolitical agent: gas supply, sanctions and trade, critical materials, infrastructure security,
+                  wars and conflicts, EU energy security
   summary         the most important cards of the 4 categories, plus labelled estimates ("what this may mean
                   for Elia", status=estimate) that each point to the cards they rest on
 
@@ -17,11 +19,11 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-CATEGORIES = ("market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure", "technology", "outages",
-              "summary")
+CATEGORIES = ("market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure", "technology",
+              "geopolitics", "outages", "summary")
 LABELS = {"market": "Market", "regulatory": "Regulation", "companies": "Companies", "outages": "Outages",
           "financial": "Financial", "gridmix": "Generation & demand", "news": "Top news",
-          "technology": "Technology",
+          "technology": "Technology", "geopolitics": "Geopolitics",
           "infrastructure": "Infrastructure & procurement", "summary": "Summary"}
 NOTES = {"infrastructure": "Empty until the TED source is approved. Only grid tenders are shown (grid operators, or grid equipment as the main CPV); corrected notices are merged.",
          "outages": "Empty until the Elia outage source is approved (it is proposed; Domen approves it).",
@@ -399,12 +401,44 @@ def technology(conn, limit: int = 50) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- geopolitics
+def geopolitics(conn, limit: int = 50) -> list[dict]:
+    """Verified geopolitical signals, newest first (Belgium first on the same day). Severity by code
+    (geopolitics.severity); the card says why the theme matters to a TSO, as a fixed note."""
+    from . import geopolitics as geo
+    out = []
+    for (gid, key, theme, kind, title, value, unit, day, prec, regions, quote, sid, chid, pub, url, published,
+         learned) in conn.execute("""
+            SELECT id, theme_key, theme, kind, title, value, unit, event_date, date_precision, regions, quote,
+                   source_id, chunk_id, publisher, url, published_at, learned_at
+            FROM approved_geo_signals
+            ORDER BY coalesce(published_at, learned_at) DESC, ('BE' = ANY(regions)) DESC, id LIMIT %s""", (limit,)):
+        regions = list(regions or [])
+        when = (f"{day:%d %b %Y}" if prec == "day" else f"{day:%b %Y}" if prec == "month" else f"{day:%Y}") \
+            if day else None
+        bits = [theme, kind] + ([when] if when else []) + \
+               ([", ".join(geo.REGION_NAMES.get(r, r) for r in regions)] if regions else [])
+        out.append({"id": f"geopolitics:signal:{gid}", "category": "geopolitics", "kind": f"geo_{kind}",
+                    "title": f"{theme}: {title}",
+                    "headline": _num(value, unit or "") if value is not None else kind,
+                    "trend": None,
+                    "text": f"{' · '.join(bits)}. “{' '.join(quote.split()[:40])}”",
+                    "sources": [{"publisher": pub, "url": url, "published_at": published or learned}],
+                    "happened_at": published or learned, "status": "verified",
+                    "severity": geo.severity(key, kind, regions),
+                    "tags": {"topics": [key, "geopolitics"], "companies": [], "products": []},
+                    "ask_prompt": f"How could recent {theme.lower()} developments affect Elia and the Belgian grid?",
+                    "ref": {"signal_id": gid, "theme_key": key, "kind": kind, "regions": regions, "chunk_id": chid,
+                            "why_it_matters": geo.WHY.get(key)}})
+    return out
+
+
 # ---------------------------------------------------------------- summary
 def summary(conn, limit: int = 12) -> list[dict]:
     """The most important cards of the 4 categories, then the latest estimates (clearly labelled)."""
     picks = []
     for cat in ("market", "gridmix", "news", "regulatory", "companies", "financial", "infrastructure", "technology",
-                "outages"):
+                "geopolitics", "outages"):
         cs = BUILDERS[cat](conn, 30)
         cs.sort(key=lambda c: (SEV.get(c["severity"], 3), -(c["happened_at"].timestamp() if c["happened_at"] else 0)))
         picks += cs[:3]
@@ -429,7 +463,7 @@ def summary(conn, limit: int = 12) -> list[dict]:
 
 
 BUILDERS = {"market": market, "regulatory": regulatory, "companies": companies, "infrastructure": infrastructure,
-            "technology": technology, "financial": financial, "gridmix": gridmix, "news": news, "outages": outages,
+            "technology": technology, "geopolitics": geopolitics, "financial": financial, "gridmix": gridmix, "news": news, "outages": outages,
             "summary": summary}
 
 

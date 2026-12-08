@@ -46,7 +46,7 @@ export default async function TechnologyArea({ searchParams }: PageProps<"/areas
 
   return (
     <>
-      <AreaHeader area={area} canAsk={canAsk} ask={chosen ? `What are the latest ${chosen.name.toLowerCase()} developments relevant to Belgium?` : undefined} />
+      <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={chosen ? `What are the latest ${chosen.name.toLowerCase()} developments relevant to Belgium?` : undefined} />
       <StatTiles
         stats={[
           { label: "Technologies followed", value: list.length, sub: list.slice(0, 3).map((t) => t.name.split(" (")[0]).join(", ") },
