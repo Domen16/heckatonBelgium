@@ -1,6 +1,6 @@
 import {
   Banknote, Newspaper, BookOpenText, Briefcase, Building2, Download, FileSearch, FlaskConical, GitMerge, MessageSquareText,
-  Cpu, Network, Quote, Radar, Send, ShieldCheck, type LucideIcon,
+  Cpu, Network, Quote, Radar, Send, ShieldCheck, Target, type LucideIcon,
 } from "lucide-react";
 import type { AgentKey } from "@/lib/api/models";
 import { AGENT_INFO } from "@/lib/domain/agents";
@@ -17,6 +17,7 @@ export const AGENT_ICON: Record<AgentKey, LucideIcon> = {
   technology: Cpu,
   financial: Banknote,
   news: Newspaper,
+  strategy: Target,
   ask: MessageSquareText,
   digest: BookOpenText,
   briefer: Briefcase,

@@ -568,6 +568,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/geopolitics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The geopolitical themes (gas supply and LNG, sanctions and trade, critical materials, infrastructure security, wars and conflicts, energy security) with documents, verified signals, signals about Belgium, the latest signal date and a fixed note on why the theme matters to a TSO */
+        get: operations["geopolitics_list_geopolitics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/geopolitics/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verified geopolitical signals (event | measure | agreement | supply | risk), newest first; each with its exact quote, value and date as written, countries (set by code), severity and source */
+        get: operations["geopolitics_signals_geopolitics_signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/markets": {
         parameters: {
             query?: never;
@@ -626,7 +660,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | technology | outages | summary. Each has a title, a headline number or trend, short text, sources with dates, a status (verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, companies and products */
+        /** Simple cards in one format: market | gridmix | news | regulatory | companies | financial | infrastructure | technology | geopolitics | outages | summary. Each has a title, a headline number or trend, short text, sources with dates, a status (verified | estimate | unconfirmed) and a ready question for Ask. mine=true: only my watches' topics, companies and products */
         get: operations["intel_cards_intel_cards_get"];
         put?: never;
         post?: never;
@@ -917,7 +951,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Open review queue: pairs that may be the same thing */
+        /**
+         * Open review queue: pairs that may be the same thing
+         * @description Each pair carries `advice` (accept / reject / unsure + why) from the ontology's rules (common/ontology.py):
+         *     code only, $0, and advice only: the database lets only an approver decide.
+         */
         get: operations["resolver_queue_graph_resolver_queue_get"];
         put?: never;
         post?: never;
@@ -1121,7 +1159,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stakeholder matrix: organisation x topic -> stance, from verified positions (each with its exact quote and source). Neutral statements are left out unless include_neutral=true */
+        /** Stakeholder matrix: organisation x topic -> stance, from verified positions (each with its exact quote and source). Neutral statements are left out unless include_neutral=true. Topics are merged to one Topics key per meaning ('Tariffs' and 'Network tariffs' are one column); each position keeps its original wording. 'responses' lists who answered which public consultation (no stance inferred) */
         get: operations["positions_matrix_positions_matrix_get"];
         put?: never;
         post?: never;
@@ -1380,6 +1418,185 @@ export interface paths {
         };
         /** One change for the detail panel: the change, numbers recomputed from its data, validation trail, related */
         get: operations["change_panel_changes__cid__panel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strategy/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Strategic Impact: the latest run in numbers: risks / opportunities / watch items per business area, severity, horizon and the functions concerned, plus what each label (verified / inferred / assumption / prediction) means */
+        get: operations["strategy_overview_strategy_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strategy/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Risks, opportunities and watch items of the latest run, best first; filter by kind, business area, department, horizon or severity */
+        get: operations["strategy_items_strategy_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strategy/items/{iid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One item with all its evidence (the cards and their sources), why the cards were grouped, the rules behind kind / severity / confidence / horizon, the checked narrative, verified knowledge-graph facts about the organisations involved, and related items */
+        get: operations["strategy_item_strategy_items__iid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strategy/briefing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Executive briefing from the latest run, built by code: headline numbers, top risks and opportunities with their checked 'why it matters', what is new since the previous run, the busiest business areas and what each function could look into. No new model call */
+        get: operations["strategy_briefing_strategy_briefing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ontology: entity types and relation types, with counts */
+        get: operations["kg_types_kg_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/entities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find entities by name, other name (any language) or canonical id; filter by type, family, country */
+        get: operations["kg_entities_kg_entities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/subgraph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A bounded subgraph around one entity: 1-3 hops, filtered by type, relation, country, time and status
+         * @description Documents are folded by default: a line through a document becomes the document's evidence, and two entities
+         *     named together in at least two documents get an 'inferred' edge (only if status includes inferred).
+         *     Frontier growth stops at `limit` nodes, highest-degree neighbours first.
+         */
+        get: operations["kg_subgraph_kg_subgraph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/relations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verified relations as a flat list, with ontology type, status, names, types and source (for agents)
+         * @description One row per line, read the ontology way round (ontology_subject RELATION ontology_object). `since` filters on
+         *     learned_at, so an agent can ask for what is new since its last run.
+         */
+        get: operations["kg_relations_kg_relations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Graph quality: the latest run of every check, the run before (before / after) and the history */
+        get: operations["kg_quality_kg_quality_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kg/entity/{eid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The entity's wiki page, built from verified data: sections depend on its type */
+        get: operations["kg_entity_page_kg_entity__eid__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2927,6 +3144,76 @@ export interface operations {
             };
         };
     };
+    geopolitics_list_geopolitics_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    geopolitics_signals_geopolitics_signals_get: {
+        parameters: {
+            query?: {
+                theme?: string | null;
+                region?: string | null;
+                kind?: ("event" | "measure" | "agreement" | "supply" | "risk") | null;
+                since?: string | null;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     markets_markets_get: {
         parameters: {
             query?: never;
@@ -3035,7 +3322,7 @@ export interface operations {
     intel_cards_intel_cards_get: {
         parameters: {
             query?: {
-                category?: ("market" | "gridmix" | "news" | "regulatory" | "companies" | "financial" | "infrastructure" | "technology" | "outages" | "summary") | null;
+                category?: ("market" | "gridmix" | "news" | "regulatory" | "companies" | "financial" | "infrastructure" | "technology" | "geopolitics" | "outages" | "summary") | null;
                 mine?: boolean;
                 limit?: number;
             };
@@ -4601,6 +4888,371 @@ export interface operations {
             };
             path: {
                 cid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    strategy_overview_strategy_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    strategy_items_strategy_items_get: {
+        parameters: {
+            query?: {
+                kind?: ("risk" | "opportunity" | "watch") | null;
+                area?: string | null;
+                department?: string | null;
+                horizon?: ("now" | "months" | "years") | null;
+                severity?: ("high" | "medium" | "low") | null;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    strategy_item_strategy_items__iid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                iid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    strategy_briefing_strategy_briefing_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_types_kg_types_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_entities_kg_entities_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                /** @description comma list of type keys */
+                types?: string | null;
+                family?: string | null;
+                country?: string | null;
+                min_lines?: number;
+                include_documents?: boolean;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_subgraph_kg_subgraph_get: {
+        parameters: {
+            query: {
+                entity: number;
+                hops?: number;
+                /** @description comma list of entity type keys to keep (the centre always stays) */
+                types?: string | null;
+                /** @description comma list of relation types (PUBLISHED_BY, AFFECTS, ...) */
+                relations?: string | null;
+                /** @description comma list of ISO codes: keep entities in these countries */
+                countries?: string | null;
+                since?: string | null;
+                until?: string | null;
+                /** @description confirmed, verified, inferred */
+                status?: string;
+                min_confidence?: number;
+                include_documents?: boolean;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_relations_kg_relations_get: {
+        parameters: {
+            query?: {
+                entity?: number | null;
+                relation_types?: string | null;
+                since?: string | null;
+                status?: string;
+                exclude_mentions?: boolean;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_quality_kg_quality_get: {
+        parameters: {
+            query?: {
+                run?: number | null;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kg_entity_page_kg_entity__eid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                eid: number;
             };
             cookie?: never;
         };

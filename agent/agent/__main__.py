@@ -7,6 +7,7 @@
   python -m agent due [--force]      pipeline step: a digest for every watch that is due
   python -m agent companies classify|list|show NAME   company profiles (companies only, never people)
   python -m agent positions extract|show|brief NAME   company positions + pre-meeting briefing
+  python -m agent strategy run|show [--estimate]      Strategic Impact: business impact, risks, opportunities
   python -m agent topics classify|events|run|timeline|upcoming|list   the Topics agent
   python -m agent technology classify|signals|run|list|overview       the Technology agent
   python -m agent financials extract|run|list|dry-run                 the Financial agent
@@ -270,7 +271,7 @@ def usage(conn) -> int:
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in ("ask", "usage", "digest", "digests", "due", "eval", "traps", "graph",
                                                    "resolve", "chat", "companies", "positions", "topics",
-                                                   "technology", "financials", "gridmix", "news"):
+                                                   "technology", "financials", "gridmix", "news", "strategy"):
         print(__doc__)
         return 2
     if sys.argv[1] == "resolve":
@@ -294,6 +295,9 @@ def main() -> int:
     if sys.argv[1] == "technology":               # the Technology agent: technologies per document, signals
         from . import technology
         return technology.main(sys.argv[2:])
+    if sys.argv[1] == "strategy":                 # Strategic Impact Intelligence (business impact, risks)
+        from . import strategy
+        return strategy.main(sys.argv[2:])
     if sys.argv[1] == "positions":                # company positions + pre-meeting briefings
         from . import positions
         return positions.main(sys.argv[2:])

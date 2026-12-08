@@ -1613,15 +1613,32 @@ STANCE_ORDER = ("supports", "asks_for", "concerned", "opposes", "neutral")
 
 @app.get("/positions/matrix", tags=["companies"],
          summary="Stakeholder matrix: organisation x topic -> stance, from verified positions (each with its exact "
-                 "quote and source). Neutral statements are left out unless include_neutral=true")
+                 "quote and source). Neutral statements are left out unless include_neutral=true. Topics are merged "
+                 "to one Topics key per meaning ('Tariffs' and 'Network tariffs' are one column); each position keeps "
+                 "its original wording. 'responses' lists who answered which public consultation (no stance inferred)")
 def positions_matrix(include_neutral: bool = False, topic: str | None = None,
                      user=Depends(require("read")), conn=Depends(db)):
     rows = conn.execute("""
-        SELECT id, company_id, company, coalesce(topic, 'Other') AS topic, stance, statement, quote, publisher, title,
-               url, published_at, chunk_id, source_id, lower(publisher) = lower(company) AS own_source
-        FROM approved_positions
-        WHERE (%(n)s OR stance <> 'neutral') AND (%(t)s::text IS NULL OR topic ILIKE '%%' || %(t)s || '%%')
+        SELECT id, company_id, company, matrix_topic AS topic, matrix_topic_key AS topic_key, topic AS wording, stance,
+               statement, quote, publisher, title, url, published_at, chunk_id, source_id, kind, own_source
+        FROM matrix_positions
+        WHERE (%(n)s OR stance <> 'neutral')
+          AND (%(t)s::text IS NULL OR matrix_topic_key = %(t)s OR matrix_topic ILIKE '%%' || %(t)s || '%%')
         ORDER BY published_at DESC NULLS LAST, id DESC""", {"n": include_neutral, "t": topic}).fetchall()
+    responses: dict = {}
+    for r in conn.execute("""
+            SELECT r.company_id, r.company, t.key AS topic_key, t.name AS topic, r.consultation_id, r.publisher,
+                   r.code, r.title, r.url, r.status, r.deadline, r.quote, r.source_id
+            FROM approved_consultation_respondents r
+            CROSS JOIN LATERAL unnest(CASE WHEN r.topic_keys = '{}' THEN ARRAY['other'] ELSE r.topic_keys END) k
+            JOIN topics t ON t.key = k
+            WHERE (%(t)s::text IS NULL OR t.key = %(t)s OR t.name ILIKE '%%' || %(t)s || '%%')
+            ORDER BY r.deadline DESC NULLS LAST""", {"t": topic}):
+        cell = responses.setdefault((r["company_id"] or r["company"], r["topic"]), {   # unlinked: by name, id None
+            "company_id": r["company_id"], "company": r["company"], "topic": r["topic"], "topic_key": r["topic_key"],
+            "consultations": []})
+        cell["consultations"].append({k: r[k] for k in ("consultation_id", "publisher", "code", "title", "url",
+                                                        "status", "deadline", "quote", "source_id")})
     cells: dict = {}
     for r in rows:
         cell = cells.setdefault((r["company_id"], r["topic"]), {"company_id": r["company_id"], "company": r["company"],
@@ -1631,16 +1648,21 @@ def positions_matrix(include_neutral: bool = False, topic: str | None = None,
     for cell in cells.values():   # the stance said most often; ties go to the most recent statement's stance
         top = max(cell["counts"].values())
         cell["stance"] = next(p["stance"] for p in cell["positions"] if cell["counts"][p["stance"]] == top)
-    companies = sorted({(c["company_id"], c["company"]) for c in cells.values()}, key=lambda x: x[1].lower())
+        cell["wordings"] = sorted({p["wording"] for p in cell["positions"] if p["wording"] != cell["topic"]})
+    companies = sorted({(c["company_id"], c["company"]) for c in [*cells.values(), *responses.values()]},
+                       key=lambda x: (x[0] is None, x[1].lower()))     # organisations in the graph first
     topic_n: dict = {}
-    for c in cells.values():
+    for c in [*cells.values(), *responses.values()]:
         topic_n[c["topic"]] = topic_n.get(c["topic"], 0) + 1
     topics = sorted(topic_n, key=lambda t: (-topic_n[t], t.lower()))
     return {"companies": [{"id": i, "name": n} for i, n in companies], "topics": topics,
             "cells": list(cells.values()), "stances": [s for s in STANCE_ORDER if include_neutral or s != "neutral"],
-            "positions": len(rows),
+            "responses": list(responses.values()), "positions": len(rows),
             "note": "Each position was extracted from a document and checked against its exact quote. own_source: "
-                    "the organisation's own publication; otherwise reported by the publisher."}
+                    "the organisation's own publication; otherwise reported by the publisher. Topics are merged by "
+                    "code to one Topics key; 'wordings' shows the original labels merged into a cell. 'responses': "
+                    "the organisation answered that public consultation (the regulator's page lists it); its answer "
+                    "is not read, so no stance is shown."}
 
 
 @app.get("/companies", tags=["companies"],
@@ -1805,9 +1827,9 @@ def meeting_brief(bid: int, user=Depends(current_user), conn=Depends(db)):
 #   collector_runs, changes, delivery_log, eval_runs, source_registry.onboarding_report
 # Admins only (manage_users), like /chat/messages: the trail holds every user's questions.
 AGENTS = ("onboarding", "collector", "detector", "graph", "positions", "companies", "resolver", "technology", "financial",
-          "news",
+          "news", "strategy",
           "ask", "digest", "briefer", "verifier", "evals", "delivery")
-LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "news", "ask", "digest", "briefer", "verifier"}
+LLM_AGENTS = {"graph", "positions", "companies", "resolver", "technology", "financial", "news", "strategy", "ask", "digest", "briefer", "verifier"}
 
 # Which agent made a model call, from the label it logged. Anchored patterns, so a user question that
 # happens to start with "verify" or "positions" stays with the Q&A agent.
@@ -1818,6 +1840,8 @@ AGENT_OF_CALL = r"""CASE
     WHEN question ~ '^resolver suggestions for \d+ pairs'            THEN 'resolver'
     WHEN question ~ '^meeting brief \d+'                             THEN 'briefer'
     WHEN question ~ '^positions \d+ chunk \d+'                       THEN 'positions'
+    WHEN question ~ '^positions consult v\d+ \d+'                    THEN 'positions'
+    WHEN question ~ '^strategy narrative '                           THEN 'strategy'
     WHEN question ~ '^company types for \d+ names'                   THEN 'companies'
     WHEN question ~ '^technology signals (v\d+ )?doc \d+'          THEN 'technology'
     WHEN question ~ '^financials (v\d+ doc \d+|dry-run )'           THEN 'financial'
@@ -2445,3 +2469,168 @@ def change_panel(cid: int, user=Depends(require("read")), conn=Depends(db)):
         {"id": c["id"], "start": c["happened_from"], "end": end, "subject": c["subject"], "rule": c["rule"]}).fetchall()
     c["context"] = _same_time_context(conn, c)
     return c
+
+
+# ------------------------------------------------------------------ Strategic Impact Intelligence (44)
+# Read-only views of the latest strategy run (python -m agent strategy run). Facts are the cards (verified by the
+# agent that made them); groupings, impact areas, kind / severity / confidence / horizon are inferred by named rules;
+# departments are generic TSO functions (assumption); narratives are model text checked against the cards
+# (prediction). No money is estimated anywhere.
+STRATEGY_AREAS = {"capex_opex": "CAPEX and OPEX", "procurement": "Procurement and supply chain",
+                  "regulatory": "Regulatory compliance", "infrastructure": "Infrastructure development",
+                  "grid_capacity": "Grid capacity", "project_delivery": "Project delivery", "financing": "Financing",
+                  "energy_security": "Energy security"}
+STRATEGY_LABELS = {
+    "verified": "A fact: an agent found it in an approved source and checked it (quote, number or official dataset).",
+    "inferred": "Found by code rules: why cards are grouped, which business areas they touch, risk or opportunity, "
+                "severity, confidence and horizon. Each rule is shown. A grouping is not a cause.",
+    "assumption": "Departments are generic TSO functions that usually own the area, not Elia's organisation.",
+    "prediction": "Model text (why it matters, what could happen next, what to look into), checked: it cites the "
+                  "cards it uses, adds no number that is not in them and uses cautious words."}
+STRATEGY_SEV = {"high": 0, "medium": 1, "low": 2}
+STRATEGY_COLS = """id, run_id, kind, pattern, title, summary, severity, confidence, horizon, score, impact, departments,
+    topics, company_ids, links, rationale, first_seen, last_seen, dedup_key, why, next, consider, narrative_model,
+    jsonb_array_length(evidence) AS evidence_count"""
+
+
+def _strategy_run(conn):
+    return conn.execute("""SELECT id, started_at, finished_at, cards_read, items, narratives, cost_usd, window_days
+                           FROM strategy_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1""").fetchone()
+
+
+def _strategy_item(r: dict) -> dict:
+    r = dict(r)
+    r["areas"] = [{"key": k, "name": STRATEGY_AREAS.get(k, k), "rules": v} for k, v in (r.pop("impact") or {}).items()]
+    r["status"] = {"facts": "verified", "links": "inferred", "areas": "inferred", "departments": "assumption",
+                   "narrative": "prediction" if r.get("why") else None}
+    return r
+
+
+@app.get("/strategy/overview", tags=["strategy"],
+         summary="Strategic Impact: the latest run in numbers: risks / opportunities / watch items per business area, "
+                 "severity, horizon and the functions concerned, plus what each label (verified / inferred / "
+                 "assumption / prediction) means")
+def strategy_overview(user=Depends(require("read")), conn=Depends(db)):
+    run = _strategy_run(conn)
+    if not run:
+        return {"run": None, "areas": [], "labels": STRATEGY_LABELS,
+                "note": "No strategy run yet: python -m agent strategy run"}
+    rows = conn.execute(f"SELECT {STRATEGY_COLS} FROM current_strategy_items ORDER BY score DESC").fetchall()
+    areas = []
+    for k, name in STRATEGY_AREAS.items():
+        its = [r for r in rows if k in (r["impact"] or {})]
+        areas.append({"key": k, "name": name, "items": len(its),
+                      "risk": sum(r["kind"] == "risk" for r in its),
+                      "opportunity": sum(r["kind"] == "opportunity" for r in its),
+                      "watch": sum(r["kind"] == "watch" for r in its),
+                      "high": sum(r["severity"] == "high" for r in its),
+                      "top": [{"id": r["id"], "title": r["title"], "kind": r["kind"], "severity": r["severity"]}
+                              for r in its[:3]]})
+    count = lambda f, vals: {v: sum(r[f] == v for r in rows) for v in vals}
+    depts: dict = {}
+    for r in rows:
+        for d in r["departments"]:
+            depts[d] = depts.get(d, 0) + 1
+    return {"run": run, "items": len(rows), "kinds": count("kind", ("risk", "opportunity", "watch")),
+            "severity": count("severity", ("high", "medium", "low")),
+            "horizons": count("horizon", ("now", "months", "years")),
+            "patterns": {p: sum(r["pattern"] == p for r in rows) for p in sorted({r["pattern"] for r in rows})},
+            "areas": areas, "departments": dict(sorted(depts.items(), key=lambda x: -x[1])),
+            "labels": STRATEGY_LABELS}
+
+
+@app.get("/strategy/items", tags=["strategy"],
+         summary="Risks, opportunities and watch items of the latest run, best first; filter by kind, business area, "
+                 "department, horizon or severity")
+def strategy_items(kind: Literal["risk", "opportunity", "watch"] | None = None, area: str | None = None,
+                   department: str | None = None, horizon: Literal["now", "months", "years"] | None = None,
+                   severity: Literal["high", "medium", "low"] | None = None, limit: int = Query(50, le=200),
+                   user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute(f"""
+        SELECT {STRATEGY_COLS},
+               (SELECT jsonb_agg(jsonb_build_object('id', e->>'id', 'category', e->>'category', 'title', e->>'title'))
+                FROM (SELECT e FROM jsonb_array_elements(evidence) e LIMIT 3) x) AS lead
+        FROM current_strategy_items
+        WHERE (%(k)s::text IS NULL OR kind = %(k)s) AND (%(a)s::text IS NULL OR impact ? %(a)s)
+          AND (%(d)s::text IS NULL OR %(d)s = ANY(departments)) AND (%(h)s::text IS NULL OR horizon = %(h)s)
+          AND (%(s)s::text IS NULL OR severity = %(s)s)
+        ORDER BY score DESC, id LIMIT %(n)s""",
+                        {"k": kind, "a": area, "d": department, "h": horizon, "s": severity, "n": limit}).fetchall()
+    return {"run": _strategy_run(conn), "count": len(rows), "items": [_strategy_item(r) for r in rows],
+            "labels": STRATEGY_LABELS}
+
+
+@app.get("/strategy/items/{iid}", tags=["strategy"],
+         summary="One item with all its evidence (the cards and their sources), why the cards were grouped, the rules "
+                 "behind kind / severity / confidence / horizon, the checked narrative, verified knowledge-graph facts "
+                 "about the organisations involved, and related items")
+def strategy_item(iid: int, user=Depends(require("read")), conn=Depends(db)):
+    r = conn.execute(f"SELECT {STRATEGY_COLS}, evidence FROM strategy_items i "
+                     "LEFT JOIN LATERAL (SELECT why, next, consider, model AS narrative_model FROM strategy_narratives n "
+                     "WHERE n.key = i.narrative_key AND n.status = 'checked') n ON true WHERE i.id = %s",
+                     (iid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "No such strategy item")
+    item = _strategy_item(r)
+    comp = list(r["company_ids"] or [])
+    item["organisations"] = conn.execute("SELECT id, name, kind FROM entities WHERE id = ANY(%s)", (comp,)).fetchall()
+    item["graph"] = conn.execute("""
+        SELECT g.id, sub.id AS subject_id, sub.name AS subject, g.predicate, obj.id AS object_id, obj.name AS object,
+               g.quote, coalesce(g.published_at, s.published_at) AS published_at, s.publisher, s.url
+        FROM graph_lines g JOIN entities sub ON sub.id = g.subject_cid JOIN entities obj ON obj.id = g.object_cid
+        JOIN approved_sources s ON s.id = g.source_id
+        WHERE (g.subject_cid = ANY(%(c)s) OR g.object_cid = ANY(%(c)s)) AND g.verdict = 'supported'
+          AND g.predicate NOT IN ('mentions', 'about_product') AND sub.kind <> 'document' AND obj.kind <> 'document'
+        ORDER BY coalesce(g.published_at, s.published_at) DESC NULLS LAST LIMIT 15""", {"c": comp}).fetchall() \
+        if comp else []
+    item["related"] = conn.execute("""
+        SELECT id, kind, title, severity FROM current_strategy_items
+        WHERE id <> %(id)s AND (topics && %(t)s OR company_ids && %(c)s::bigint[])
+        ORDER BY score DESC LIMIT 6""", {"id": iid, "t": r["topics"] or [], "c": comp}).fetchall()
+    item["labels"] = STRATEGY_LABELS
+    return item
+
+
+@app.get("/strategy/briefing", tags=["strategy"],
+         summary="Executive briefing from the latest run, built by code: headline numbers, top risks and "
+                 "opportunities with their checked 'why it matters', what is new since the previous run, the busiest "
+                 "business areas and what each function could look into. No new model call")
+def strategy_briefing(user=Depends(require("read")), conn=Depends(db)):
+    run = _strategy_run(conn)
+    if not run:
+        return {"run": None, "note": "No strategy run yet: python -m agent strategy run"}
+    rows = [_strategy_item(r) for r in conn.execute(
+        f"SELECT {STRATEGY_COLS} FROM current_strategy_items ORDER BY score DESC").fetchall()]
+    prev = conn.execute("""SELECT id FROM strategy_runs WHERE finished_at IS NOT NULL AND id < %s
+                           ORDER BY id DESC LIMIT 1""", (run["id"],)).fetchone()
+    prev_keys = {k for (k,) in conn.execute("SELECT dedup_key FROM strategy_items WHERE run_id = %s",
+                                             (prev["id"],)).fetchall()} if prev else set()
+    pick = lambda k: [{"id": r["id"], "title": r["title"], "severity": r["severity"], "confidence": r["confidence"],
+                       "horizon": r["horizon"], "areas": [a["name"] for a in r["areas"]], "why": r["why"],
+                       "summary": r["summary"]} for r in rows if r["kind"] == k][:3]
+    todo: dict = {}
+    for r in rows[:12]:
+        for c in r["consider"] or []:
+            todo.setdefault(c["department"], []).append({"item_id": r["id"], "item": r["title"], "action": c["action"]})
+    areas = sorted(((a["name"], sum(1 for r in rows if a["name"] in [x["name"] for x in r["areas"]]))
+                    for a in [{"name": n} for n in STRATEGY_AREAS.values()]), key=lambda x: -x[1])
+    return {"run": run, "generated_from": f"{run['cards_read']} verified cards of the last {run['window_days']} days",
+            "headline": {"items": len(rows), "risks": sum(r["kind"] == "risk" for r in rows),
+                         "opportunities": sum(r["kind"] == "opportunity" for r in rows),
+                         "high": sum(r["severity"] == "high" for r in rows),
+                         "act_now": sum(r["horizon"] == "now" and r["severity"] == "high" for r in rows)},
+            "top_risks": pick("risk"), "top_opportunities": pick("opportunity"),
+            "new_since_last_run": [{"id": r["id"], "title": r["title"], "kind": r["kind"]} for r in rows
+                                   if prev and r["dedup_key"] not in prev_keys][:8],
+            "areas": [{"name": n, "items": k} for n, k in areas if k], "by_department": todo,
+            "caveats": ["Facts come from approved public sources; nothing about Elia's internal plans, costs or "
+                        "organisation is known or assumed beyond generic TSO functions.",
+                        "Groupings show signals that occur together, not causes.",
+                        "No financial exposure is estimated.",
+                        "'Why it matters' and suggested checks are model text, checked against the cited cards; "
+                        "treat them as prompts for expert review."],
+            "labels": STRATEGY_LABELS}
+
+
+# The knowledge graph through the ontology (/kg/*): its own module, registered on this app.
+from . import kg_routes  # noqa: E402,F401

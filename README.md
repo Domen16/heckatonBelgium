@@ -980,7 +980,7 @@ Self-checks: `agent.selftest_estimate` (16), `collector.selftest_datasets` (14),
 | Financial (company results, ratings) | Financial agent (verified facts with value, period and quote; reads company releases and their PDFs) | built (2026-12-07); its first source is proposed |
 | Geopolitical | needs approved news / policy sources | future |
 | News | News agent (stories, rule-based ranking for Elia with reasons, verified one-line briefs) | built (2026-12-07) |
-| Business impact & risk | today only the labelled "what this may mean for Elia" estimate | future |
+| Business impact & risk | Strategic Impact Intelligence (business areas, cross-source patterns, risks / opportunities, checked recommendations, executive briefing; `docs/strategic-impact.md`) | built (2026-12-08) |
 
 
 ## Outages agent: who is offline, how many MW, from when to when (Domen, 2026-12-06)
@@ -1353,10 +1353,17 @@ Rule: every number comes from a real, verifiable publisher; each value keeps the
     (`qualifiers.method`).
   - mFRR: ENTSO-E publishes the same value for up and down, so it is stored once per country.
   - Germany has no A84 data under the German LFC block or Amprion; the three other German TSOs publish one common price.
-- **Elia ods132 (activated aFRR / mFRR volumes) and ods154 (available balancing volumes)**: source 75, *proposed*.
-  Elia's robots.txt disallows `/api/` for all crawlers; our approved ods134 source reads the same API with a recorded
-  exemption. Whether this source gets the same exemption is Domen's decision (add `robots_exempt_reason` to its config
-  and approve it).
+- **Elia ods132 (activated aFRR / mFRR volumes) and ods154 (available balancing volumes)**: source 75, *proposed*,
+  **not collectable**: Elia's robots.txt disallows `/api/` (and `/explore/dataset/*/download`) for all user agents, and
+  robots.txt is not bypassed (Domen, 2026-12-08). Note: approved sources 5 (ods134) and 46 (ods202/203) read the same
+  `/api/` path under a recorded exemption; whether they keep it is Domen's decision.
+  - **Permitted alternative for the available volumes (ods154)**: source 77, *proposed*,
+    `scripts/propose_entsoe_balancing_bids.sql`: the same data as Elia publishes it on the ENTSO-E Transparency Platform,
+    aggregated balancing energy bids (A24, processType A51 aFRR / A47 mFRR, BE control area), offered MW up and down per
+    quarter-hour. `web-api.tp.entsoe.eu` has no robots.txt; documented token API as source 74. Dry run 2026-12-08:
+    4 series x 96 values per day.
+  - **Activated volumes (ods132)**: no permitted machine source yet. ENTSO-E rejects documentType A83 for BE (tested).
+    Options: ask Elia for written permission for `/api/`, or use the CSV exports a person downloads by hand.
 - **API** `GET /markets/compare?market=day_ahead|afrr_up|afrr_down|mfrr|net_position`: per UTC day, each country's
   daily mean / min / max of the same published series, and Belgium minus the neighbours' mean (not for net positions).
   **Web**: Wiki → **BE vs neighbours**.
@@ -1375,3 +1382,37 @@ Rule: every number comes from a real, verifiable publisher; each value keeps the
   (`scripts/link_org_sources.sql`) and from regulators / press that report positions. First run: 29 positions, 6
   organisations (18 non-neutral).
 - `agent/agent/brief.py`: alerts without a source (e.g. `source_health`) no longer crash the digest step.
+
+### Cleanup and consultations (Domen, 2026-12-08)
+- **One column per meaning** (`db/init/43_matrix_consultations.sql`): positions keep the model's wording ("Tariffs",
+  "Network tariffs", "Storage" ...) and stay append-only; `position_topic_key(key, wording)` maps each to ONE Topics key
+  by code (wording = topic name or keyword, else the agent's key, else a keyword inside the wording, else other), view
+  `matrix_positions`. New topic **Cybersecurity** (parent network codes). The matrix now reads
+  `approved_company_positions` (superseded positions hidden). Each cell lists the wordings it merged.
+- **94 consultation pages** (`python -m agent positions consultations [--estimate]`, daily step 3d):
+  1. respondents, by code ($0): the page's own list ("Commentaires reçus (6): Elia, Febeg ..."); 4 pages list names,
+     32 respondents, matched to graph organisations when read. Shown as dashed "Responded" cells: the answers are
+     separate files we do not collect, so **no stance is inferred**.
+  2. the regulator's own proposal: one call per page version (not per chunk; ACER's repeated news sidebar cut),
+     quote check + verifier. Estimate before the run: <= $0.10, ~345k tokens; actual: $0.078, 57 verified CREG / ACER
+     positions. A per-chunk pass would have been 391 calls.
+  3. other organisations acting in the text: the existing mention path (code picks sentences; $0 where none).
+- `python -m agent.selftest_matrix`: respondent parser and merge rules (15 cases), $0.
+
+## Strategic Impact Intelligence (Domen, 2026-12-08)
+
+What the verified intelligence could mean for a TSO like Elia. Full description: `docs/strategic-impact.md`.
+- **Agent** `agent/agent/strategy.py` (`python -m agent strategy run [--estimate]`, daily step 6): reads the intel
+  cards (no new data, no separate graph); named rules map each card to 8 business areas (CAPEX / OPEX, procurement and
+  supply chain, regulatory compliance, infrastructure development, grid capacity, project delivery, financing, energy
+  security); code groups cards across agents and publishers (same topic, same organisation, unusual market days,
+  same day as an outage) and rates each item risk / opportunity / watch with severity, confidence and horizon and
+  the reasons; the top items get a short narrative from the small model, checked by code (cites the cards, no new
+  numbers, cautious words, actions start with a verb and cite a card) and cached per evidence set.
+- **Labels everywhere**: verified fact (cards) / inferred (rules) / assumption (generic TSO functions) / prediction
+  (checked model text). No euro exposure is estimated; nothing about Elia's internal operations is assumed.
+- **Data** `db/init/44_strategy.sql`; **API** `GET /strategy/overview`, `/strategy/items`, `/strategy/items/{id}`,
+  `/strategy/briefing`; **Web** Today → **Strategic impact** (dashboard, executive briefing, item pages with the
+  evidence and source explorer and knowledge-graph facts).
+- First run (2026-12-08): 183 cards → 17 items (3 risks, 7 opportunities, 7 watch), 12 narratives, $0.002.
+- Tests: `python -m agent.selftest_strategy` (27 checks incl. a live build), web `src/lib/domain/strategy.test.ts`.

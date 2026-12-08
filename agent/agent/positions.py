@@ -6,6 +6,8 @@
   python -m agent positions extract all --mentions       (daily: own pages + CREG/ACER/EC documents naming them)
   python -m agent positions topics "Elia"                 positions grouped by topic, with stance changes
   python -m agent positions timeline "Elia"               everything dated about the company, oldest first
+  python -m agent positions consultations [--estimate]    CREG / ACER consultation pages: respondents (code),
+                                                          the regulator's proposal (1 call per page), others acting
 
 extract: reads the documents of the company's approved sources (and with --mentions, approved CREG/ACER
 documents that name it), and asks the small model for the company's positions: topic, stance, one plain
@@ -164,7 +166,8 @@ def _done(conn) -> set[str]:
         "SELECT question FROM llm_usage WHERE question LIKE 'positions %%'")}
 
 
-def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
+def extract(conn, name: str, limit: int = 8, mentions: bool = False, source_ids: set | None = None,
+            quiet: bool = False) -> int:
     from .__main__ import log, spent_today
     c = _company(conn, name)
     if not c:
@@ -173,7 +176,9 @@ def extract(conn, name: str, limit: int = 8, mentions: bool = False) -> int:
     cid, cname = c[0], c[1]
     done = _done(conn)
     todo = [ch for ch in _chunks(conn, cid, cname, mentions)
-            if f"positions v4 {cid} chunk {ch[0]}" not in done][:limit]
+            if f"positions v4 {cid} chunk {ch[0]}" not in done and (source_ids is None or ch[1] in source_ids)][:limit]
+    if quiet and not todo:
+        return 0
     print(f"{cname}: {len(todo)} new document parts to read")
     run_id = uuid.uuid4()
     topics = _topics(conn)
@@ -271,6 +276,184 @@ def _store(conn, row: dict, verdict: str, reason: str, vmodel) -> bool:
                             ON CONFLICT (dedup_key) DO NOTHING RETURNING id""",
                          {**row, "verdict": verdict, "reason": (reason or "")[:300], "vmodel": vmodel}).fetchone()
     return bool(r)
+
+
+# ---------------------------------------------------------------- public consultations (CREG, ACER)
+# Three passes over the approved consultation pages, cheapest first:
+#   1. respondents, by code ($0): the page's own list of who answered ("Commentaires reçus (6) | Elia | Febeg ...").
+#      Stored as participation only; the answers are separate files we do not collect, so no stance is inferred.
+#   2. the regulator's own proposal: ONE model call per page version (not per chunk; the 'Latest News' sidebar that
+#      ACER repeats on every page is cut first), then the usual quote check + verifier. Cached by page version.
+#   3. other organisations acting in the text ("Elia proposes ..."): the existing mention path, code picks the
+#      sentences, the model only labels them; pages without such a sentence cost nothing.
+
+RESP_HEAD = re.compile(r"(?:See the responses received|Responses received|Commentaires re[çc]us(?:\s*\(\d+\))?|"
+                       r"R[ée]ponses re[çc]ues|Ontvangen reacties|Reacties ontvangen)[ \t]*:?[ \t]*", re.I)
+RESP_STOP = re.compile(r"^(?:next steps|[ée]tapes suivantes|volgende stappen|rapport de consultation|consultation "
+                       r"report|↓|latest news|privacy|see the evaluation|evaluation of|share|d[ée]cision|download|"
+                       r"r[ée]ponses|des r[ée]pondants|final version)", re.I)
+SIDEBAR = re.compile(r"\n\s*(?:↓\s*)?Latest News\b.*", re.S)
+CONSULT_PROMPT_NOTE = ("\nThis is a public consultation page of the regulator {company}: its proposal or draft decision "
+                       "is its position (kind: proposal). The page may be in French or Dutch; write the statement in "
+                       "English, copy the quote in the page's language.")
+
+
+def respondents_in(text: str) -> list[tuple[str, str]]:
+    """[(name, quote)] from a consultation page's own respondents list. Pure, $0.
+    The quote is the list as printed (header + names), so anyone can find it on the page."""
+    out: list[tuple[str, str]] = []
+    for m in RESP_HEAD.finditer(text or ""):
+        rest = text[m.end():]
+        first, _, after = rest.partition("\n")
+        names: list[str] = []
+        if first.strip():                               # inline: "Réponses reçues : FEBELIEC et VREG"
+            if RESP_STOP.match(first.strip()) or len(first.split()) > 12:
+                continue
+            names = [n.strip(" .;") for n in re.split(r",|;|\bet\b|\band\b|\ben\b", first) if n.strip(" .;")]
+            lines = [first]
+        else:                                           # one name per line until the next section
+            lines = []
+            for line in after.split("\n"):
+                s = line.strip()
+                if not s:
+                    if names:
+                        break
+                    continue
+                if RESP_STOP.match(s) or len(s) > 60 or len(s.split()) > 6 or s.endswith("."):
+                    break
+                lines.append(s)
+                if not s.startswith("("):               # "(Additional information)" is a link label, not a name
+                    names.append(s)
+        names = [n for n in names if 2 <= len(n) <= 60 and not re.fullmatch(r"[\d\W]+", n)
+                 and (n[0].isupper() or n[0].isdigit())]           # "lors de la consultation ..." is not a name
+        if names:
+            quote = (m.group(0).strip() + " " + " | ".join(lines)).strip()[:500]
+            out += [(n, quote) for n in names]
+    return list(dict.fromkeys(out))
+
+
+def _page_text(raw: str) -> str:
+    return SIDEBAR.sub("", raw or "")[:3500]
+
+
+def _consult_pages(conn):
+    return conn.execute("""
+        SELECT c.id, c.publisher, c.code, c.title, c.source_id, s.raw_text, coalesce(s.published_at, c.opened_at)
+        FROM approved_consultations c JOIN approved_sources s ON s.id = c.source_id
+        ORDER BY c.deadline DESC NULLS LAST""").fetchall()
+
+
+def consultation_estimate(conn) -> dict:
+    """What pass 2 would cost before anything runs: pages not yet read, tokens and dollars (upper bound)."""
+    done = _done(conn)
+    todo = [p for p in _consult_pages(conn) if f"positions consult v1 {p[4]}" not in done]
+    sys_tokens = (len(PROMPT) + 1200) // 4                      # prompt + the Topics list
+    tin = sum(sys_tokens + len(_page_text(p[5])) // 3 for p in todo)
+    tout = 450 * len(todo)
+    vin, vout = int(tin * 0.9), 250 * len(todo)                 # the verifier reads the page again, answers short
+    usd = (Decimal(tin) * llm.PRICE_IN + Decimal(tout) * llm.PRICE_OUT
+           + Decimal(vin) * verify.PRICE_IN + Decimal(vout) * verify.PRICE_OUT) / Decimal(1_000_000)
+    pages = _consult_pages(conn)
+    return {"pages_total": len(pages), "pages_to_read": len(todo), "already_read": len(pages) - len(todo),
+            "tokens_in": tin + vin, "tokens_out": tout + vout, "usd_upper_bound": float(round(usd, 4)),
+            "models": [llm.MODEL, verify.MODEL]}
+
+
+def consultations(conn, limit: int = 200, estimate_only: bool = False) -> int:
+    from .__main__ import log, spent_today
+    est = consultation_estimate(conn)
+    print("ESTIMATE:", json.dumps(est))
+    if estimate_only:
+        return 0
+    # 1. respondents (code)
+    comp_names: dict[str, int] = {}
+    for cid, in conn.execute("SELECT id FROM companies"):
+        for n in names_of(conn, cid):
+            comp_names.setdefault(n.lower(), cid)
+    new_resp = 0
+    for cons_id, publisher, code, title, sid, raw, _ in _consult_pages(conn):
+        for name, quote in respondents_in(raw):
+            r = conn.execute("""INSERT INTO consultation_respondents (consultation_id, source_id, name, company_id, quote)
+                                VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id""",
+                             (cons_id, sid, name, comp_names.get(name.lower()), quote)).fetchone()
+            new_resp += bool(r)
+    print(f"respondents: {new_resp} new rows (code, $0)")
+    # 2. the regulator's own proposal, one call per page version
+    done = _done(conn)
+    topics = _topics(conn)
+    tlist = "\n".join(f"{k}: {v}" for k, v in topics.items())
+    run_id = uuid.uuid4()
+    tot = {"pages": 0, "proposed": 0, "quote_not_found": 0, "bad_topic": 0, "supported": 0, "rejected": 0, "cost": 0.0}
+    for cons_id, publisher, code, title, sid, raw, published in _consult_pages(conn):
+        q = f"positions consult v1 {sid}"
+        if q in done or tot["pages"] >= limit:
+            continue
+        reg = _company(conn, publisher)
+        if not reg:
+            continue
+        if spent_today(conn) >= llm.DAILY_BUDGET - SAFETY_USD:
+            print(f"STOPPED: daily budget nearly used (${spent_today(conn):.4f} of ${llm.DAILY_BUDGET}).")
+            break
+        cid, cname = reg[0], reg[1]
+        text = _page_text(raw)
+        header = f"PUBLISHER: {publisher}\nTITLE: {title}" + (f"\nPUBLISHED: {published:%Y-%m-%d}" if published else "")
+        resp = litellm.completion(model=llm.MODEL, timeout=90, max_tokens=1500, reasoning_effort="minimal",
+                                  response_format={"type": "json_object"},
+                                  messages=[{"role": "system", "content": PROMPT.format(company=cname, topics=tlist)
+                                             + CONSULT_PROMPT_NOTE.format(company=cname)},
+                                            {"role": "user", "content": f"{header}\nTEXT:\n{text}"}])
+        u = llm.Usage(int(resp.usage.prompt_tokens or 0), int(resp.usage.completion_tokens or 0))
+        log(conn, run_id, 1, q, u)
+        tot["pages"] += 1
+        tot["cost"] += float(u.cost)
+        try:
+            found = json.loads(resp.choices[0].message.content or "{}").get("positions") or []
+        except (json.JSONDecodeError, AttributeError):
+            found = []
+        chunks = conn.execute("SELECT id, text FROM approved_chunks WHERE source_id = %s ORDER BY chunk_index",
+                              (sid,)).fetchall()
+        hay = citations._norm(f"{title} {text}")
+        cands, sents = [], []
+        for p in found[:4]:
+            if not isinstance(p, dict) or p.get("stance") not in STANCES:
+                continue
+            tot["proposed"] += 1
+            tkey = str(p.get("topic_key", "")).strip().lower()
+            topic = str(p.get("topic", "")).strip()[:60]
+            stmt, quote = str(p.get("statement", "")).strip()[:300], str(p.get("quote", "")).strip()[:500]
+            nq = citations._norm(quote)
+            chid = next((ch[0] for ch in chunks if nq and nq in citations._norm(ch[1])), None)
+            row = dict(company_id=cid, topic=topic or topics.get(tkey, tkey), stance=p["stance"], statement=stmt,
+                       quote=quote, source_id=sid, chunk_id=chid, published_at=published, extractor_model=llm.MODEL,
+                       run_id=run_id, dedup_key=f"p4c:{cid}:{sid}:{tkey}:{citations._norm(topic)}:{p['stance']}",
+                       topic_key=tkey if tkey in topics else None,
+                       kind=p.get("kind") if p.get("kind") in KINDS else "proposal")
+            if tkey not in topics or PERSON.search(stmt):
+                tot["bad_topic"] += 1
+                continue
+            if len(quote.split()) < 5 or nq not in hay:
+                tot["quote_not_found"] += 1
+                _store(conn, row, "quote_not_found", "the quote is not in the page text", None)
+                continue
+            cands.append(row)
+            stance = "" if p["stance"] == "neutral" else f' {p["stance"].replace("_", " ")}'
+            sents.append(f'{cname}{stance} (proposal on {topics[tkey].split(":")[0]}): {stmt} Quote: "{quote}"')
+        if cands:
+            v = verify.judge(conn, sents, None, kind="position", ref=f"positions consult {sid}",
+                             shared_evidence=f"{header}\nTEXT:\n{text}")
+            tot["cost"] += v["cost_usd"]
+            for row, vd in zip(cands, v["verdicts"]):
+                verdict = {"supported": "supported", "partly": "partially_supported"}.get(vd["verdict"], "unsupported")
+                tot["supported" if verdict == "supported" else "rejected"] += _store(conn, row, verdict, vd["reason"],
+                                                                                     v["model"])
+    print("REGULATOR PAGES:", json.dumps({k: round(v, 5) if isinstance(v, float) else v for k, v in tot.items()}))
+    # 3. other organisations acting in consultation text: code picks sentences, model labels only those
+    sids = {p[4] for p in _consult_pages(conn)}
+    for (name,) in conn.execute("SELECT name FROM companies ORDER BY name").fetchall():
+        if name.upper() in ("CREG", "ACER"):
+            continue
+        extract(conn, name, limit=500, mentions=True, source_ids=sids, quiet=True)
+    return 0
 
 
 POS_KEYS = ("id", "topic", "stance", "statement", "quote", "publisher", "title", "url", "published_at",
@@ -535,14 +718,18 @@ def main(argv: list[str]) -> int:
 
     import psycopg
     ap = argparse.ArgumentParser(prog="agent positions")
-    ap.add_argument("cmd", choices=["extract", "show", "brief", "timeline", "topics"])
-    ap.add_argument("company")
+    ap.add_argument("cmd", choices=["extract", "show", "brief", "timeline", "topics", "consultations"])
+    ap.add_argument("company", nargs="?", default="all")
+    ap.add_argument("--estimate", action="store_true", help="consultations: print the cost estimate, call nothing")
     ap.add_argument("--limit", type=int, default=8)
     ap.add_argument("--mentions", action="store_true")
     ap.add_argument("--topic")
     ap.add_argument("--as", dest="by", default="admin")
     a = ap.parse_args(argv)
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        if a.cmd == "consultations":                         # CREG / ACER consultation pages (see above)
+            sys.stdout.reconfigure(encoding="utf-8")
+            return consultations(conn, a.limit if a.limit != 8 else 200, a.estimate)
         if a.cmd == "extract" and a.company == "all":        # daily pipeline: every company with approved pages
             names = [n for (n,) in conn.execute("""SELECT DISTINCT c.name FROM company_source_links l
                                                    JOIN companies c ON c.id = l.company_id WHERE l.status = 'approved'""")]

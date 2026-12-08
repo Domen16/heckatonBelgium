@@ -26,9 +26,13 @@
 #   3c positions Companies agent: positions / statements / proposals of followed companies, from their own
 #               pages and from CREG/ACER/EC documents that name them (code picks the sentences); each gets a
 #               topic from the Topics table; quote + verifier checked                    LLM (only where a sentence fits)
+#   3d consultations CREG / ACER consultation pages: respondents listed on the page (code, $0), the regulator's
+#               own proposal (one call per NEW page version, cached), others acting in the text          LLM
 #   4 detect    find changes ONCE for everyone (prices, documents, new graph facts)
 #               and deliver them to matching watches (feeds; email/Teams are stubs)     free
 #   5 digests   a verified one-page briefing for each watch that is due                 LLM
+#   6 strategy  Strategic Impact: business areas, cross-source patterns, risks / opportunities from the
+#               verified cards (rules, $0); checked narratives for the top items (cached per evidence)  LLM
 # Paid steps stop by themselves at the daily cap (LLM_DAILY_BUDGET_USD); when one does (exit 3),
 # the pipeline still runs the free steps and skips the paid ones. Nothing is lost: the next run
 # picks up where this one stopped (done document parts are never read or paid for twice).
@@ -91,8 +95,10 @@ if ($capped) { Invoke-Step "3 resolve" "agent" "resolve run --no-llm" $false }
 else         { Invoke-Step "3 resolve" "agent" "resolve run" $false }
 Invoke-Step "3b companies" "agent"   ("companies classify" + $(if ($capped) { " --no-llm" } else { "" })) $false
 Invoke-Step "3c positions" "agent"   "positions extract all --mentions" $true
+Invoke-Step "3d consultations" "agent" "positions consultations" $true
 Invoke-Step "4 detect"  "collector" "detect --quiet" $false
 Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
+Invoke-Step "6 strategy" "agent"    ("strategy run" + $(if ($capped) { " --narratives 0" } else { "" })) $true
 
 Write-Log "PIPELINE END    spent today after: `$$(Get-Spent)"
 $results | Format-Table -AutoSize | Out-String | ForEach-Object { Write-Log $_ }

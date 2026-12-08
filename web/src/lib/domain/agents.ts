@@ -27,6 +27,7 @@ export const AGENT_INFO: Record<AgentKey, AgentInfo> = {
   news: { name: "News agent", does: "Groups the week's news into stories, ranks them for Elia by clear rules and writes one checked line per top story", stage: "understand", llm: true },
   financial: { name: "Financial agent", does: "Reads company releases and news for verified results, guidance, capital increases, bonds and ratings", stage: "understand", llm: true },
   technology: { name: "Technology agent", does: "Reads storage, hydrogen, offshore/HVDC, solar, EV and grid-tech news for verified milestones, capacities and costs", stage: "understand", llm: true },
+  strategy: { name: "Strategic impact agent", does: "Maps verified cards to business areas, groups signals across sources into risks and opportunities, and writes checked notes on what a TSO could look into", stage: "write", llm: true },
   ask: { name: "Q&A agent", does: "Answers questions from approved sources, citing each sentence", stage: "write", llm: true },
   digest: { name: "Digest writer", does: "Writes each watch's periodic digest", stage: "write", llm: true },
   briefer: { name: "Meeting briefer", does: "Writes pre-meeting briefings on a company", stage: "write", llm: true },

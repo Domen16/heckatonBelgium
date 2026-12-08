@@ -396,8 +396,9 @@ export async function BrowseCompare({ market }: { market?: string }) {
 }
 
 interface MatrixPosition { id: number; stance: string; statement: string; quote: string | null; publisher: string; title: string | null; url: string | null; published_at: string | null; own_source: boolean }
-interface MatrixCell { company_id: number; company: string; topic: string; stance: string; counts: Record<string, number>; positions: MatrixPosition[] }
-interface MatrixResult { companies: { id: number; name: string }[]; topics: string[]; cells: MatrixCell[]; stances: string[]; positions: number; note: string }
+interface MatrixCell { company_id: number; company: string; topic: string; stance: string; counts: Record<string, number>; positions: MatrixPosition[]; wordings?: string[] }
+interface MatrixResponse { company_id: number | null; company: string; topic: string; consultations: { consultation_id: number; publisher: string; code: string | null; title: string; url: string; status: string; deadline: string | null; quote: string }[] }
+interface MatrixResult { companies: { id: number | null; name: string }[]; topics: string[]; cells: MatrixCell[]; responses?: MatrixResponse[]; stances: string[]; positions: number; note: string }
 
 const STANCE: Record<string, { label: string; cls: string }> = {
   supports: { label: "Supports", cls: "bg-success-soft text-success border-success/30" },
@@ -407,29 +408,35 @@ const STANCE: Record<string, { label: string; cls: string }> = {
   neutral: { label: "Neutral", cls: "bg-muted text-muted-foreground border-border" },
 };
 const stanceOf = (s: string) => STANCE[s] ?? { label: s, cls: "bg-muted text-muted-foreground border-border" };
-const cellId = (c: { company_id: number; topic: string }) => `pos-${c.company_id}-${c.topic.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const cellId = (c: { company_id: number | null; company: string; topic: string }) => `pos-${c.company_id ?? slug(c.company)}-${slug(c.topic)}`;
+const respId = (c: MatrixResponse) => `resp-${c.company_id ?? slug(c.company)}-${slug(c.topic)}`;
 
 /** Stakeholder matrix: organisation x topic -> stance, each from verified positions with their quotes (GET /positions/matrix). */
 export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
   const r = await toResult(() => unwrap<MatrixResult>(api().GET("/positions/matrix", { params: { query: { include_neutral: !!neutral } } })));
   if (!r.ok) return <ErrorPanel title="Could not load the stakeholder matrix" message={r.message} />;
   const d = r.data;
-  if (!d.cells.length) return <EmptyState icon={Library} title="No positions yet">They appear once the Companies agent has read the organisations&apos; documents.</EmptyState>;
-  const cell = (cid: number, t: string) => d.cells.find((c) => c.company_id === cid && c.topic === t);
+  const responses = d.responses ?? [];
+  if (!d.cells.length && !responses.length) return <EmptyState icon={Library} title="No positions yet">They appear once the Companies agent has read the organisations&apos; documents.</EmptyState>;
+  const cell = (cid: number | null, t: string) => (cid == null ? undefined : d.cells.find((c) => c.company_id === cid && c.topic === t));
+  const resp = (co: { id: number | null; name: string }, t: string) =>
+    responses.find((c) => c.topic === t && (co.id != null ? c.company_id === co.id : c.company_id == null && c.company === co.name));
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {d.stances.map((s) => (
           <span key={s} className={`rounded-full border px-2 py-0.5 ${stanceOf(s).cls}`}>{stanceOf(s).label}</span>
         ))}
-        <span className="text-muted-foreground">· {d.positions} positions</span>
+        <span className="rounded-full border border-dashed px-2 py-0.5 text-muted-foreground">Responded to a consultation</span>
+        <span className="text-muted-foreground">· {d.positions} positions · {responses.length} consultation responses</span>
         <Link href={hrefWith("/wiki", { tab: "stakeholders" }, { neutral: neutral ? undefined : "1" })} className="ml-auto text-brand-strong hover:underline">
           {neutral ? "Hide neutral statements" : "Show neutral statements"}
         </Link>
       </div>
       <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="text-sm">
-          <caption className="px-3 pt-3 pb-1 text-left text-xs text-muted-foreground">Organisation × topic: the stance stated most often. Click a cell for its quotes.</caption>
+          <caption className="px-3 pt-3 pb-1 text-left text-xs text-muted-foreground">Organisation × topic: the stance stated most often. Similar topic labels are merged into one column. A dashed cell means the organisation answered a public consultation on the topic; its answer is not read, so no stance is shown.</caption>
           <thead>
             <tr className="border-b text-xs text-muted-foreground">
               <th scope="col" className="sticky left-0 bg-card px-3 py-2 text-left font-medium">Organisation</th>
@@ -440,15 +447,23 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
           </thead>
           <tbody>
             {d.companies.map((co) => (
-              <tr key={co.id} className="border-b last:border-0">
+              <tr key={co.id ?? co.name} className="border-b last:border-0">
                 <th scope="row" className="sticky left-0 bg-card px-3 py-2 text-left font-medium whitespace-nowrap">
-                  <Link href={wikiHref.entity(co.id)} className="hover:underline">{co.name}</Link>
+                  {co.id != null ? <Link href={wikiHref.entity(co.id)} className="hover:underline">{co.name}</Link>
+                    : <span title="Named in a consultation's respondents list; not yet in the knowledge graph">{co.name}</span>}
                 </th>
                 {d.topics.map((t) => {
                   const c = cell(co.id, t);
+                  const rs = resp(co, t);
                   const n = c ? Object.values(c.counts).reduce((a, b) => a + b, 0) : 0;
                   return (
                     <td key={t} className="px-2 py-1.5">
+                      {!c && rs && (
+                        <a href={`#${respId(rs)}`} className="inline-block rounded border border-dashed px-1.5 py-0.5 text-xs whitespace-nowrap text-muted-foreground"
+                           title={rs.consultations.map((x) => `${x.publisher} ${x.code ?? ""}`).join(", ")}>
+                          Responded{rs.consultations.length > 1 ? ` (${rs.consultations.length})` : ""}
+                        </a>
+                      )}
                       {c && (
                         <a href={`#${cellId(c)}`} className={`inline-block rounded border px-1.5 py-0.5 text-xs whitespace-nowrap ${stanceOf(c.stance).cls}`}
                            title={Object.entries(c.counts).map(([s, k]) => `${stanceOf(s).label}: ${k}`).join(", ")}>
@@ -468,6 +483,7 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
         {d.cells.map((c) => (
           <div key={cellId(c)} id={cellId(c)} className="scroll-mt-24 rounded-lg border bg-card p-3">
             <p className="mb-2 text-sm font-medium">{c.company} · <span className="text-muted-foreground">{c.topic}</span></p>
+            {!!c.wordings?.length && <p className="-mt-1 mb-2 text-xs text-muted-foreground">Also worded as: {c.wordings.join(" · ")}</p>}
             <ul className="space-y-2">
               {c.positions.map((p) => (
                 <li key={p.id} className="text-sm">
@@ -485,6 +501,26 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
         ))}
         <p className="text-xs text-muted-foreground">{d.note}</p>
       </section>
+      {!!responses.length && (
+        <section aria-labelledby="resp-list" className="space-y-3">
+          <h2 id="resp-list" className="text-sm font-semibold">Who answered public consultations</h2>
+          {responses.map((c) => (
+            <div key={respId(c)} id={respId(c)} className="scroll-mt-24 rounded-lg border border-dashed bg-card p-3">
+              <p className="mb-2 text-sm font-medium">{c.company} · <span className="text-muted-foreground">{c.topic}</span></p>
+              <ul className="space-y-2">
+                {c.consultations.map((x) => (
+                  <li key={x.consultation_id} className="text-sm">
+                    <a href={x.url} target="_blank" rel="noreferrer" className="text-brand-strong hover:underline">{x.publisher} {x.code ?? ""}</a>{" "}
+                    <span className="text-muted-foreground">{x.title}</span>
+                    <blockquote className="mt-1 border-l-2 pl-2 text-xs text-muted-foreground italic">“{x.quote}”</blockquote>
+                    <p className="mt-0.5 text-xs text-muted-foreground">Listed by the regulator as a respondent · {x.status} · deadline {fmtDate(x.deadline)}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

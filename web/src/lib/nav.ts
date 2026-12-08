@@ -1,6 +1,6 @@
 import {
   Bell, BookOpenText, Bot, Building2, ChartColumnBig, Cpu, Database, Eye, Inbox, LayoutGrid, LayoutDashboard, Library,
-  Network, Scale, Settings, Sparkles, UtilityPole, type LucideIcon,
+  Network, Scale, Settings, Sparkles, Target, UtilityPole, type LucideIcon,
 } from "lucide-react";
 
 /** Screens grouped by what the user is doing: today's attention, one subject, research, running the system. */
@@ -31,6 +31,7 @@ export const NAV_GROUPS: NavGroup[] = ["Today", "Areas", "Research", "Admin"];
 export const NAV: NavItem[] = [
   { href: "/overview", label: "Overview", short: "Today", icon: LayoutGrid, group: "Today", permission: "read", phone: true },
   { href: "/feed", label: "Feed", short: "Feed", icon: Bell, group: "Today", permission: "read", badge: "unread" },
+  { href: "/strategy", label: "Strategic impact", short: "Strategy", icon: Target, group: "Today", permission: "read" },
   { href: "/areas", label: "All areas", short: "Areas", icon: LayoutDashboard, group: "Areas", permission: "read", phone: true, phoneOnly: true },
   { href: "/areas/markets", label: "Markets", short: "Markets", icon: ChartColumnBig, group: "Areas", permission: "read" },
   { href: "/areas/regulation", label: "Regulation", short: "Regulation", icon: Scale, group: "Areas", permission: "read" },
