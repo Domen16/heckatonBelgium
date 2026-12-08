@@ -8,6 +8,7 @@ the heads were fitted on.
     .venv/bin/python serve_laya.py                 # 127.0.0.1:8765, policy/, mps when there is one
 
     GET  /v1/models    the model's name, its questions and its fit results (the app's reachability check)
+    POST /v1/ask       {"state": "...", "questions": {...}} -> {"answers": {id: {choice, probabilities, score}}}
     POST /v1/decide    {"card": "COLLEAGUE ..."} ->
                        {"important": true, "p_important": 0.81, "level": 2, "level_name": "important",
                         "score": 62, "agents": [{"id": "balancing", "p": 0.77}, ...], "seconds": 6.2}
@@ -87,6 +88,8 @@ def main() -> None:
     info = {"id": name, "engine": agent.model_id, "questions": qs,
             "fitted_at": datetime.fromtimestamp(manifest.stat().st_mtime).astimezone().isoformat() if fitted and manifest.exists() else None,
             "fit": json.loads(results.read_text()) if results.exists() else None}
+    zs_news = HERE.parent / "results" / "laya-zero-shot-news.json"   # the shipped model on the same news items
+    info["zero_shot_news"] = json.loads(zs_news.read_text()).get("news") if zs_news.exists() else None
     lock = threading.Lock()   # one card at a time on the GPU; the app calls one by one anyway
 
     class Handler(BaseHTTPRequestHandler):
@@ -104,6 +107,8 @@ def main() -> None:
             self._send(404, {"error": "not found"})
 
         def do_POST(self):  # noqa: N802
+            if self.path.rstrip("/") == "/v1/ask":
+                return self._ask()
             if self.path.rstrip("/") != "/v1/decide":
                 return self._send(404, {"error": "not found"})
             try:
@@ -119,6 +124,27 @@ def main() -> None:
                 except Exception as e:   # noqa: BLE001 - the app falls back to the rules on any error
                     return self._send(500, {"error": f"{type(e).__name__}: {str(e)[:300]}"})
             self._send(200, {"model": name, **out})
+
+        def _ask(self):
+            """Any typed questions on any state (the app's news classification uses this). Questions the heads were
+            fitted on use them; the rest are answered by the shipped model."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, MAX_CARD * 4)) or b"{}")
+                state, questions = body.get("state") or "", body.get("questions") or {}
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "send JSON: {\"state\": \"...\", \"questions\": {...}}"})
+            if not state.strip() or len(state) > MAX_CARD or not isinstance(questions, dict) or not 0 < len(questions) <= 40:
+                return self._send(400, {"error": f"state must be 1 to {MAX_CARD} characters, with 1 to 40 questions"})
+            with lock:
+                t = time.perf_counter()
+                try:
+                    res = agent.predict(state, questions)
+                except Exception as e:   # noqa: BLE001
+                    return self._send(500, {"error": f"{type(e).__name__}: {str(e)[:300]}"})
+            answers = {q: {k: a.get(k) for k in ("choice", "probabilities", "score") if a.get(k) is not None}
+                       for q, a in (res.get("answers") or {}).items()}
+            self._send(200, {"model": name, "answers": answers, "seconds": round(time.perf_counter() - t, 2)})
 
         def log_message(self, fmt, *args):
             print(f"{self.address_string()} {fmt % args}", file=sys.stderr)

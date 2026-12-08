@@ -10,7 +10,7 @@ On top sits an AI layer (see [docs/AI-PLAN.md](docs/AI-PLAN.md)):
 - **Writer and verifier:** an LLM writes the briefing, and a verifier drops any sentence whose numbers do not match its sources.
 - **Chat:** a chat assistant answers questions with read-only tools and cites every figure.
 - **Local classifier:** a small model fine-tuned with LoRA on Claude's labels and colleagues' corrections tags news by importance and product. Training is in [training/](training/README.md).
-- **Laya:** [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya), a local decision model with heads fitted on Claude's and colleagues' labels, decides per colleague which change stories to send and which specialist agents look ([training/README.md](training/README.md#laya)).
+- **Laya:** [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya), a local decision model with heads fitted on Claude's and colleagues' labels, decides per colleague which change stories to send and which specialist agents look ([training/README.md](training/README.md#laya)). It also classifies every new news item (about power? topic, timing, importance, region, which data it could move) and decides whether the agents check the data for its effect and who is told ([docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md#8-news-through-laya-backendappainews_layapy)).
 
 Without any API key the app still runs facts-only.
 
@@ -99,7 +99,8 @@ opens the welcome screen. See `docs/FRONTEND.md` for the design rules and the ch
 - **My setup** (`/me`): edit everything the onboarding suggested, including how often to hear about changes (with a 30-day preview) and which detectors to use; see `docs/PERSONALISATION.md`.
 - **Admin** (`/admin`):
   - **Change detectors:** how notifications are decided, the live calibration check, every finding with its chart, and "Run now".
-  - **Laya:** rules / shadow / live, how Laya compares with the rules, Claude and colleagues, and the label queue (important or not, which agents should look).
+  - **Pipeline:** every change story and every news item end to end: what triggered it, the card sent to Laya, what Laya said, the agents it called, what each wrote, and the full response.
+  - **Laya:** rules / shadow / live for change stories and off / shadow / live for news, how Laya compares with the rules, Claude and colleagues, and the label queue (important or not, which agents should look).
   - **Agents:** the built-in specialist agents and the ones colleagues add.
   - **News labels:** the label queue for colleagues (disagreements first), agreement between the local model, Claude and colleagues, and training-data downloads.
   - **Data sources:** collector job health, backfill progress, series catalogue (coverage, source, licence), news feed status, database stats.
@@ -213,6 +214,9 @@ Why it is built this way, every technique, the calibration table and the measure
 | `GET /api/evidence/products` | the evidence products agents can get |
 | `GET`/`POST /api/agents`, `PUT`/`DELETE /api/agents/{id}` | specialist agents (built-in ones can be edited or switched off, not deleted) |
 | `GET /api/laya`, `POST /api/laya/mode` | Laya's status, statistics and system prompt; switch rules / shadow / live |
+| `POST /api/laya/news-mode` | Laya on news: off / shadow / live |
+| `GET /api/pipeline?show=`, `GET /api/pipeline/{id}`, `POST …/rerun`, `POST …/investigate` | change stories end to end (Admin → Pipeline) |
+| `GET /api/pipeline/news?show=`, `GET /api/pipeline/news/{id}`, `POST …/rerun`, `POST …/investigate` | news items through Laya end to end: classification, decision, agents, response |
 | `GET /api/laya/decisions?queue=1`, `GET /api/laya/decisions/{id}` | decisions, with the label queue first; one with its card and raw answer |
 | `POST /api/laya/decisions/{id}/label`, `POST …/retry` | a colleague's label; ask Laya again |
 | `GET /api/ai/training-data?split=&task=news\|laya\|all` | training data for the local model |
@@ -245,6 +249,8 @@ source .env && psql "postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$D
 | `series_links` | pairs of graphs that move together, recomputed daily |
 | `laya_decisions` | Laya's (or the rules') answer per story and profile: card, raw answer, important, score, agents and evidence, the rules' answer |
 | `laya_labels` | labels for those decisions from `claude`, `human` and `thumb` |
+| `news_decisions` | Laya's classification of each news item: about power, topic, timing, importance, region, data it could move, check the data, roles to tell, the agents' plan, every answer |
+| `news_laya_labels` | labels for Laya's news questions, per item and labeller |
 | `agents` | specialist agents: name, specialty, categories, built in or added, on or off |
 | `investigations` | one agents' run per alert: evidence, each agent's findings, the lead's conclusion, sources, number checks |
 | `outages` | power plant outage reports (ENTSO-E A80): one row per report and generation unit, the newest revision kept. Plants only, no personal data. |
@@ -278,6 +284,8 @@ ORDER BY value DESC LIMIT 20;
 | `CLASSIFIER_URL`, `CLASSIFIER_MODEL` | empty, `llama3.1:latest` | local classifier (Ollama or `mlx_lm.server`), e.g. `http://host.docker.internal:11434/v1` |
 | `LAYA_API`, `LAYA_URL`, `LAYA_MODEL`, `LAYA_MODE` | `laya`, `http://host.docker.internal:8765/v1`, `laya-fitted`, `shadow` | Laya's server (`training/laya/serve_laya.py`; `LAYA_API=openai` for a generative model); `rules`, `shadow` or `live` (also in Admin → Laya) |
 | `LAYA_AGENT_P` | `0.5` | how sure Laya must be to send a specialist |
+| `LAYA_NEWS_MODE`, `LAYA_NEWS_PER_RUN`, `LAYA_NEWS_DAYS` | `shadow`, `25`, `2` | Laya on news: off, shadow or live (also in Admin → Laya); items per run (every 3 minutes); how far back new items are picked up |
+| `NEWS_INVESTIGATIONS_PER_DAY` | `6` | automatic data checks started by news |
 | `LAYA_TIMEOUT_S`, `LAYA_MAX_PER_RUN`, `LAYA_RELAX` | `90`, `20`, `3` | per call; calls per profile and run; how much less rare a story Laya may still see |
 | `INVESTIGATE_AUTO`, `INVESTIGATIONS_PER_DAY`, `AGENT_MAX_STEPS` | `1`, `10`, `3` | agents start on their own when Laya says important; cap per day; tool steps per agent |
 | `EMBED_MODEL`, `EMBED_PER_MIN` | `gemini-embedding-001`, `90` | embeddings for profiles and news (needs `GEMINI_API_KEY`); each text counts against the per-minute quota (free tier: 100) |

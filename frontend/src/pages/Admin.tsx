@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
-import { ArrowRight, Bot, Database, Gauge, Microscope, Play, Radar, Search, ShieldCheck, Sparkles, Tags } from 'lucide-react'
+import { ArrowRight, Bot, Database, Gauge, Microscope, Play, Radar, Search, ShieldCheck, Sparkles, Tags, Workflow } from 'lucide-react'
 import { api, type DetectorId, type Finding } from '../api'
 import { DETECTOR_LABEL, DETECTOR_ORDER, DETECTOR_TEXT, detectorIcon, FindingChartView, FindingSummary, rarityText } from '../components/Changes'
 import { Badge, Card, ErrorNote } from '../components/ui'
@@ -11,6 +11,7 @@ const Review = lazy(() => import('./Review'))
 const Sources = lazy(() => import('./Sources'))
 const LayaAdmin = lazy(() => import('./LayaAdmin'))
 const AgentsAdmin = lazy(() => import('./AgentsAdmin'))
+const PipelineAdmin = lazy(() => import('./PipelineAdmin'))
 
 const ORDER: DetectorId[] = DETECTOR_ORDER
 
@@ -190,6 +191,7 @@ function Changes() {
 export default function Admin() {
   const tabs = [
     { to: 'changes', icon: <Radar />, label: 'Change detectors' },
+    { to: 'pipeline', icon: <Workflow />, label: 'Pipeline' },
     { to: 'laya', icon: <Sparkles />, label: 'Laya' },
     { to: 'agents', icon: <Bot />, label: 'Agents' },
     { to: 'labels', icon: <Tags />, label: 'News labels' },
@@ -207,6 +209,7 @@ export default function Admin() {
         <Routes>
           <Route index element={<Navigate to="/admin/changes" replace />} />
           <Route path="changes" element={<Changes />} />
+          <Route path="pipeline" element={<PipelineAdmin />} />
           <Route path="laya" element={<LayaAdmin />} />
           <Route path="agents" element={<AgentsAdmin />} />
           <Route path="labels" element={<Review />} />

@@ -277,7 +277,47 @@ validation cards (see `training/README.md`). Colleagues' labels and thumbs make 
 colleague's role and feedback, so the same story can be important for one and not for another. Admin → Laya shows
 how often Laya agrees with each source, with disagreements first in the label queue.
 
-## 8. Where to see it
+## 8. News through Laya (`backend/app/ai/news_laya.py`)
+
+Every few minutes (`laya.news` in the collector, `LAYA_NEWS_PER_RUN` items, newest first, from the last
+`LAYA_NEWS_DAYS` days) each new news item goes through Laya:
+
+```
+new news item ─► card: source kind, source, language, date, title, text (the item alone)
+              ─► Laya, one question: about electricity or energy?            (general news mostly stops here)
+              ─► Laya, the rest (energy, regulator and TSO sources always get here):
+                   topic · timing (already happened / announced for later / background) · importance (0–3)
+                   region (Belgium / a neighbour / the EU / elsewhere)
+                   which data it could move: prices, balancing, renewables, load, flows, outages, reserves
+                   should the agents check the data? · per role profile: tell them now?
+              ─► news_decisions
+              ─► check the data? every condition must hold:
+                   Laya ≥ 50% sure · Belgium, a neighbour or the EU · not background · some data ≥ 50% · importance ≥ low
+                 yes ─► investigation: the news analyst and the specialists for that data (at most 3), starting from
+                        that data's graph around the publication date (or the last two days, for news announced for later)
+                        "already happened": has it shown up in the data? where, when, how much, or nothing visible
+                        "announced": what will it change, when and by how much; what to watch
+                        the lead concludes with an impact: already visible · expected · none visible · unclear
+              ─► tell: a role is told when Laya is ≥ 50% sure, the news is about Belgium, a neighbour or the EU,
+                       and of at least medium importance (live mode only; at most NEWS_ALERTS_PER_DAY per profile)
+```
+
+The card holds the item alone. With the market data of the moment in the card, the shipped model called every item
+"about power", so the data is left to the agents, who read it when they check.
+
+| Mode (`LAYA_NEWS_MODE`, or Admin → Laya → News) | What happens |
+|---|---|
+| `off` | Laya does not read the news. The rule-based news alerts are unchanged. |
+| `shadow` (default) | Every item is classified and stored; the agents check the data when Laya says so (at most `NEWS_INVESTIGATIONS_PER_DAY`, 6 by default). Nothing is sent. |
+| `live` | As shadow, and the roles Laya picks get a news alert (held 15 minutes, like other news alerts). |
+
+**Training.** Labels for these questions are kept in `news_laya_labels`, one per item and labeller (`claude` as
+teacher; a colleague's label wins). `python -m app.ai.news_laya --export` writes the fitting rows, and `--questions`
+writes the questions, into `training/data/`. `fit_laya.py` then fits the news heads in the same run as the triage
+heads (one quarter of the items by id is held out to score them; colleagues' labels will be the test set). Admin →
+Laya shows the fitted news heads against the shipped model on those items.
+
+## 9. Where to see it
 
 - **Inbox:** change alerts carry the detector, the days and a rarity pill. The newest unread one opens by itself with:
   - its chart (the days around the change, with the window shaded and the usual level dashed, or the day's pattern against the usual band);
@@ -287,7 +327,9 @@ how often Laya agrees with each source, with disagreements first in the label qu
 - **Home:** the inbox card shows changes with their rarity.
 - **My setup:** "Changes in your graphs": on or off, the three settings with their 30-day preview, and one switch per detector.
 - **Inbox, under each change alert:** "Analysis by the specialist agents": Laya's verdict and plan, the lead's conclusion with cited sources, each agent's findings, and every chart of the evidence they read. "Investigate with the agents" starts one by hand.
-- **Admin → Laya:** the mode, how Laya compares with the rules, Claude and colleagues, the label queue, and the system prompt.
+- **Admin → Pipeline:** every story end to end: the changes that triggered it (with the chart), the card sent to Laya, Laya's answer and probabilities next to the rules and the labels, each agent's full output, and the lead's response with its evidence and the full JSON. "Ask Laya again and run its agents" runs a stored story through the current Laya as a new trace (mode `rerun`); those traces never decide what reaches an inbox.
+- **Admin → Pipeline → News:** every news item through Laya: the item and the card, every answer with its probability next to Claude's and colleagues' labels, the data it could move and the roles it would tell (as bars against the 50% line), the check decision with each condition, the alerts sent, each agent's output and the lead's response with its impact badge. "Ask Laya again" classifies the item afresh (mode `rerun`); "Have the agents check the data" starts a check by hand.
+- **Admin → Laya:** the mode (and the news mode), how each Laya model compares with the rules, Claude and colleagues, the fitted model against the rules on held-out cards, the questions Laya answers, and the label queue.
 - **Admin → Agents:** the built-in specialists and your own; add, edit, switch off.
 - **Admin → Change detectors:**
   - the pipeline;
@@ -300,7 +342,7 @@ how often Laya agrees with each source, with disagreements first in the label qu
   - `my_alerts` includes change alerts;
   - rule 13 tells the agent how to explain a change.
 
-## 9. Limits and next steps
+## 10. Limits and next steps
 
 - **Hourly resolution.** A 15-minute imbalance spike is averaged into its hour. Spikes stay with the alert levels and anomaly rules, which work on raw values.
 - **Causes are interpretations.** A finding says what changed and how rare it is. The agents propose causes with a confidence and say what the evidence does not explain; a co-movement in the evidence is not proof.

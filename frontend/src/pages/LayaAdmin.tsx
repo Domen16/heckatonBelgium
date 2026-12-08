@@ -3,8 +3,10 @@
    model on held-out cards), and is where colleagues label its decisions (the gold standard it is judged on and
    trained towards). */
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Bot, Check, RotateCw, Sparkles, X } from 'lucide-react'
-import { api, type LayaDecisionRow, type LayaRaw, type LayaResp, type LayaVs, type PlanItem } from '../api'
+import { api, type LayaDecisionRow, type LayaRaw, type LayaResp, type LayaVs, type NewsFit, type PlanItem } from '../api'
+import { LayaProbs, parseRaw } from '../components/LayaProbs'
 import { DETECTOR_LABEL, rarityText } from '../components/Changes'
 import { Badge, Card, ErrorNote } from '../components/ui'
 import { fmtAgo, fmtNum } from '../format'
@@ -17,45 +19,63 @@ const MODES: { id: LayaResp['status']['mode']; label: string; text: string }[] =
 ]
 
 const pct = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`)
-const LABELLER: Record<string, string> = { claude: 'Claude (teacher)', human: 'Colleagues (gold)', thumb: 'Thumbs on alerts' }
-const LABELLERS = ['human', 'claude', 'thumb']
+const NEWS_MODES: { id: LayaResp['news']['mode']; label: string; text: string }[] = [
+  { id: 'off', label: 'Off', text: 'Laya does not read the news.' },
+  { id: 'shadow', label: 'Shadow', text: 'Every new item is classified, and the agents check the data when Laya says so; nothing is sent.' },
+  { id: 'live', label: 'Live', text: 'As shadow, and the colleagues Laya picks get a news alert.' },
+]
 
-/** The answer serve_laya.py gave, if this decision came from it (a generative model's answer has no probabilities). */
-function parseRaw(raw: string | null | undefined): LayaRaw | null {
-  if (!raw) return null
-  try {
-    const r = JSON.parse(raw)
-    return typeof r?.p_important === 'number' && Array.isArray(r.agents) ? r as LayaRaw : null
-  } catch { return null }
-}
-
-/** Laya's probabilities for one card: send it or not, the level, and each specialist against the cut-off. */
-function LayaProbs({ r, agentP, names }: { r: LayaRaw; agentP: number; names: Record<string, string> }) {
-  const ranked = [...r.agents].sort((a, b) => b.p - a.p)
-  const over = ranked.filter((a) => a.p >= agentP).slice(0, 3)
-  const sent = new Set((r.important ? (over.length ? over : ranked.slice(0, 1)) : []).map((a) => a.id))
+/** The fitted news heads on held-out items, next to the shipped model on the same items. */
+function NewsFitCard({ srv, roles }: { srv: NonNullable<LayaResp['status']['server']>; roles: Record<string, string | null> }) {
+  const n = srv.fit?.news
+  const z = srv.zero_shot_news ?? null
+  if (!n) return null
+  const newsHeads = Object.entries(srv.fit?.fit?.heads ?? {}).filter(([q]) => q.startsWith('news_'))
+  const roleName = (id: string) => roles[id] ?? id.slice(0, 8)
+  const line = (label: string, zv: string, nv: string) => <tr><td>{label}</td>{z && <td className="num">{zv}</td>}<td className="num"><b>{nv}</b></td></tr>
+  const prf = (x: NewsFit['inspect'] | undefined) => (x ? `${pct(x.precision)} / ${pct(x.recall)}` : '–')
   return (
-    <div className="laya-probs">
-      <div className="small">
-        Send it: <b>{pct(r.p_important)}</b> sure ({r.important ? 'yes' : 'no'}) · level <b>{r.level_name}</b>
-        {r.seconds ? <span className="muted"> · {r.seconds.toFixed(1)} s</span> : null}
+    <Card title="Laya on news, on items it was not fitted on"
+      foot={<>{n.items} held-out news items labelled by Claude ({n.inspect.positives} worth a check, {n.power.positives} about power). Precision / recall: of what Laya says yes to, right; of the yes items, found. "Strict rule" is the check decision the app makes (every condition must hold).</>}>
+      <div className="table-wrap">
+        <table className="data">
+          <thead><tr><th />{z && <th className="num">Shipped</th>}<th className="num">{srv.id}</th></tr></thead>
+          <tbody>
+            {line('About power (accuracy)', pct(z?.power_accuracy), pct(n.power_accuracy))}
+            {line('Topic', pct(z?.topic_accuracy), pct(n.topic_accuracy))}
+            {line('Timing', pct(z?.timing_accuracy), pct(n.timing_accuracy))}
+            {line('Region', pct(z?.region_accuracy), pct(n.region_accuracy))}
+            {line('Importance (exact)', pct(z?.importance_accuracy), pct(n.importance_accuracy))}
+            {line('Data it could move (P / R)', prf(z?.categories), prf(n.categories))}
+            {line('Check the data (P / R)', prf(z?.inspect), prf(n.inspect))}
+            {line('Check, strict rule (P / R)', prf(z?.inspect_strict_rule), prf(n.inspect_strict_rule))}
+            {line('Who to tell (P / R)', prf(z?.roles), prf(n.roles))}
+            {line('Seconds per item', z?.median_seconds == null ? '–' : `${z.median_seconds}`, n.median_seconds == null ? '–' : `${n.median_seconds}`)}
+          </tbody>
+        </table>
       </div>
-      <div className="small muted">Specialists{r.important ? `: sent when at least ${pct(agentP)} sure (the line), at most 3` : ': none sent, as the story is not sent'}</div>
-      <div className="prob-list">
-        {ranked.map((a) => (
-          <div className="prob-row" key={a.id} title={`${names[a.id] ?? a.id}: ${pct(a.p)}${sent.has(a.id) ? ', sent' : ''}`}>
-            <span className="prob-name">{names[a.id] ?? a.id}</span>
-            <span className="prob-track">
-              <span className={`prob-fill ${sent.has(a.id) ? 'on' : ''}`} style={{ width: `${Math.max(a.p * 100, 1)}%` }} />
-              <span className="prob-cut" style={{ left: `${agentP * 100}%` }} />
-            </span>
-            <span className="prob-val">{pct(a.p)}</span>
+      {newsHeads.length > 0 && (
+        <details style={{ marginTop: 8 }}>
+          <summary className="small">Each news question: the shipped model against the fitted head, in cross-validation on the training items</summary>
+          <div className="table-wrap">
+            <table className="data small">
+              <thead><tr><th>Question</th><th className="num">Items</th><th className="num">Shipped</th><th className="num">Fitted head</th><th>Serving</th></tr></thead>
+              <tbody>
+                {newsHeads.map(([q, h]) => (
+                  <tr key={q}><td>{q.startsWith('news_role_') ? `tell: ${roleName(q.slice(10))}` : q.replace('news_', '').replace('cat_', 'moves: ')}</td>
+                    <td className="num">{h.examples ?? '–'}</td><td className="num">{pct(h.engine_accuracy)}</td><td className="num">{pct(h.cv_accuracy)}</td>
+                    <td>{h.used_by_auto ? 'fitted head' : 'shipped model'}</td></tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
-      </div>
-    </div>
+        </details>
+      )}
+    </Card>
   )
 }
+const LABELLER: Record<string, string> = { claude: 'Claude (teacher)', human: 'Colleagues (gold)', thumb: 'Thumbs on alerts' }
+const LABELLERS = ['human', 'claude', 'thumb']
 
 function Stats({ d }: { d: LayaResp }) {
   const model = d.status.model ?? 'Laya'
@@ -232,12 +252,13 @@ export default function LayaAdmin() {
   const names = Object.fromEntries((ag.data?.items ?? []).filter((a) => a.enabled).map((a) => [a.id, a.name]))
   const d = s.data
   const setMode = async (m: LayaResp['status']['mode']) => { await api.setLayaMode(m); s.refresh() }
+  const setNewsMode = async (m: LayaResp['news']['mode']) => { await api.setLayaNewsMode(m); s.refresh() }
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Laya</h1>
-          <p>The local model that triages changes. For each colleague and change story it reads a card (what the statistics found, how rare it is, the colleague's role, graphs and thumbs, what else changed, outages and news) and answers: send it to them or not, how important it is, and which specialist agents should explain it. Laya is <a href="https://huggingface.co/convaiinnovations/laya" target="_blank" rel="noreferrer">convaiinnovations/laya</a>, a decision model that answers with probabilities; its heads are fitted on Claude's labels first, then on colleagues' labels below and their thumbs on alerts.</p>
+          <p>The local model that triages changes. For each colleague and change story it reads a card (what the statistics found, how rare it is, the colleague's role, graphs and thumbs, what else changed, outages and news) and answers: send it to them or not, how important it is, and which specialist agents should explain it. Laya is <a href="https://huggingface.co/convaiinnovations/laya" target="_blank" rel="noreferrer">convaiinnovations/laya</a>, a decision model that answers with probabilities; its heads are fitted on Claude's labels first, then on colleagues' labels below and their thumbs on alerts. It also reads every new news item: is it about power, what about, when, where, how important, which data it could move, should the agents check the data, and who should be told (<Link to="/admin/pipeline?view=news">Pipeline → News</Link>).</p>
         </div>
       </div>
       <ErrorNote error={s.error} />
@@ -246,6 +267,7 @@ export default function LayaAdmin() {
           <div className="stack">
             <Stats d={d} />
             <FitCard d={d} />
+            {d.status.server && <NewsFitCard srv={d.status.server} roles={d.news.roles} />}
             <Card title={queue ? 'Label queue: decisions without a colleague\'s label' : 'Recent decisions'}
               right={<div className="seg"><button className={queue ? 'on' : ''} onClick={() => setQueue(true)}>To label</button><button className={!queue ? 'on' : ''} onClick={() => setQueue(false)}>All</button></div>}
               foot="Disagreements between Laya and the rules come first. Your label is the gold standard: Laya is judged on it and trained towards it.">
@@ -265,6 +287,18 @@ export default function LayaAdmin() {
                 ))}
               </div>
               <p className="small muted">Laya also sees stories up to {d.relax}× less rare than a colleague's setting, so it can let through what the rules would miss.</p>
+            </Card>
+            <Card title="News" foot={<><Link to="/admin/pipeline?view=news">Each item, step by step, on Pipeline → News</Link>. Checks started by news stop at their own daily cap.</>}>
+              <div className="mode-list">
+                {NEWS_MODES.map((m) => (
+                  <label key={m.id} className={`det-opt ${d.news.mode === m.id ? 'on' : ''}`}>
+                    <input type="radio" name="laya-news-mode" checked={d.news.mode === m.id} onChange={() => setNewsMode(m.id)} />
+                    <span><b>{m.label}</b><small>{m.text}</small></span>
+                  </label>
+                ))}
+              </div>
+              <p className="small">Last 24 hours: <b>{d.news.decided}</b> classified, <b>{d.news.power}</b> about power, <b>{d.news.inspect}</b> sent to the agents to check the data, <b>{d.news.alerts}</b> news alerts.</p>
+              {!d.news.enabled && d.news.mode !== 'off' && <p className="small warn-line">Needs <code>LAYA_API=laya</code> and Laya's server.</p>}
             </Card>
             <Card title="Server">
               <ul className="small tight">
@@ -302,6 +336,7 @@ export default function LayaAdmin() {
                 <li>Claude labels them (needs <code>ANTHROPIC_API_KEY</code>; <code>--dry-run</code> shows the cost first).</li>
                 <li>Colleagues label here; thumbs on alerts count as personal labels.</li>
                 <li><code>training/get_data.sh</code> downloads the labelled cards; <code>training/laya/fit_laya.py</code> fits Laya's heads (convaiinnovations/laya) on them and scores them against the rules.</li>
+                <li>News: labelled items (<code>news_laya_labels</code>) are exported with <code>python -m app.ai.news_laya --export</code> and <code>--questions</code> into <code>training/data/</code>; the same fit run fits the news questions.</li>
                 <li>Serve it on this Mac (<code>training/laya/serve_laya.py</code>, port 8765); the app finds it with <code>LAYA_API=laya</code>.</li>
               </ol>
             </Card>

@@ -381,10 +381,12 @@ export type AgentRun = {
 export type Conclusion = {
   headline: string; what_happened: string; not_explained: string; disagreements: string; watch_next: string[]
   confidence: 'low' | 'medium' | 'high'
+  /** News checks only: whether the news shows in the data yet. */
+  impact?: NewsImpact; impact_detail?: string
   causes: { cause: string; confidence: 'low' | 'medium' | 'high'; support: string; agents: string[] }[]
 }
 export type Investigation = {
-  id: number; alert_id: number; status: InvestigationStatus; trigger: 'auto' | 'manual'; plan: PlanItem[]
+  id: number; alert_id: number | null; status: InvestigationStatus; trigger: 'auto' | 'manual'; plan: PlanItem[]
   evidence: EvidenceItem[] | null; agents: AgentRun[] | null; conclusion: Conclusion | null; sources: ChatSource[] | null
   checks: { ok: boolean; unverified_numbers: Record<string, string[]> } | null
   provider: string | null; model: string | null; error: string | null; created_at: string; started_at: string | null; finished_at: string | null
@@ -401,17 +403,74 @@ export type LayaQuestion = { type: 'choice' | 'score'; instructions: string; cri
 /** training/results/laya-*.json: the fitted Laya on the held-out cards. */
 export type LayaFit = { items: number; important_accuracy: number | null; important_precision: number | null; important_recall: number | null
   said_important: number | null; gold_important: number | null; agents_f1: number | null
-  score_mae: number | null; median_seconds: number | null; model: string; device: string
+  score_mae: number | null; median_seconds: number | null; model: string; device: string; news?: NewsFit
   fit?: { n_rows: number; n_fit: number; n_calibrate: number; serving: string[]; kept: string[]; seconds: number
     heads: Record<string, { fitted: boolean; used_by_auto: boolean; cv_accuracy: number | null; engine_accuracy: number | null; examples: number }> } }
-export type LayaServer = { id: string; engine: string; questions: Record<string, LayaQuestion>; fitted_at: string | null; fit: LayaFit | null }
+export type Prf = { precision: number | null; recall: number | null; f1: number | null; positives: number }
+/** fit_laya.py on the held-out news items (app/ai/news_laya.py's questions). */
+export type NewsFit = { items: number; power_accuracy: number; power: Prf; topic_accuracy: number | null; timing_accuracy: number | null
+  region_accuracy: number | null; importance_accuracy: number | null; importance_mae: number | null
+  categories: Prf; inspect: Prf; inspect_strict_rule: Prf; roles: Prf; median_seconds: number | null }
+export type LayaServer = { id: string; engine: string; questions: Record<string, LayaQuestion>; fitted_at: string | null; fit: LayaFit | null
+  zero_shot_news?: NewsFit | null }
 export type LayaResp = {
   status: { mode: 'rules' | 'shadow' | 'live'; api: 'laya' | 'openai'; url: string | null; model: string | null; reachable: boolean | null
     prompt_version: string; server?: LayaServer | null }
   stats: { decisions: number; models: LayaWho[]; labels: Record<string, number> }
   heldout_rules: LayaVs; agent_p: number
+  news: { mode: 'off' | 'shadow' | 'live'; enabled: boolean; decided: number; power: number; inspect: number; alerts: number
+    roles: Record<string, string | null> }
   system_prompt: string; investigations: { status: InvestigationStatus; trigger: string; n: number }[]
   per_day: number; auto: boolean; relax: number
+}
+/** One story through the pipeline (Admin -> Pipeline): the decision, the change that triggered it, the latest investigation. */
+export type PipelineRow = Omit<LayaBrief, 'mode'> & {
+  mode: LayaBrief['mode'] | 'rerun'; profile_id: string | null; profile_label: string | null; finding_id: number; n_findings: number
+  title: string | null; detector: DetectorId | null; direction: number | null; every_days: number | null; beyond: boolean | null
+  history_days: number | null; category: string | null; day_from: string | null; day_to: string | null
+  alert_id: number | null; p_important: number | null
+  inv_id: number | null; inv_status: InvestigationStatus | null; inv_plan: PlanItem[] | null; headline: string | null; inv_finished: string | null
+}
+export type PipelineShow = 'all' | 'laya' | 'important' | 'investigated'
+export type NewsImpact = 'already visible' | 'expected' | 'none visible' | 'unclear'
+/** Laya's classification of one news item (app/ai/news_laya.py), with what it decided. */
+export type NewsDecision = {
+  id: number; news_id: number; model: string | null; mode: 'shadow' | 'live' | 'rerun'; power: boolean; p_power: number | null
+  topic: string | null; timing: 'now' | 'future' | 'background' | null; importance: 'none' | 'low' | 'medium' | 'high' | null
+  region: 'BE' | 'neighbours' | 'EU' | 'elsewhere' | null; categories: Record<string, number>; inspect: boolean; p_inspect: number | null
+  roles: { profile_id: string; label: string | null; p: number; notify: boolean }[]; agents: PlanItem[]
+  error: string | null; latency_ms: number | null; created_at: string
+}
+export type NewsPipelineRow = NewsDecision & {
+  title: string; source: string; scope: string | null; language: string | null; url: string | null; published_at: string | null
+  inv_id: number | null; inv_status: InvestigationStatus | null; headline: string | null; impact: NewsImpact | null; alerts: number
+}
+export type NewsPipelineShow = 'all' | 'power' | 'inspect' | 'investigated'
+export type NewsPipelineList = { items: NewsPipelineRow[]; counts: Record<NewsPipelineShow, number>; waiting: number; mode: string; enabled: boolean }
+export type NewsLayaLabels = { power: boolean; topic?: string; timing?: string; importance?: number; region?: string
+  categories?: string[]; inspect?: boolean; roles?: string[] }
+export type NewsAnswer = { choice?: string; probabilities?: Record<string, number>; score?: number }
+export type NewsPipelineTrace = {
+  decision: NewsDecision & { card: string; answers: Record<string, NewsAnswer> | null }
+  item: NewsItem | null
+  labels: { labeler: string; labels: NewsLayaLabels; reason: string | null; model: string | null; created_at: string }[]
+  alerts: { id: number; profile_id: string; label: string | null; created_at: string }[]
+  investigations: (Investigation & { news_id: number | null; news_decision_id: number | null; target: Record<string, unknown> })[]
+  others: { id: number; mode: string; power: boolean; inspect: boolean; importance: string | null; created_at: string }[]
+  categories: Record<string, string>; timing: Record<string, string>; regions: Record<string, string>; topics: Record<string, string>
+  checks: { label: string; ok: boolean }[]; notify_rule: string; cut: number; mode: string
+}
+export type PipelineList = { items: PipelineRow[]; counts: Record<PipelineShow, number>; laya: { api: string; model: string; mode: string } }
+export type PipelineTrace = {
+  decision: Omit<LayaBrief, 'mode'> & { mode: LayaBrief['mode'] | 'rerun'; profile_id: string | null; finding_id: number; findings: number[]
+    card: string; raw: string | null; prompt_version: string; p_important: number | null }
+  profile: { id: string; label: string | null; description: string | null } | null
+  story: (Finding & { series_name: string | null })[]
+  alert: { id: number; title: string; why: string | null; created_at: string } | null
+  labels: { labeler: 'claude' | 'human' | 'thumb'; important: boolean; score: number | null; agents: PlanItem[] | null; reason: string | null; model: string | null; created_at: string }[]
+  investigations: (Investigation & { decision_id: number | null; target: Record<string, unknown> })[]
+  others: { id: number; source: string; model: string | null; mode: string; important: boolean; created_at: string }[]
+  agent_p: number; llm: LlmInfo
 }
 /** What serve_laya.py answers for one card (stored as the decision's raw answer). */
 export type LayaRaw = { model: string; important: boolean; p_important: number; level: number; level_name: string; score: number
@@ -543,6 +602,15 @@ export const api = {
   layaDecisions: (queue: boolean, signal?: AbortSignal) => get<{ items: LayaDecisionRow[] }>('/api/laya/decisions', { queue: queue ? 'true' : undefined, limit: 60 }, signal),
   layaDecision: (id: number, signal?: AbortSignal) => get<LayaDecisionFull>(`/api/laya/decisions/${id}`, {}, signal),
   layaLabel: (id: number, body: { important: boolean; agents: PlanItem[]; reason: string | null }) => post<{ ok: boolean }>(`/api/laya/decisions/${id}/label`, body),
+  pipeline: (show: PipelineShow, signal?: AbortSignal) => get<PipelineList>('/api/pipeline', { show, limit: 80 }, signal),
+  pipelineTrace: (id: number, signal?: AbortSignal) => get<PipelineTrace>(`/api/pipeline/${id}`, {}, signal),
+  pipelineRerun: (id: number) => post<{ id: number; important: boolean; investigation_id: number | null }>(`/api/pipeline/${id}/rerun`, {}),
+  pipelineInvestigate: (id: number) => post<{ investigation_id: number }>(`/api/pipeline/${id}/investigate`, {}),
+  pipelineNews: (show: NewsPipelineShow, signal?: AbortSignal) => get<NewsPipelineList>('/api/pipeline/news', { show, limit: 80 }, signal),
+  pipelineNewsTrace: (id: number, signal?: AbortSignal) => get<NewsPipelineTrace>(`/api/pipeline/news/${id}`, {}, signal),
+  pipelineNewsRerun: (id: number) => post<{ id: number; inspect: boolean; investigation_id: number | null }>(`/api/pipeline/news/${id}/rerun`, {}),
+  pipelineNewsInvestigate: (id: number) => post<{ investigation_id: number }>(`/api/pipeline/news/${id}/investigate`, {}),
+  setLayaNewsMode: (mode: 'off' | 'shadow' | 'live') => post<{ mode: string }>('/api/laya/news-mode', { mode }),
   layaRetry: (id: number) => post<{ answer: { important: boolean; score: number; reason: string; agents: PlanItem[] }; raw: string; latency_ms: number }>(`/api/laya/decisions/${id}/retry`, {}),
   seriesLinks: (seriesId: string, signal?: AbortSignal) => get<{ series: string; links: SeriesLink[]; method: string }>(`/api/series/${encodeURIComponent(seriesId)}/links`, {}, signal),
 }

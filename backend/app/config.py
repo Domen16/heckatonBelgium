@@ -84,6 +84,12 @@ LAYA_API = _env("LAYA_API", "laya")
 LAYA_URL = _env("LAYA_URL", "http://host.docker.internal:8765/v1" if LAYA_API == "laya" else CLASSIFIER_URL).rstrip("/")
 LAYA_MODEL = _env("LAYA_MODEL", "laya-fitted" if LAYA_API == "laya" else CLASSIFIER_MODEL)
 LAYA_AGENT_P = float(_env("LAYA_AGENT_P", "0.5"))  # LAYA_API=laya: a specialist is sent when Laya is at least this sure
+# News through Laya (app/ai/news_laya.py; LAYA_API=laya only): every new item is classified, and Laya decides whether the
+# agents check the data and who is told. shadow: stored and shown on Admin -> Pipeline; live: Laya's picks are sent.
+LAYA_NEWS_MODE = _env("LAYA_NEWS_MODE", "shadow")   # off | shadow | live (also in Admin -> Laya)
+LAYA_NEWS_PER_RUN = int(_env("LAYA_NEWS_PER_RUN", "25"))   # news items classified per run (every 3 minutes)
+LAYA_NEWS_DAYS = int(_env("LAYA_NEWS_DAYS", "2"))          # how far back new items are picked up
+NEWS_INVESTIGATIONS_PER_DAY = int(_env("NEWS_INVESTIGATIONS_PER_DAY", "6"))   # automatic data checks of news
 LAYA_MODE = _env("LAYA_MODE", "shadow")            # rules | shadow (rules decide, Laya is logged) | live (Laya decides)
 LAYA_TIMEOUT_S = int(_env("LAYA_TIMEOUT_S", "90"))
 LAYA_MAX_PER_RUN = int(_env("LAYA_MAX_PER_RUN", "20"))   # Laya calls per profile and run (the rest wait for the next run)

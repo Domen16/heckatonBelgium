@@ -25,7 +25,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .. import config, db
-from . import agents as agent_reg, detectors as D, evidence as E, laya, llm, tools
+from . import agents as agent_reg, detectors as D, evidence as E, laya, llm, news_laya, tools
 from .analysts import numbers_in
 from .verify import _close
 
@@ -124,7 +124,8 @@ def queue(alert_id: int, decision: dict | None, lead: dict, ids: list[int], trig
     if trigger == "auto":
         if not config.INVESTIGATE_AUTO or llm.get() is None:
             return None
-        n = _rows("SELECT count(*) AS n FROM investigations WHERE trigger = 'auto' AND created_at > now() - interval '1 day'")[0]["n"]
+        n = _rows("""SELECT count(*) AS n FROM investigations WHERE trigger = 'auto' AND news_id IS NULL
+                     AND created_at > now() - interval '1 day'""")[0]["n"]
         if n >= config.INVESTIGATIONS_PER_DAY:
             return None
     plan = (decision or {}).get("agents") or []
@@ -140,6 +141,60 @@ def queue(alert_id: int, decision: dict | None, lead: dict, ids: list[int], trig
 
 
 # ---------------------------------------------------------------- running
+
+# News (app/ai/news_laya.py): the same agents check whether a news item shows in the data, or what it will change.
+NEWS_AGENT_SYSTEM = """You are the {name} in the market intelligence team of Elia, the Belgian electricity transmission \
+system operator. Your field: {specialty}
+
+A news item may affect the Belgian power market. You get the news (citation [1]) with how Laya, the triage model, read \
+it, the evidence chosen for you (statistics and plots of the graph it most likely moves, already computed, each with its \
+own citation marker) and a question. Check the data from your field: has the news already shown up in the data, or \
+what will it change, when and by how much; and how sure you are.
+
+First check whether your evidence can answer the question. If it cannot, request what is missing before you answer: \
+get_evidence computes another product (window, drivers, outages, correlations, news, related_changes, ...), also for \
+another graph by its id (list_series lists them); the other tools read the database. Up to {steps} tool calls.
+
+Rules:
+- Every number you write must come from the news, the evidence or a tool result; end that sentence with its citation \
+marker, like [3]. Use only markers you were given or tools returned.
+- Keep what the data show apart from your reading: start interpretations with "Interpretation:".
+- A move in the data after the news does not prove the news caused it: say what else could explain it. If nothing is \
+visible, say so plainly; that is a valid answer.
+- English, at most 200 words, in exactly this form:
+Finding: one sentence.
+Evidence:
+- 2 to 4 bullet points, each with citations.
+Interpretation: 1 to 3 sentences.
+Confidence: low, medium or high, and why in a few words.
+Next: what to check next, or "nothing"."""
+
+NEWS_LEAD_SYSTEM = """You are the lead analyst in the market intelligence team of Elia, the Belgian electricity \
+transmission system operator. Specialist agents have each checked the market data for the effect of the same news item. \
+Conclude for a colleague who has two minutes: does the news already show in the data, is an effect expected, how big.
+
+Rules:
+- Use only what the specialists wrote and the evidence list. Do not add numbers that are not in their texts. Keep their \
+citation markers like [2] after the sentences that rest on them.
+- impact: "already visible" if the data moved after the news in a way the specialists tie to it; "expected" if it is \
+announced or under way and they expect a move; "none visible" if they found no effect; "unclear" if the evidence does \
+not settle it.
+- causes: the ways the news shows, or will show, in the data (one per mechanism), ranked by how well the evidence \
+supports them.
+- If specialists disagree, say so in disagreements; otherwise write "none".
+- Plain English, short sentences."""
+
+NEWS_CONCLUSION_SCHEMA = {
+    **CONCLUSION_SCHEMA,
+    "properties": {
+        **CONCLUSION_SCHEMA["properties"],
+        "headline": {"type": "string", "description": "One sentence: what the news means for the data."},
+        "impact": {"type": "string", "enum": ["already visible", "expected", "none visible", "unclear"]},
+        "impact_detail": {"type": "string", "description": "Where, when and how much, with citations; or why nothing is seen."},
+    },
+    "required": CONCLUSION_SCHEMA["required"] + ["impact", "impact_detail"],
+}
+
 
 def _evidence_block(items: list[dict]) -> str:
     return "\n".join(f"{e['cite']} {e['title']}: {e['text']}" for e in items)
@@ -203,17 +258,33 @@ def _run(inv: dict) -> dict:
     tg = inv["target"]
     t = E.Target(tg["a"], tg["b"], tg["kind"], tg["name"], tg["unit"], tg["category"], date.fromisoformat(tg["day_from"]),
                  date.fromisoformat(tg["day_to"]), tg["findings"], tg.get("signal") or tg["a"])
-    story = _rows("SELECT * FROM findings WHERE id = ANY(%s) ORDER BY every_days DESC", (t.findings,))
-    lead = next((f for f in story if f["id"] == inv["finding_id"]), story[0] if story else None)
-    if lead is None:
-        raise RuntimeError("the change this investigation was about no longer exists")
     bundle = E.Bundle(t)
     src = _Sources()
-    src.add(f"finding:{lead['id']}", "data", f"Detector finding: {lead['title']}", None, lead["day_to"].isoformat(),
-            "Grid Intel detectors")
     evidence: dict[str, dict] = {}
-    pool: list[str] = [lead["title"], lead["detail"]] + [f["title"] for f in story]
-    pool.append(" ".join(str(x) for d in (lead["day_from"], lead["day_to"], date.today()) for x in (d.year, d.month, d.day)))
+    if inv.get("news_id"):   # a news item: do the data show it, or what will it change?
+        item = _rows("SELECT * FROM news_items WHERE id = %s", (inv["news_id"],))
+        if not item:
+            raise RuntimeError("the news item this check was about no longer exists")
+        item = item[0]
+        nd = _rows("SELECT * FROM news_decisions WHERE id = %s", (inv["news_decision_id"],)) if inv.get("news_decision_id") else []
+        change = news_laya.news_block(item, nd[0] if nd else {})
+        pub = item.get("published_at")
+        src.add(f"news:{item['id']}", "news", item["title"], item.get("url"), pub.date().isoformat() if pub else None, item["source"])
+        pool: list[str] = [change]
+        days = [t.day_from, t.day_to, date.today()] + ([pub.date()] if pub else [])
+        agent_system, lead_system, schema = NEWS_AGENT_SYSTEM, NEWS_LEAD_SYSTEM, NEWS_CONCLUSION_SCHEMA
+    else:
+        story = _rows("SELECT * FROM findings WHERE id = ANY(%s) ORDER BY every_days DESC", (t.findings,))
+        lead = next((f for f in story if f["id"] == inv["finding_id"]), story[0] if story else None)
+        if lead is None:
+            raise RuntimeError("the change this investigation was about no longer exists")
+        src.add(f"finding:{lead['id']}", "data", f"Detector finding: {lead['title']}", None, lead["day_to"].isoformat(),
+                "Grid Intel detectors")
+        pool = [lead["title"], lead["detail"]] + [f["title"] for f in story]
+        days = [lead["day_from"], lead["day_to"], date.today()]
+        change = _change_block(lead, story)
+        agent_system, lead_system, schema = AGENT_SYSTEM, LEAD_SYSTEM, CONCLUSION_SCHEMA
+    pool.append(" ".join(str(x) for d in days for x in (d.year, d.month, d.day)))
     lock = threading.Lock()
 
     def add(product: str, series: str | None = None, who: str = "laya") -> dict:
@@ -233,7 +304,6 @@ def _run(inv: dict) -> dict:
         for prod in p["evidence"]:
             if prod in E.PRODUCTS:
                 add(prod)
-    change = _change_block(lead, story)
 
     def one(p: dict) -> dict:
         a = known[p["id"]]
@@ -254,7 +324,7 @@ def _run(inv: dict) -> dict:
             {"type": "object", "properties": {"product": {"type": "string", "enum": list(E.PRODUCTS)},
                                               "series_id": {"type": "string", "description": "another graph's id; empty = the change's graph"}},
              "required": ["product"]}, get_evidence))
-        system = AGENT_SYSTEM.format(name=a["name"], specialty=a["specialty"], steps=config.AGENT_MAX_STEPS)
+        system = agent_system.format(name=a["name"], specialty=a["specialty"], steps=config.AGENT_MAX_STEPS)
         prompt = (f"{change}\n\nQUESTION FROM LAYA\n{p.get('question') or 'What does this change show, and what most likely explains it?'}"
                   f"\n\nEVIDENCE\n{_evidence_block(mine)}")
         t0 = time.monotonic()
@@ -275,9 +345,9 @@ def _run(inv: dict) -> dict:
     lead_prompt = (f"{change}\n\nEVIDENCE LIST\n{ev_list}\n\nSPECIALISTS\n"
                    + "\n\n".join(f"## {r['name']} (id {r['id']})\nQuestion: {r['question']}\n{r['text']}" for r in answered))
     meta: dict = {}
-    conclusion = provider.json(LEAD_SYSTEM, lead_prompt, CONCLUSION_SCHEMA, meta=meta)
+    conclusion = provider.json(lead_system, lead_prompt, schema, meta=meta)
     texts = {r["id"]: r["text"] for r in answered}
-    texts["lead"] = " ".join([conclusion.get("headline", ""), conclusion.get("what_happened", ""),
+    texts["lead"] = " ".join([conclusion.get("headline", ""), conclusion.get("what_happened", ""), conclusion.get("impact_detail", ""),
                               " ".join(c.get("support", "") + " " + c.get("cause", "") for c in conclusion.get("causes", []))])
     checks = _check(texts, pool)
     return {"evidence": list(evidence.values()), "agents": results, "conclusion": conclusion, "sources": src.items,

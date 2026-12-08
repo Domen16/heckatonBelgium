@@ -321,9 +321,35 @@ def decide(prof: dict, story: list[dict], lead: dict, why: str, ctx: dict, *, ru
             "rules": rules, **out}
 
 
+def rerun(decision_id: int) -> dict:
+    """Ask Laya again on a stored card (same colleague, same story) and store its answer as a new decision with mode
+    "rerun". Raises LookupError if the decision or its change is gone; httpx and parse errors pass through."""
+    r = _rows("SELECT * FROM laya_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise LookupError("decision not found")
+    d = r[0]
+    lead = _rows("SELECT * FROM findings WHERE id = %s", (d["finding_id"],))
+    if not lead:
+        raise LookupError("the change no longer exists")
+    agent_ids = {a["id"] for a in agent_reg.all_agents(enabled_only=True)}
+    got, raw, ms = ask(d["card"])
+    out = normalise(got, lead[0], agent_ids)
+    model = (json.loads(raw).get("model") if config.LAYA_API == "laya" else None) or config.LAYA_MODEL
+    with db.pool.connection() as conn:
+        did = conn.execute(
+            """INSERT INTO laya_decisions (profile_id, finding_id, findings, card, prompt_version, source, model, mode,
+                                           rules_important, important, score, reason, agents, raw, error, latency_ms)
+               VALUES (%s, %s, %s, %s, %s, 'laya', %s, 'rerun', %s, %s, %s, %s, %s, %s, NULL, %s) RETURNING id""",
+            (d["profile_id"], d["finding_id"], d["findings"], d["card"], d["prompt_version"], model, d["rules_important"],
+             out["important"], out["score"], out["reason"], Jsonb(out["agents"]), raw, ms)).fetchone()[0]
+    return {"id": did, "lead": lead[0], **out}
+
+
 def recent(profile_id: str, lead_id: int, days: int = 3) -> dict | None:
-    r = _rows("""SELECT * FROM laya_decisions WHERE profile_id = %s AND finding_id = %s AND created_at > now() - %s * interval '1 day'
-                 ORDER BY id DESC LIMIT 1""", (profile_id, lead_id, days))
+    """The decision notify reuses for a story it saw lately. Not one asked again by hand on Admin -> Pipeline: those
+    never decide what reaches an inbox."""
+    r = _rows("""SELECT * FROM laya_decisions WHERE profile_id = %s AND finding_id = %s AND mode <> 'rerun'
+                   AND created_at > now() - %s * interval '1 day' ORDER BY id DESC LIMIT 1""", (profile_id, lead_id, days))
     return r[0] if r else None
 
 

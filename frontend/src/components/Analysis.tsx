@@ -3,13 +3,13 @@
    and plots computed by code; agents cite them as [n], and every number they write is checked against them). */
 import { useEffect, useMemo, useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, Microscope, Play, RotateCw, Sparkles, TriangleAlert } from 'lucide-react'
-import { api, type AgentRun, type Alert, type ChatSource, type EvidenceItem, type LayaBrief } from '../api'
+import { api, type AgentRun, type Alert, type ChatSource, type EvidenceItem, type Investigation, type LayaBrief } from '../api'
 import { fmtAgo, fmtSpan } from '../format'
 import { usePoll } from '../hooks'
 import { ChartFigure } from './chat/Charts'
 import { CiteContext } from './chat/Cite'
 import Markdown from './chat/Markdown'
-import { Badge } from './ui'
+import { Badge, type StatusKind } from './ui'
 
 const CONF: Record<string, 'good' | 'warning' | 'neutral'> = { high: 'good', medium: 'neutral', low: 'warning' }
 
@@ -36,8 +36,8 @@ function LayaLine({ d, names }: { d: LayaBrief; names: Record<string, string> })
   )
 }
 
-function AgentCard({ a }: { a: AgentRun }) {
-  const [open, setOpen] = useState(false)
+export function AgentCard({ a, defaultOpen = false }: { a: AgentRun; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const tools = a.steps.filter((s) => !s.tool.startsWith('_'))
   return (
     <li className={`agent-card ${open ? 'open' : ''}`}>
@@ -58,7 +58,7 @@ function AgentCard({ a }: { a: AgentRun }) {
   )
 }
 
-function EvidenceList({ items }: { items: EvidenceItem[] }) {
+export function EvidenceList({ items }: { items: EvidenceItem[] }) {
   const [open, setOpen] = useState<string | null>(null)
   const charts = items.reduce((n, e) => n + e.charts.length, 0)
   return (
@@ -81,6 +81,41 @@ function EvidenceList({ items }: { items: EvidenceItem[] }) {
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+/** The lead agent's conclusion, and whether every number in it was found in the evidence. */
+const IMPACT: Record<string, [StatusKind, string]> = {
+  'already visible': ['warning', 'Already in the data'],
+  expected: ['neutral', 'Expected in the data'],
+  'none visible': ['good', 'Not visible in the data'],
+  unclear: ['neutral', 'Impact unclear'],
+}
+
+export function ConclusionView({ inv, names }: { inv: Investigation; names: Record<string, string> }) {
+  const c = inv.conclusion
+  if (!c) return null
+  const unverified = Object.entries(inv.checks?.unverified_numbers ?? {})
+  return (
+    <div className="conclusion">
+      <div className="conc-head"><b>{c.headline}</b> <Badge kind={CONF[c.confidence] ?? 'neutral'}>Confidence {c.confidence}</Badge>
+        {c.impact && <Badge kind={IMPACT[c.impact]?.[0] ?? 'neutral'} title="Whether the news shows in the data">{IMPACT[c.impact]?.[1] ?? c.impact}</Badge>}</div>
+      {c.impact_detail && <p className="small"><b>In the data: </b>{c.impact_detail}</p>}
+      <Markdown text={c.what_happened} />
+      {c.causes.length > 0 && (
+        <ol className="causes">
+          {c.causes.map((x, i) => (
+            <li key={i}><span className={`conf ${x.confidence}`}>{x.confidence}</span><div><b>{x.cause}</b><Markdown text={x.support} /></div></li>
+          ))}
+        </ol>
+      )}
+      {c.not_explained && !/^nothing\.?$/i.test(c.not_explained) && <p className="small"><b>Not explained: </b>{c.not_explained}</p>}
+      {c.disagreements && !/^none\.?$/i.test(c.disagreements) && <p className="small"><b>Where the specialists disagree: </b>{c.disagreements}</p>}
+      {c.watch_next.length > 0 && <p className="small"><b>Watch next: </b>{c.watch_next.join(' · ')}</p>}
+      {unverified.length > 0
+        ? <p className="small warn-line"><TriangleAlert aria-hidden /> Numbers not found in the evidence: {unverified.map(([k, v]) => `${names[k] ?? k}: ${v.join(', ')}`).join('; ')}</p>
+        : <p className="small muted">Every number above appears in the evidence or a database result. Lead agent: {inv.model}{inv.finished_at ? `, ${fmtAgo(inv.finished_at)}` : ''}.</p>}
     </div>
   )
 }
@@ -112,7 +147,6 @@ export default function Analysis({ profileId, alert }: { profileId: string; aler
     }
   }
   const c = inv?.status === 'done' ? inv.conclusion : null
-  const unverified = Object.entries(inv?.checks?.unverified_numbers ?? {})
   return (
     <CiteContext.Provider value={{ sources, flash: () => undefined }}>
       <div className="change-sec analysis">
@@ -123,25 +157,7 @@ export default function Analysis({ profileId, alert }: { profileId: string; aler
             {(inv?.plan ?? dec?.agents ?? []).map((p) => names[p.id] ?? p.id).join(', ') || 'The agents'} {inv?.status === 'queued' ? 'are queued' : 'are reading the evidence'}… (about a minute)
           </div>
         )}
-        {c && (
-          <div className="conclusion">
-            <div className="conc-head"><b>{c.headline}</b> <Badge kind={CONF[c.confidence] ?? 'neutral'}>Confidence {c.confidence}</Badge></div>
-            <Markdown text={c.what_happened} />
-            {c.causes.length > 0 && (
-              <ol className="causes">
-                {c.causes.map((x, i) => (
-                  <li key={i}><span className={`conf ${x.confidence}`}>{x.confidence}</span><div><b>{x.cause}</b><Markdown text={x.support} /></div></li>
-                ))}
-              </ol>
-            )}
-            {c.not_explained && !/^nothing\.?$/i.test(c.not_explained) && <p className="small"><b>Not explained: </b>{c.not_explained}</p>}
-            {c.disagreements && !/^none\.?$/i.test(c.disagreements) && <p className="small"><b>Where the specialists disagree: </b>{c.disagreements}</p>}
-            {c.watch_next.length > 0 && <p className="small"><b>Watch next: </b>{c.watch_next.join(' · ')}</p>}
-            {unverified.length > 0
-              ? <p className="small warn-line"><TriangleAlert aria-hidden /> Numbers not found in the evidence: {unverified.map(([k, v]) => `${names[k] ?? k}: ${v.join(', ')}`).join('; ')}</p>
-              : <p className="small muted">Every number above appears in the evidence or a database result. Lead agent: {inv?.model}{inv?.finished_at ? `, ${fmtAgo(inv.finished_at)}` : ''}.</p>}
-          </div>
-        )}
+        {c && inv && <ConclusionView inv={inv} names={names} />}
         {inv?.status === 'failed' && <p className="small warn-line"><TriangleAlert aria-hidden /> The investigation failed: {inv.error}</p>}
         {inv?.agents && inv.agents.length > 0 && !busy && (
           <ul className="agent-list">{inv.agents.map((a) => <AgentCard key={a.id} a={a} />)}</ul>

@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .. import config, db, outages as plants
-from . import embed, investigate, laya, newsmatch, profile as profiles, thresholds
+from . import embed, investigate, laya, news_laya, newsmatch, profile as profiles, thresholds
 from .analysts import BXL
 from .taxonomy import IMPORTANCE
 
@@ -136,12 +136,22 @@ def run_news(p: dict, now: datetime) -> int:
         return 0
     vec = profiles.pref_vector(str(p["id"]))
     since = p["news_checked_to"]
+    # Laya's news mode "live": Laya decides who is told about the items it classified (app/ai/news_laya.py); this
+    # ranking waits 15 minutes for it and only handles the items Laya did not get to.
+    live = news_laya.enabled() and news_laya.mode() == "live"
+    hold = " AND n.fetched_at <= now() - interval '15 minutes'" if live else ""
     if since is None:
-        new = _rows(NEWS_SQL.format(where="n.published_at > %s"), (now - timedelta(days=config.ALERT_BACKFILL_DAYS),))
+        new = _rows(NEWS_SQL.format(where="n.published_at > %s" + hold), (now - timedelta(days=config.ALERT_BACKFILL_DAYS),))
     else:
-        new = _rows(NEWS_SQL.format(where="n.fetched_at > %s"), (since,))
+        new = _rows(NEWS_SQL.format(where="n.fetched_at > %s" + hold), (since,))
     newest = max([r["fetched_at"] for r in new], default=since or now)
+    if live:
+        decided = news_laya.decided_ids([r["id"] for r in new])
+        new = [r for r in new if r["id"] not in decided]
     if not new:
+        if live and newest != since:
+            with db.pool.connection() as conn:
+                conn.execute("UPDATE profiles SET news_checked_to = %s WHERE id = %s", (newest, p["id"]))
         return 0
     profiles.score_news(p, new, vec)
     # The profile's own scale: scores of the last 30 days of news.

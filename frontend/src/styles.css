@@ -879,3 +879,34 @@ ul.tight { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 .prob-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
 .q-list li { margin-bottom: 4px; }
 table.data tr.muted td { color: var(--ink-2); }
+
+/* ------------------------------------------------------------ pipeline traces (Admin -> Pipeline) */
+.trace { padding: 4px 0 2px; }
+.trace-actions { margin: 2px 0 14px; flex-wrap: wrap; }
+.trace-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; }
+.trace-rail { position: relative; display: flex; justify-content: center; }
+.trace-rail::after { content: ''; position: absolute; top: 28px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--border-strong); }
+.trace-step:last-of-type .trace-rail::after { display: none; }
+.trace-n { position: relative; z-index: 1; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 650; }
+.trace-body { min-width: 0; padding-bottom: 20px; }
+.trace-body h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 3px 0 8px; font-size: 14px; font-weight: 650; }
+.trace-body h3 svg { width: 15px; height: 15px; align-self: center; color: var(--ink-2); }
+.trace-sub { font-weight: 400; }
+.trace-sub::before { content: '· '; }
+.trace-lead p { margin: 4px 0 8px; }
+.trace-others { margin: 8px 0; }
+.trace-headline { margin-top: 3px; color: var(--ink); }
+.trace-more { margin: 0 0 4px 38px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--link); font: inherit; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.alert-item.trace-item { flex-direction: column; align-items: stretch; gap: 0; }
+.trace-item > .change-body { margin-left: 44px; min-width: 0; }
+@media (max-width: 640px) { .trace-item > .change-body { margin-left: 0; } }
+.check-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 3px; }
+.trace .check-list li { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; margin: 0; background: none; }
+.check-list li svg { width: 14px; height: 14px; flex: none; }
+.check-list li.ok svg { color: var(--good-text); }
+.check-list li.no { color: var(--ink-2); }
+.check-list li.no svg { color: var(--ink-3); }
+.page-head .seg button svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }

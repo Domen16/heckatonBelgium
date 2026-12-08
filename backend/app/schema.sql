@@ -330,7 +330,7 @@ CREATE TABLE IF NOT EXISTS laya_decisions (
     prompt_version  TEXT NOT NULL,
     source          TEXT NOT NULL,                   -- laya | rules (Laya off, unreachable or unparseable)
     model           TEXT,
-    mode            TEXT NOT NULL,                   -- rules | shadow | live | offline (built for labelling)
+    mode            TEXT NOT NULL,                   -- rules | shadow | live | offline (built for labelling) | rerun (asked again by hand)
     rules_important BOOLEAN NOT NULL,                -- what the rarity rules said
     important       BOOLEAN NOT NULL,
     score           SMALLINT,
@@ -394,3 +394,44 @@ CREATE TABLE IF NOT EXISTS investigations (
 );
 CREATE INDEX IF NOT EXISTS investigations_alert_idx ON investigations (alert_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS investigations_status_idx ON investigations (status, created_at);
+
+-- News through Laya (app/ai/news_laya.py): each new item is classified (about power at all? topic, timing,
+-- importance, region, which data it could move), and Laya decides whether agents check the data and who is told.
+CREATE TABLE IF NOT EXISTS news_decisions (
+    id          BIGSERIAL PRIMARY KEY,
+    news_id     BIGINT NOT NULL REFERENCES news_items(id) ON DELETE CASCADE,
+    card        TEXT NOT NULL,                  -- what Laya read: the news item alone
+    model       TEXT,
+    mode        TEXT NOT NULL,                  -- shadow | live | rerun
+    power       BOOLEAN NOT NULL,               -- about electricity or energy at all (the fast first question)
+    p_power     REAL,
+    topic       TEXT,                           -- the rest only when it is about power
+    timing      TEXT,                           -- now | future | background
+    importance  TEXT,                           -- none | low | medium | high (the news label scale)
+    region      TEXT,                           -- BE | neighbours | EU | elsewhere
+    categories  JSONB NOT NULL DEFAULT '{}',    -- data category -> probability the news moves it
+    inspect     BOOLEAN NOT NULL DEFAULT false, -- agents check the data
+    p_inspect   REAL,
+    roles       JSONB NOT NULL DEFAULT '[]',    -- [{profile_id, label, p, notify}]
+    agents      JSONB NOT NULL DEFAULT '[]',    -- the agents' plan [{id, evidence, question}]
+    answers     JSONB,                          -- every answer with its probabilities
+    error       TEXT,
+    latency_ms  INT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS news_decisions_news_idx ON news_decisions (news_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS news_decisions_created_idx ON news_decisions (created_at DESC);
+-- Labels for Laya's news questions, per item (the card is the item alone, so any item can be labelled and fitted on).
+CREATE TABLE IF NOT EXISTS news_laya_labels (
+    news_id     BIGINT NOT NULL REFERENCES news_items(id) ON DELETE CASCADE,
+    labeler     TEXT NOT NULL,                  -- claude | human
+    labels      JSONB NOT NULL,                 -- {power, topic, timing, importance, region, categories, inspect, roles}
+    reason      TEXT,
+    model       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (news_id, labeler)
+);
+ALTER TABLE investigations ADD COLUMN IF NOT EXISTS news_id BIGINT REFERENCES news_items(id) ON DELETE CASCADE;
+ALTER TABLE investigations ADD COLUMN IF NOT EXISTS news_decision_id BIGINT REFERENCES news_decisions(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS investigations_news_idx ON investigations (news_decision_id);
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS news_decision_id BIGINT REFERENCES news_decisions(id) ON DELETE SET NULL;

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from . import anomalies, catalog, config, db, outages as plants
 from .ai import (agents as agent_reg, chat, classifier, composer, dataset, detectors, embed, evidence, investigate, laya,
-                 laya_label, links, llm, newsmatch, notify, options, taxonomy, thresholds)
+                 laya_label, links, llm, news_laya, newsmatch, notify, options, taxonomy, thresholds)
 from .ai import profile as profiles
 from .sources import entsoe, news
 
@@ -862,6 +862,11 @@ def agents_delete(agent_id: str):
 def laya_status():
     """Laya's server, mode, and how its decisions compare with the rules and with the labels."""
     return {"status": laya.status(), "stats": laya.stats(), "system_prompt": laya.SYSTEM, "agent_p": config.LAYA_AGENT_P,
+            "news": {"mode": news_laya.mode(), "enabled": news_laya.enabled(),
+                     "roles": {str(r["id"]): r["label"] for r in _rows("SELECT id, label FROM profiles")}, **_rows(
+                """SELECT count(*) AS decided, count(*) FILTER (WHERE power) AS power, count(*) FILTER (WHERE inspect) AS inspect,
+                          (SELECT count(*) FROM alerts WHERE news_decision_id IS NOT NULL AND created_at > now() - interval '1 day') AS alerts
+                   FROM news_decisions WHERE created_at > now() - interval '1 day' AND mode <> 'rerun'""")[0]},
             "heldout_rules": laya_label.heldout("valid"),
             "investigations": _rows("""SELECT status, trigger, count(*) AS n FROM investigations
                                        WHERE created_at > now() - interval '7 days' GROUP BY 1, 2"""),
@@ -875,6 +880,16 @@ class ModeIn(BaseModel):
 @app.post("/api/laya/mode")
 def laya_mode(body: ModeIn):
     return {"mode": laya.set_mode(body.mode)}
+
+
+class NewsModeIn(BaseModel):
+    mode: Literal["off", "shadow", "live"]
+
+
+@app.post("/api/laya/news-mode")
+def laya_news_mode(body: NewsModeIn):
+    """Laya on news: off; shadow (classified, checks run, nothing sent); live (Laya's picks go to the inboxes)."""
+    return {"mode": news_laya.set_mode(body.mode)}
 
 
 @app.get("/api/laya/decisions")
@@ -929,6 +944,198 @@ def laya_retry(decision_id: int):
     except Exception as e:
         raise HTTPException(502, f"Laya: {type(e).__name__}: {str(e)[:200]}") from None
     return {"answer": got, "raw": raw, "latency_ms": ms}
+
+
+# ---------------------------------------------------------------- pipeline traces
+
+PIPELINE_SHOW = {
+    "all": "true",
+    "laya": "d.source = 'laya'",
+    "important": "d.important",
+    "investigated": "EXISTS (SELECT 1 FROM investigations x WHERE x.decision_id = d.id)",
+}
+
+
+def _p_important(raw: str | None) -> float | None:
+    """Laya's probability of "send it", when the answer came from serve_laya.py."""
+    if not raw or not raw.lstrip().startswith("{"):
+        return None
+    try:
+        p = json.loads(raw).get("p_important")
+        return float(p) if p is not None else None
+    except (ValueError, AttributeError):
+        return None
+
+
+@app.get("/api/pipeline")
+def pipeline(show: Literal["all", "laya", "important", "investigated"] = "all", limit: int = Query(60, ge=1, le=300)):
+    """Stories through the pipeline, newest first: the change that triggered, whom it was for, what the rules and Laya
+    said, the agents and the latest investigation's headline."""
+    rows = _rows(f"""SELECT d.id, d.profile_id, p.label AS profile_label, d.finding_id, cardinality(d.findings) AS n_findings,
+                            d.source, d.model, d.mode, d.important, d.rules_important, d.score, d.reason, d.agents,
+                            d.latency_ms, d.error, d.created_at, d.raw,
+                            f.title, f.detector, f.direction, f.every_days, f.beyond, f.history_days, f.category,
+                            f.day_from, f.day_to,
+                            (SELECT id FROM alerts a WHERE a.decision_id = d.id ORDER BY a.id DESC LIMIT 1) AS alert_id,
+                            i.id AS inv_id, i.status AS inv_status, i.plan AS inv_plan, i.conclusion->>'headline' AS headline,
+                            i.finished_at AS inv_finished
+                     FROM laya_decisions d
+                     LEFT JOIN profiles p ON p.id = d.profile_id
+                     LEFT JOIN findings f ON f.id = d.finding_id
+                     LEFT JOIN LATERAL (SELECT * FROM investigations x WHERE x.decision_id = d.id ORDER BY x.id DESC LIMIT 1) i ON true
+                     WHERE {PIPELINE_SHOW[show]}
+                     ORDER BY d.created_at DESC, d.id DESC LIMIT %s""", (limit,))
+    for r in rows:
+        r["p_important"] = _p_important(r.pop("raw"))
+    counts = _rows("SELECT " + ", ".join(f"count(*) FILTER (WHERE {w}) AS {k}" for k, w in PIPELINE_SHOW.items())
+                   + " FROM laya_decisions d")[0]
+    return {"items": rows, "counts": counts, "laya": {"api": config.LAYA_API, "model": config.LAYA_MODEL, "mode": laya.mode()}}
+
+
+NEWS_SHOW = {
+    "all": "true",
+    "power": "d.power",
+    "inspect": "d.inspect",
+    "investigated": "EXISTS (SELECT 1 FROM investigations x WHERE x.news_decision_id = d.id)",
+}
+
+
+@app.get("/api/pipeline/news")
+def pipeline_news(show: Literal["all", "power", "inspect", "investigated"] = "all", limit: int = Query(80, ge=1, le=300)):
+    """News through Laya, newest first: the item, Laya's classification, check the data? who to tell, the latest check."""
+    rows = _rows(f"""SELECT d.id, d.news_id, d.model, d.mode, d.power, d.p_power, d.topic, d.timing, d.importance, d.region,
+                            d.categories, d.inspect, d.p_inspect, d.roles, d.agents, d.error, d.latency_ms, d.created_at,
+                            n.title, n.source, n.scope, n.language, n.url, n.published_at,
+                            i.id AS inv_id, i.status AS inv_status, i.conclusion->>'headline' AS headline,
+                            i.conclusion->>'impact' AS impact,
+                            (SELECT count(*) FROM alerts a WHERE a.news_decision_id = d.id) AS alerts
+                     FROM news_decisions d JOIN news_items n ON n.id = d.news_id
+                     LEFT JOIN LATERAL (SELECT * FROM investigations x WHERE x.news_decision_id = d.id ORDER BY x.id DESC LIMIT 1) i ON true
+                     WHERE {NEWS_SHOW[show]}
+                     ORDER BY d.created_at DESC, d.id DESC LIMIT %s""", (limit,))
+    counts = _rows("SELECT " + ", ".join(f"count(*) FILTER (WHERE {w}) AS {k}" for k, w in NEWS_SHOW.items())
+                   + " FROM news_decisions d")[0]
+    waiting = _rows("""SELECT count(*) AS n FROM news_items n WHERE n.fetched_at > now() - %s * interval '1 day'
+                       AND NOT EXISTS (SELECT 1 FROM news_decisions d WHERE d.news_id = n.id)""", (config.LAYA_NEWS_DAYS,))[0]["n"]
+    return {"items": rows, "counts": counts, "waiting": waiting, "mode": news_laya.mode(), "enabled": news_laya.enabled()}
+
+
+@app.get("/api/pipeline/news/{decision_id}")
+def pipeline_news_trace(decision_id: int):
+    """One news item end to end: the item, the card Laya read, every answer with its probabilities, the decision, the
+    alerts it sent, and each data check with the agents' outputs and the lead's conclusion."""
+    r = _rows("SELECT * FROM news_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    d = r[0]
+    return {"decision": d, "item": (_rows("SELECT * FROM news_items WHERE id = %s", (d["news_id"],)) or [None])[0],
+            "labels": _rows("SELECT labeler, labels, reason, model, created_at FROM news_laya_labels WHERE news_id = %s",
+                            (d["news_id"],)),
+            "alerts": _rows("""SELECT a.id, a.profile_id, p.label, a.created_at FROM alerts a LEFT JOIN profiles p ON p.id = a.profile_id
+                               WHERE a.news_decision_id = %s ORDER BY a.id""", (decision_id,)),
+            "investigations": _rows("SELECT * FROM investigations WHERE news_decision_id = %s ORDER BY id DESC", (decision_id,)),
+            "others": _rows("""SELECT id, mode, power, inspect, importance, created_at FROM news_decisions
+                               WHERE news_id = %s AND id <> %s ORDER BY id DESC""", (d["news_id"], decision_id)),
+            "categories": {c: what for c, (what, _, _) in news_laya.CATEGORIES.items()},
+            "timing": news_laya.TIMING, "regions": news_laya.REGIONS, "topics": news_laya.TOPICS,
+            "checks": [{"label": t, "ok": ok} for t, ok in news_laya.inspect_checks(d)] if d["power"] else [],
+            "notify_rule": news_laya.NOTIFY_RULE, "cut": news_laya.CUT, "mode": news_laya.mode()}
+
+
+@app.post("/api/pipeline/news/{decision_id}/rerun")
+def pipeline_news_rerun(decision_id: int):
+    """Ask Laya again on this news item (a fresh card), as a new trace; if it says check the data, start the agents.
+    Nothing is sent to an inbox."""
+    if config.LAYA_API != "laya" or not config.LAYA_URL:
+        raise HTTPException(503, "news through Laya needs LAYA_API=laya and its server")
+    try:
+        d = news_laya.rerun(decision_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except Exception as e:
+        raise HTTPException(502, f"Laya: {type(e).__name__}: {str(e)[:200]}") from None
+    inv_id = news_laya.queue_check(d["id"], d["item"], d, trigger="manual") if d["inspect"] else None
+    if inv_id:
+        threading.Thread(target=lambda: _safe(investigate.run, inv_id), daemon=True).start()
+    return {"id": d["id"], "inspect": d["inspect"], "investigation_id": inv_id}
+
+
+@app.post("/api/pipeline/news/{decision_id}/investigate")
+def pipeline_news_investigate(decision_id: int):
+    """Have the agents check the data for this news item, whatever Laya decided."""
+    r = _rows("SELECT * FROM news_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    item = _rows("SELECT * FROM news_items WHERE id = %s", (r[0]["news_id"],))
+    if not item:
+        raise HTTPException(404, "the news item no longer exists")
+    if llm.get() is None:
+        raise HTTPException(503, "no hosted LLM is configured (GEMINI_API_KEY or ANTHROPIC_API_KEY)")
+    inv_id = news_laya.queue_check(decision_id, item[0], r[0], trigger="manual")
+    threading.Thread(target=lambda: _safe(investigate.run, inv_id), daemon=True).start()
+    return {"investigation_id": inv_id}
+
+
+@app.get("/api/pipeline/{decision_id}")
+def pipeline_trace(decision_id: int):
+    """One story end to end: the changes that triggered it, the card sent to Laya, Laya's raw and parsed answer, the
+    rules' answer, the labels, the alert (if one was sent), and every investigation of it with each agent's full output,
+    the evidence and the lead's conclusion."""
+    r = _rows("SELECT * FROM laya_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    d = r[0]
+    d["p_important"] = _p_important(d.get("raw"))
+    story = _rows("""SELECT f.*, s.name AS series_name FROM findings f LEFT JOIN series s ON s.id = f.series_id
+                     WHERE f.id = ANY(%s) ORDER BY (f.id = %s) DESC, f.every_days DESC""", (d["findings"], d["finding_id"]))
+    prof = _rows("SELECT id, label, description FROM profiles WHERE id = %s", (d["profile_id"],)) if d["profile_id"] else []
+    return {"decision": d, "profile": prof[0] if prof else None, "story": story,
+            "alert": (_rows("SELECT id, title, why, created_at FROM alerts WHERE decision_id = %s ORDER BY id DESC LIMIT 1",
+                            (decision_id,)) or [None])[0],
+            "labels": _rows("SELECT labeler, important, score, agents, reason, model, created_at FROM laya_labels WHERE decision_id = %s",
+                            (decision_id,)),
+            "investigations": _rows("SELECT * FROM investigations WHERE decision_id = %s ORDER BY id DESC", (decision_id,)),
+            "others": _rows("""SELECT id, source, model, mode, important, created_at FROM laya_decisions
+                               WHERE profile_id IS NOT DISTINCT FROM %s AND finding_id = %s AND id <> %s ORDER BY id DESC""",
+                            (d["profile_id"], d["finding_id"], decision_id)),
+            "agent_p": config.LAYA_AGENT_P, "llm": llm.describe()}
+
+
+def _investigate_decision(dec: dict, lead: dict, ids: list[int]) -> int:
+    if llm.get() is None:
+        raise HTTPException(503, "no hosted LLM is configured (GEMINI_API_KEY or ANTHROPIC_API_KEY)")
+    inv_id = investigate.queue(None, dec, lead, ids, trigger="manual")
+    threading.Thread(target=lambda: _safe(investigate.run, inv_id), daemon=True).start()
+    return inv_id
+
+
+@app.post("/api/pipeline/{decision_id}/rerun")
+def pipeline_rerun(decision_id: int):
+    """Ask the current Laya again on this story's card, store it as a new trace, and if Laya sends it, start its agents.
+    Nothing reaches a colleague's inbox."""
+    if not config.LAYA_URL:
+        raise HTTPException(503, "LAYA_URL is not set")
+    try:
+        dec = laya.rerun(decision_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except Exception as e:
+        raise HTTPException(502, f"Laya: {type(e).__name__}: {str(e)[:200]}") from None
+    old = _rows("SELECT findings FROM laya_decisions WHERE id = %s", (decision_id,))[0]
+    inv_id = _investigate_decision(dec, dec["lead"], old["findings"]) if dec["important"] and llm.get() is not None else None
+    return {"id": dec["id"], "important": dec["important"], "investigation_id": inv_id}
+
+
+@app.post("/api/pipeline/{decision_id}/investigate")
+def pipeline_investigate(decision_id: int):
+    """Run the agents on this decision's plan (the rules' plan if it has none), whatever it decided."""
+    r = _rows("SELECT * FROM laya_decisions WHERE id = %s", (decision_id,))
+    if not r:
+        raise HTTPException(404, "decision not found")
+    lead = _rows("SELECT * FROM findings WHERE id = %s", (r[0]["finding_id"],))
+    if not lead:
+        raise HTTPException(404, "the change no longer exists")
+    return {"investigation_id": _investigate_decision(r[0], lead[0], r[0]["findings"])}
 
 
 @app.get("/api/profiles/{profile_id}/news")

@@ -14,7 +14,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import anomalies, config, db
-from .ai import agents, classifier, composer, detectors, embed, investigate, links, notify
+from .ai import agents, classifier, composer, detectors, embed, investigate, links, news_laya, notify
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
 log = logging.getLogger("collector")
@@ -88,7 +88,8 @@ def main() -> None:
     # Change detectors: what changed in each graph over the past days, calibrated on its own history (then routed per profile)
     add("detectors", detectors.run, minutes=15, first=100)
     add("alerts.personal", notify.run, minutes=3, first=120)
-    add("investigations", investigate.run_queued, minutes=2, first=150)   # specialist agents on new change alerts
+    add("investigations", investigate.run_queued, minutes=2, first=150)   # specialist agents on new change alerts and news
+    add("laya.news", news_laya.run, minutes=3, first=50)   # Laya classifies new news; checks the data or alerts when it should
     # Backfill (resumable; re-run every 6 h to retry failed chunks)
     if config.ENABLE_BACKFILL:
         add("backfill.elia", lambda: elia.backfill(stop), hours=6, first=30)

@@ -114,6 +114,17 @@ The card (`backend/app/ai/laya.py`) is the state. The questions (`laya/fit_laya.
 
 The reason and each specialist's question come from templates in the app, and the evidence from the technique.
 
+**News** (`backend/app/ai/news_laya.py`) is fitted in the same run when `data/news.jsonl` is there. The state is the
+news item alone; the questions are `news_power` (asked of every item), then `news_topic`, `news_timing`,
+`news_importance`, `news_region`, `news_cat_<data>` (prices, balancing, renewables, load, flows, outages, reserves),
+`news_inspect` (should the agents check the data?) and `news_role_<profile id>` (tell this role now?). Labels live in
+`news_laya_labels`; one quarter of the items by id is held out to score them.
+
+```bash
+docker compose exec -T api python -m app.ai.news_laya --export > training/data/news.jsonl
+docker compose exec -T api python -m app.ai.news_laya --questions > training/data/news_questions.json
+```
+
 ```bash
 ./get_data.sh                                  # data/train.jsonl, valid.jsonl: the labelled cards
 cd laya
@@ -124,7 +135,9 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once; 
 ```
 
 Both write `results/laya-*.json`: accuracy, precision and recall of "important", how often it says yes, the agents'
-F1 on stories both call important, the score error and the seconds per card. Compare them with the rules on the same
+F1 on stories both call important, the score error and the seconds per card. With news rows, a `news` block adds, on the held-out
+items: about-power accuracy, topic, timing, region and importance accuracy, precision and recall of the data it could
+move, of "check the data" (alone and with the app's strict rule), and of who to tell. Compare them with the rules on the same
 cards. The validation cards carry Claude's labels; colleagues' labels (`test_laya.jsonl`) are the real test once there
 are some. Keep Admin → Laya on "Shadow" until Laya beats the rules there, then switch it to "Live".
 
