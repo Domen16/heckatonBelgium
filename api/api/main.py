@@ -2574,15 +2574,25 @@ def strategy_item(iid: int, user=Depends(require("read")), conn=Depends(db)):
     item = _strategy_item(r)
     comp = list(r["company_ids"] or [])
     item["organisations"] = conn.execute("SELECT id, name, kind FROM entities WHERE id = ANY(%s)", (comp,)).fetchall()
+    # the same organisation may still exist twice (company record and graph bubble, not merged yet): also read the
+    # graph facts of same-name entities, so the page shows what the Knowledge Graph knows about it
+    comp = comp + [r["id"] for r in conn.execute("""
+        SELECT DISTINCT canonical_entity(e.id) AS id FROM entities e
+        WHERE lower(e.name) IN (SELECT lower(name) FROM entities WHERE id = ANY(%s)) AND kind <> 'document'""",
+        (comp,)).fetchall() if r["id"] not in comp]
+    # verified knowledge-graph facts, read from the Knowledge Graph agent's view (ontology direction, MENTIONS left out;
+    # 'inferred' co-mentions are never shown as facts here)
     item["graph"] = conn.execute("""
-        SELECT g.id, sub.id AS subject_id, sub.name AS subject, g.predicate, obj.id AS object_id, obj.name AS object,
-               g.quote, coalesce(g.published_at, s.published_at) AS published_at, s.publisher, s.url
-        FROM graph_lines g JOIN entities sub ON sub.id = g.subject_cid JOIN entities obj ON obj.id = g.object_cid
-        JOIN approved_sources s ON s.id = g.source_id
-        WHERE (g.subject_cid = ANY(%(c)s) OR g.object_cid = ANY(%(c)s)) AND g.verdict = 'supported'
-          AND g.predicate NOT IN ('mentions', 'about_product') AND sub.kind <> 'document' AND obj.kind <> 'document'
-        ORDER BY coalesce(g.published_at, s.published_at) DESC NULLS LAST LIMIT 15""", {"c": comp}).fetchall() \
-        if comp else []
+        SELECT r.id, r.relation_type, r.status, sub.id AS subject_id, sub.name AS subject, r.predicate,
+               obj.id AS object_id, obj.name AS object, r.quote, coalesce(r.published_at, s.published_at) AS published_at,
+               s.publisher, s.url
+        FROM kg_relations r
+        JOIN entities sub ON sub.id = r.ontology_subject_id JOIN entities obj ON obj.id = r.ontology_object_id
+        JOIN approved_sources s ON s.id = r.source_id
+        WHERE (r.ontology_subject_id = ANY(%(c)s) OR r.ontology_object_id = ANY(%(c)s))
+          AND r.status IN ('confirmed', 'verified') AND r.relation_type <> 'MENTIONS'
+          AND sub.kind <> 'document' AND obj.kind <> 'document'
+        ORDER BY coalesce(r.published_at, s.published_at) DESC NULLS LAST LIMIT 15""", {"c": comp}).fetchall()         if comp else []
     item["related"] = conn.execute("""
         SELECT id, kind, title, severity FROM current_strategy_items
         WHERE id <> %(id)s AND (topics && %(t)s OR company_ids && %(c)s::bigint[])

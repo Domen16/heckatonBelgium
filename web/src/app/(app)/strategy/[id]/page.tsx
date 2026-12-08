@@ -169,7 +169,7 @@ export default async function StrategyItemPage({ params }: PageProps<"/strategy/
           )}
 
           <Panel title="Knowledge graph" icon={Network} actions={<StatusLabel status="verified" labels={L} />}
-                 hint="Verified facts about the organisations involved, each with its quote and source.">
+                 hint="Confirmed and verified facts from the Knowledge Graph about the organisations involved, each with its quote and source.">
             {it.organisations.length ? (
               <>
                 <p className="flex flex-wrap gap-1.5 text-sm">
@@ -184,7 +184,7 @@ export default async function StrategyItemPage({ params }: PageProps<"/strategy/
                   {it.graph.map((g) => (
                     <li key={g.id}>
                       <Link href={wikiHref.entity(g.subject_id)} className="font-semibold hover:underline">{g.subject}</Link>{" "}
-                      <span className="text-muted-foreground">{g.predicate.replace(/_/g, " ")}</span>{" "}
+                      <span className="text-muted-foreground" title={`${g.relation_type} · ${g.status}`}>{g.predicate.replace(/_/g, " ")}</span>{" "}
                       <Link href={wikiHref.entity(g.object_id)} className="font-semibold hover:underline">{g.object}</Link>
                       {g.quote && <span className="block text-muted-foreground italic">“{fixMojibake(g.quote).slice(0, 180)}”</span>}
                       <span className="text-muted-foreground">{g.publisher} · {fmtDate(g.published_at)}</span>

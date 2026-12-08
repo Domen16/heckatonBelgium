@@ -31,7 +31,7 @@ export interface StrategyItem {
 export interface StrategyItemDetail extends StrategyItem {
   evidence: StrategyEvidence[];
   organisations: { id: number; name: string; kind: string }[];
-  graph: { id: number; subject_id: number; subject: string; predicate: string; object_id: number; object: string; quote: string | null; published_at: string | null; publisher: string; url: string | null }[];
+  graph: { id: number; relation_type: string; status: string; subject_id: number; subject: string; predicate: string; object_id: number; object: string; quote: string | null; published_at: string | null; publisher: string; url: string | null }[];
   related: { id: number; kind: StrategyKind; title: string; severity: Level }[];
   labels: Record<EvidenceStatus, string>;
 }
