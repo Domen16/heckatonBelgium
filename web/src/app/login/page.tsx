@@ -20,7 +20,7 @@ async function demoUsers(): Promise<DemoUser[] | null> {
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const sp = await searchParams;
-  const next = typeof sp.callbackUrl === "string" ? new URL(sp.callbackUrl, "http://x").pathname : "/overview";
+  const next = typeof sp.callbackUrl === "string" ? new URL(sp.callbackUrl, "http://x").pathname : "/workspace";
   const users = await demoUsers();
 
   return (

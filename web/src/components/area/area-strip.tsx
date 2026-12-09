@@ -7,12 +7,12 @@ import { AREAS } from "@/lib/areas";
 import { fmtDate, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** The five areas with how much each holds and what is next. Used by the Areas hub and the Overview. */
+/** The six areas with how much each holds and what is next. Used by the Areas hub and the Overview. */
 export async function AreaStrip({ large = false }: { large?: boolean }) {
   const r = await toResult(() => unwrap<IntelCategoryRow[]>(api().GET("/intel/categories")));
   const cats = r.ok ? r.data : [];
   return (
-    <ul className={cn("grid gap-3", large ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-2 md:grid-cols-3 xl:grid-cols-5")}>
+    <ul className={cn("grid gap-3", large ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-2 md:grid-cols-3")}>
       {AREAS.map((a) => {
         const mine = cats.filter((c) => a.categories.includes(c.key));
         const count = mine.reduce((s, c) => s + c.count, 0);
@@ -51,8 +51,8 @@ export async function AreaStrip({ large = false }: { large?: boolean }) {
 
 export function AreaStripSkeleton({ large = false }: { large?: boolean }) {
   return (
-    <div className={cn("grid gap-3", large ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-2 md:grid-cols-3 xl:grid-cols-5")}>
-      {Array.from({ length: 5 }, (_, i) => (
+    <div className={cn("grid gap-3", large ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-2 md:grid-cols-3")}>
+      {Array.from({ length: AREAS.length }, (_, i) => (
         <Skeleton key={i} className={cn("rounded-lg", large ? "h-28" : "h-20")} />
       ))}
     </div>

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { AreaStrip, AreaStripSkeleton } from "@/components/area/area-strip";
+import { OfficialLatest, OfficialLatestSkeleton } from "@/components/official/official-latest";
 import type { Metadata } from "next";
 import { Info } from "lucide-react";
 import { api, toResult, unwrap } from "@/lib/api/server";
@@ -76,6 +77,11 @@ export default async function OverviewPage({ searchParams }: PageProps<"/overvie
         {/* every area at a glance; streams in, so it never slows the market numbers above */}
         <Suspense fallback={<AreaStripSkeleton />}>
           <AreaStrip />
+        </Suspense>
+
+        {/* the mentors' official sources: newsletters and press releases, high on the first screen */}
+        <Suspense fallback={<OfficialLatestSkeleton />}>
+          <OfficialLatest />
         </Suspense>
 
         <section className="rounded-xl border bg-card p-4 shadow-xs">

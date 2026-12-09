@@ -7,9 +7,9 @@ export type LoginState = { error?: string };
 
 export async function loginAction(_prev: LoginState, form: FormData): Promise<LoginState> {
   const username = String(form.get("username") ?? "");
-  const next = String(form.get("next") ?? "/overview");
+  const next = String(form.get("next") ?? "/workspace");
   try {
-    await signIn("demo", { username, redirectTo: next.startsWith("/") && !next.startsWith("//") ? next : "/overview" });
+    await signIn("demo", { username, redirectTo: next.startsWith("/") && !next.startsWith("//") ? next : "/workspace" });
     return {};
   } catch (e) {
     if (e instanceof AuthError) {

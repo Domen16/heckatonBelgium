@@ -1,0 +1,472 @@
+{
+  "version": 1,
+  "note": "The persona registry. ONE file drives onboarding, the workspace layout, the relevance engine and briefings. Personalisation only: a persona never grants or removes a permission (that is app_users.role + user_can). Metrics list only what an approved public source publishes; internal EMS / SCADA values are listed as requiring a future authorised integration and are never shown as data. Validated by common/personas.py.",
+
+  "availability": {
+    "published": "Published by an approved public source and tracked in market-radar.",
+    "not_connected": "Public, but not tracked in market-radar yet.",
+    "requires_authorized_integration": "Internal operational data (EMS, SCADA or other control-room systems). Not available: needs a future, authorised integration. market-radar has no access to Elia's internal systems."
+  },
+
+  "metrics": {
+    "imbalance_price":   {"label": "Imbalance price", "unit": "EUR/MWh", "series": "imbalance_price", "availability": "published", "source": "Elia Open Data ods134", "products": ["imbalance"]},
+    "system_imbalance":  {"label": "System imbalance (SI)", "unit": "MW", "series": "system_imbalance", "availability": "published", "source": "Elia Open Data ods134", "products": ["imbalance"]},
+    "ace":               {"label": "Area control error (ACE), 15 min", "unit": "MW", "series": "gi_be_imbalance_ace", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": ["imbalance", "aFRR"]},
+    "alpha":             {"label": "Alpha component", "unit": "EUR/MWh", "series": "gi_be_imbalance_alpha", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": ["imbalance"]},
+    "mip":               {"label": "Marginal upward activation price (MIP)", "unit": "EUR/MWh", "series": "marginal_incremental_price", "availability": "published", "source": "Elia Open Data ods134", "products": ["imbalance", "aFRR", "mFRR"]},
+    "mdp":               {"label": "Marginal downward activation price (MDP)", "unit": "EUR/MWh", "series": "marginal_decremental_price", "availability": "published", "source": "Elia Open Data ods134", "products": ["imbalance", "aFRR", "mFRR"]},
+    "afrr_price_up":     {"label": "aFRR energy price up, BE", "unit": "EUR/MWh", "series": "entsoe_be_afrr_price_up", "availability": "published", "source": "ENTSO-E Transparency", "products": ["aFRR"]},
+    "afrr_price_down":   {"label": "aFRR energy price down, BE", "unit": "EUR/MWh", "series": "entsoe_be_afrr_price_down", "availability": "published", "source": "ENTSO-E Transparency", "products": ["aFRR"]},
+    "mfrr_price":        {"label": "mFRR energy price, BE", "unit": "EUR/MWh", "series": "entsoe_be_mfrr_price", "availability": "published", "source": "ENTSO-E Transparency", "products": ["mFRR"]},
+    "afrr_offered_up":   {"label": "aFRR bids offered up, BE", "unit": "MW", "series": "entsoe_be_afrr_offered_up", "availability": "published", "source": "ENTSO-E Transparency", "products": ["aFRR"]},
+    "afrr_offered_down": {"label": "aFRR bids offered down, BE", "unit": "MW", "series": "entsoe_be_afrr_offered_down", "availability": "published", "source": "ENTSO-E Transparency", "products": ["aFRR"]},
+    "mfrr_offered_up":   {"label": "mFRR bids offered up, BE", "unit": "MW", "series": "entsoe_be_mfrr_offered_up", "availability": "published", "source": "ENTSO-E Transparency", "products": ["mFRR"]},
+    "mfrr_offered_down": {"label": "mFRR bids offered down, BE", "unit": "MW", "series": "entsoe_be_mfrr_offered_down", "availability": "published", "source": "ENTSO-E Transparency", "products": ["mFRR"]},
+    "afrr_activated":    {"label": "aFRR activated volume", "unit": "MW", "availability": "not_connected", "source": "Elia Open Data", "products": ["aFRR"], "note": "The series is defined (afrr_activated_volume) but no approved source feeds it yet."},
+    "mfrr_activated":    {"label": "mFRR activated volume", "unit": "MW", "availability": "not_connected", "source": "Elia Open Data", "products": ["mFRR"], "note": "The series is defined (mfrr_activated_volume) but no approved source feeds it yet."},
+    "imbalance_volume":  {"label": "Imbalance volume, BE", "unit": "MW", "availability": "not_connected", "source": "ENTSO-E Transparency", "products": ["imbalance"], "note": "Waits for the ENTSO-E API token (series entsoe_be_imbalance_volume)."},
+    "igcc_volume":       {"label": "IGCC netting volume, 1 min", "unit": "MW", "availability": "not_connected", "source": "Elia Open Data ods169 (collected by Grid Intel)", "products": ["aFRR"],
+                          "note": "Grid Intel collects Elia's 1-minute IGCC volumes, but market-radar does not copy 1-minute series yet. IGCC, PICASSO and MARI context comes from documents instead."},
+    "afrr_activation_1m": {"label": "aFRR activation, 1 min (up / down)", "unit": "MW", "availability": "not_connected", "source": "Elia Open Data (collected by Grid Intel)", "products": ["aFRR"],
+                          "note": "Collected by Grid Intel at 1-minute resolution; not copied into market-radar yet."},
+    "frce":              {"label": "Frequency restoration control error (FRCE)", "unit": "MW", "availability": "not_connected", "source": "none in the approved registry", "products": ["aFRR"],
+                          "note": "No FRCE series is in the approved source registry. ACE, the published quarter-hour control error, is shown instead. FRCE quality indicators (SO GL art. 131) would need an approved source."},
+    "day_ahead_be":      {"label": "Day-ahead price, BE", "unit": "EUR/MWh", "series": "gi_be_price_da", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": ["day-ahead"]},
+    "day_ahead_nl":      {"label": "Day-ahead price, NL", "unit": "EUR/MWh", "series": "gi_nl_price_da", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": ["day-ahead"]},
+    "day_ahead_fr":      {"label": "Day-ahead price, FR", "unit": "EUR/MWh", "series": "gi_fr_price_da", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": ["day-ahead"]},
+    "day_ahead_de":      {"label": "Day-ahead price, DE-LU", "unit": "EUR/MWh", "series": "gi_de_lu_price_da", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": ["day-ahead"]},
+    "load_actual":       {"label": "Total load, BE", "unit": "MW", "series": "entsoe_be_load_actual", "availability": "published", "source": "ENTSO-E Transparency", "products": []},
+    "load_forecast_da":  {"label": "Day-ahead load forecast, BE", "unit": "MW", "series": "entsoe_be_load_forecast_da", "availability": "published", "source": "ENTSO-E Transparency", "products": []},
+    "wind_measured":     {"label": "Wind, measured, BE", "unit": "MW", "series": "gi_be_wind_measured", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": []},
+    "wind_forecast_da":  {"label": "Wind, day-ahead forecast, BE", "unit": "MW", "series": "gi_be_wind_forecast_da", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": []},
+    "solar_measured":    {"label": "Solar, measured, BE", "unit": "MW", "series": "gi_be_solar_measured", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": []},
+    "solar_forecast_da": {"label": "Solar, day-ahead forecast, BE", "unit": "MW", "series": "gi_be_solar_forecast_da", "availability": "published", "source": "Grid Intel <- Elia Open Data", "products": []},
+    "gen_nuclear":       {"label": "Nuclear generation, BE", "unit": "MW", "series": "entsoe_be_gen_nuclear", "availability": "published", "source": "ENTSO-E Transparency", "products": []},
+    "gen_gas":           {"label": "Gas generation, BE", "unit": "MW", "series": "entsoe_be_gen_fossil_gas", "availability": "published", "source": "ENTSO-E Transparency", "products": []},
+    "netpos_be":         {"label": "Core net position, BE", "unit": "MW", "series": "jao_core_netpos_be", "availability": "published", "source": "JAO", "products": ["day-ahead"]},
+    "flow_fr":           {"label": "Physical flow BE-FR", "unit": "MW", "series": "gi_be_flow_france", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": []},
+    "flow_nl":           {"label": "Physical flow BE-NL", "unit": "MW", "series": "gi_be_flow_netherlands", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": []},
+    "flow_de":           {"label": "Physical flow BE-DE", "unit": "MW", "series": "gi_be_flow_germany", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": []},
+    "flow_gb":           {"label": "Physical flow BE-GB", "unit": "MW", "series": "gi_be_flow_united_kingdom", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": []},
+    "fcr_price":         {"label": "FCR capacity price, BE", "unit": "EUR/MW", "series": "gi_fcr_be_price", "availability": "published", "source": "Grid Intel <- regelleistung.net", "products": ["FCR"]},
+    "fcr_demand":        {"label": "FCR demand, BE", "unit": "MW", "series": "gi_fcr_be_demand", "availability": "published", "source": "Grid Intel <- regelleistung.net", "products": ["FCR"]},
+    "outage_total":      {"label": "Unavailable capacity, BE (all units)", "unit": "MW", "series": "gi_be_outage_total", "availability": "published", "source": "Grid Intel <- ENTSO-E", "products": []},
+    "outage_forced":     {"label": "Unavailable capacity, BE (unplanned)", "unit": "MW", "series": "gi_be_outage_forced", "availability": "published", "source": "Grid Intel <- ENTSO-E", "products": []},
+
+    "frequency_realtime":  {"label": "System frequency, real time", "unit": "Hz", "availability": "requires_authorized_integration", "source": "EMS / SCADA"},
+    "lfc_setpoints":       {"label": "LFC controller state and aFRR setpoints per BSP", "unit": "MW", "availability": "requires_authorized_integration", "source": "EMS"},
+    "bsp_activation":      {"label": "Activation and availability per BSP", "unit": "MW", "availability": "requires_authorized_integration", "source": "Internal balancing systems"},
+    "line_loadings":       {"label": "Telemetered line and transformer loadings", "unit": "%", "availability": "requires_authorized_integration", "source": "SCADA"},
+    "n1_contingency":      {"label": "N-1 contingency analysis results", "unit": "", "availability": "requires_authorized_integration", "source": "EMS security analysis"},
+    "voltage_profile":     {"label": "Voltage profiles and reactive reserves", "unit": "kV", "availability": "requires_authorized_integration", "source": "SCADA"},
+    "network_topology":    {"label": "Switching state and network topology", "unit": "", "availability": "requires_authorized_integration", "source": "EMS"},
+    "redispatch_orders":   {"label": "Redispatch and countertrading orders", "unit": "MW", "availability": "requires_authorized_integration", "source": "Internal operational systems"},
+    "internal_outage_plan": {"label": "Internal outage planning and switching orders", "unit": "", "availability": "requires_authorized_integration", "source": "Internal outage planning"}
+  },
+
+  "widgets": {
+    "metrics":       {"title": "Key metrics", "description": "Latest published value, the day's range and how fresh it is, per metric."},
+    "data_quality":  {"title": "Data quality and freshness", "description": "How old the latest point is and whether the day is complete, per metric."},
+    "anomalies":     {"title": "Historical market anomalies", "description": "Days flagged by the Markets agent's fixed rules, each with the most similar past events of the same series."},
+    "compare":       {"title": "Cross-border comparison", "description": "Belgium against its neighbours for the same market, latest UTC days (published values only)."},
+    "intel":         {"title": "Personalised intelligence", "description": "Events ranked for you, each with the reasons it matters to your profile."},
+    "alerts":        {"title": "My alerts", "description": "Unread notifications from your watches."},
+    "topic_docs":    {"title": "Context documents", "description": "The newest approved documents for the chosen topics."},
+    "outages":       {"title": "Outage intelligence", "description": "Active outages from REMIT unavailability messages."},
+    "gridmix":       {"title": "Generation and consumption", "description": "Yesterday's Belgian load and generation mix (ENTSO-E)."},
+    "stakeholders":  {"title": "Stakeholder positions", "description": "Verified positions of organisations per topic (consultation matrix)."},
+    "companies":     {"title": "Followed companies", "description": "The companies you follow, with their wiki page and a meeting briefing."},
+    "meeting_briefs": {"title": "Meeting briefings", "description": "Your latest pre-meeting briefings."},
+    "strategy":      {"title": "Strategic impact", "description": "Risks and opportunities from the Strategic Impact agent (labelled facts and inferences)."},
+    "consultations": {"title": "Open consultations", "description": "Regulator consultations that are open, nearest deadline first."},
+    "technology":    {"title": "Technology developments", "description": "Verified technology signals (storage, hydrogen, offshore and HVDC, solar, grid tech)."},
+    "questions":     {"title": "Suggested questions", "description": "Questions for your role; they open in Ask and are never sent automatically."},
+    "briefing":      {"title": "Briefings", "description": "Generate a role-specific briefing from verified data ($0, no model)."},
+    "unavailable":   {"title": "Not available in this platform", "description": "Metrics this role uses that need internal systems or a source we do not track."}
+  },
+
+  "options": {
+    "markets": [
+      {"key": "balancing_energy", "label": "Balancing energy (aFRR, mFRR)", "products": ["aFRR", "mFRR"], "topics": ["afrr", "mfrr", "balancing"]},
+      {"key": "imbalance_settlement", "label": "Imbalance settlement", "products": ["imbalance"], "topics": ["balancing"]},
+      {"key": "balancing_capacity", "label": "Balancing capacity (FCR, aFRR, mFRR)", "products": ["FCR", "aFRR", "mFRR"], "topics": ["fcr", "afrr", "mfrr"]},
+      {"key": "day_ahead", "label": "Day-ahead", "products": ["day-ahead"], "topics": []},
+      {"key": "intraday", "label": "Intraday", "products": [], "topics": []},
+      {"key": "cross_border_capacity", "label": "Cross-border capacity (Core flow-based)", "products": [], "topics": ["congestion"]},
+      {"key": "capacity_mechanism", "label": "Capacity mechanism (CRM)", "products": [], "topics": ["crm"]}
+    ],
+    "countries": [
+      {"key": "BE", "label": "Belgium"}, {"key": "NL", "label": "Netherlands"}, {"key": "FR", "label": "France"},
+      {"key": "DE", "label": "Germany"}, {"key": "LU", "label": "Luxembourg"}, {"key": "GB", "label": "Great Britain"},
+      {"key": "AT", "label": "Austria"}, {"key": "EU", "label": "EU level"}
+    ],
+    "products": [
+      {"key": "aFRR", "label": "aFRR"}, {"key": "mFRR", "label": "mFRR"}, {"key": "FCR", "label": "FCR"},
+      {"key": "imbalance", "label": "Imbalance"}, {"key": "day-ahead", "label": "Day-ahead"}
+    ],
+    "topic_products": {"afrr": "aFRR", "mfrr": "mFRR", "fcr": "FCR", "balancing": "imbalance"},
+    "frequencies": [
+      {"key": "shift", "label": "Every shift (8 h)"}, {"key": "daily", "label": "Daily"},
+      {"key": "weekly", "label": "Weekly"}, {"key": "off", "label": "Only when I ask"}
+    ]
+  },
+
+  "personas": [
+    {
+      "key": "market_engineer",
+      "name": "Market Engineer",
+      "short": "ME",
+      "kind": "operational",
+      "priority": 1,
+      "department": "National Control Centre (NCC), market operations",
+      "summary": "Follows the balancing market around the clock: imbalance, reserve activations, prices and the European balancing platforms, and investigates what looks wrong.",
+      "source_note": "Operational persona described to the team by an Elia employee.",
+      "responsibilities": [
+        "Monitor system imbalance, ACE and reserve activations during the shift",
+        "Follow imbalance prices and aFRR / mFRR energy prices",
+        "Understand IGCC, PICASSO and MARI effects on Belgian balancing",
+        "Investigate market anomalies and publication issues",
+        "Watch outages and cross-border developments that move the balance",
+        "Hand over the shift with a clear briefing"
+      ],
+      "markets": ["balancing_energy", "imbalance_settlement", "balancing_capacity"],
+      "countries": ["BE", "NL", "FR", "DE"],
+      "products": ["imbalance", "aFRR", "mFRR", "FCR"],
+      "topics": ["balancing", "afrr", "mfrr", "fcr", "outages", "network_codes", "remit"],
+      "technologies": ["storage"],
+      "data_sources": ["Elia Open Data (ods134)", "Grid Intel <- Elia / Energy-Charts", "ENTSO-E Transparency", "REMIT unavailability messages", "CREG / ACER documents"],
+      "intel_categories": {"market": 1.0, "outages": 0.9, "gridmix": 0.7, "regulatory": 0.4, "infrastructure": 0.2, "news": 0.3, "technology": 0.2, "companies": 0.2, "geopolitics": 0.3, "financial": 0.0},
+      "default_metrics": ["system_imbalance", "ace", "imbalance_price", "mip", "mdp", "alpha", "afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "mfrr_offered_up"],
+      "unavailable_metrics": ["frce", "igcc_volume", "afrr_activation_1m", "afrr_activated", "mfrr_activated", "frequency_realtime", "lfc_setpoints", "bsp_activation"],
+      "widgets": [
+        {"type": "metrics", "title": "Balancing now", "params": {"metrics": ["system_imbalance", "ace", "imbalance_price", "alpha"]}},
+        {"type": "metrics", "title": "Reserve activations and prices", "params": {"metrics": ["mip", "mdp", "afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "mfrr_offered_down"]}},
+        {"type": "alerts", "params": {"limit": 6}},
+        {"type": "anomalies", "params": {"series": ["imbalance_price", "system_imbalance", "gi_be_imbalance_ace", "marginal_incremental_price", "entsoe_be_afrr_price_up", "entsoe_be_mfrr_price"], "days": 30, "limit": 6}},
+        {"type": "compare", "title": "Balancing prices: Belgium vs neighbours", "params": {"markets": ["afrr_up", "afrr_down", "mfrr"]}},
+        {"type": "topic_docs", "title": "IGCC, PICASSO and MARI context", "params": {"topics": ["afrr", "mfrr", "balancing"], "limit": 6}},
+        {"type": "gridmix"},
+        {"type": "outages", "params": {"zone": "BE", "limit": 6}},
+        {"type": "intel", "params": {"limit": 8}},
+        {"type": "data_quality", "params": {"metrics": ["system_imbalance", "ace", "imbalance_price", "afrr_price_up", "mfrr_price", "netpos_be", "load_actual"]}},
+        {"type": "briefing"},
+        {"type": "questions"},
+        {"type": "unavailable"}
+      ],
+      "suggested_questions": [
+        "What was the largest system imbalance in the last 24 hours, and at what time?",
+        "Why was the imbalance price high yesterday? Show the evidence.",
+        "How did Belgian aFRR prices compare with the Netherlands and Germany this week?",
+        "Which forced outages in Belgium are active right now?",
+        "What do recent documents say about Belgium's MARI or PICASSO participation?",
+        "Were any published balancing values revised this week?"
+      ],
+      "alerts": {"template": "trading", "min_severity": "notable", "channel": "feed", "timing": "instant",
+                 "rules": ["price_spike", "negative_price", "imbalance_extreme", "revision", "market_anomaly", "gridintel_event", "outage_new"]},
+      "briefings": [
+        {"key": "shift", "title": "Shift briefing", "hours": 8, "sections": ["metrics", "alerts", "anomalies", "outages", "intel", "data_quality", "unavailable"]},
+        {"key": "daily", "title": "Daily balancing summary", "hours": 24, "sections": ["metrics", "anomalies", "intel", "data_quality"]}
+      ],
+      "recency_half_life_hours": 48,
+      "role_pack": "trading"
+    },
+    {
+      "key": "market_analyst",
+      "name": "Market Analyst",
+      "short": "MA",
+      "kind": "functional",
+      "priority": 2,
+      "department": "Market development and analysis",
+      "summary": "Explains how the market behaves over time: trends, anomalies, cross-market comparisons and what technology and regulation change, always with evidence.",
+      "source_note": "Proposed functional persona aligned with the Market Intelligence challenge.",
+      "responsibilities": [
+        "Analyse historical price and imbalance trends",
+        "Explain price and imbalance anomalies with evidence",
+        "Compare Belgium with neighbouring markets",
+        "Find similar historical events",
+        "Follow generation, demand and technology developments",
+        "Put findings in their regulatory context"
+      ],
+      "markets": ["balancing_energy", "imbalance_settlement", "day_ahead", "cross_border_capacity"],
+      "countries": ["BE", "NL", "FR", "DE", "EU"],
+      "products": ["imbalance", "day-ahead", "aFRR", "mFRR"],
+      "topics": ["balancing", "generation", "demand", "network_codes", "congestion"],
+      "technologies": ["storage", "offshore_hvdc", "solar"],
+      "data_sources": ["Elia Open Data", "ENTSO-E Transparency", "Grid Intel <- Energy-Charts", "JAO", "World Bank Pink Sheet", "CREG / ACER documents", "Technology news"],
+      "intel_categories": {"market": 1.0, "gridmix": 0.8, "technology": 0.7, "regulatory": 0.6, "news": 0.5, "geopolitics": 0.5, "outages": 0.4, "companies": 0.3, "financial": 0.2, "infrastructure": 0.2},
+      "default_metrics": ["imbalance_price", "system_imbalance", "day_ahead_be", "day_ahead_nl", "day_ahead_fr", "day_ahead_de", "load_actual", "wind_measured", "solar_measured", "netpos_be"],
+      "unavailable_metrics": ["igcc_volume", "frce"],
+      "widgets": [
+        {"type": "metrics", "title": "Market snapshot", "params": {"metrics": ["imbalance_price", "system_imbalance", "day_ahead_be", "netpos_be"]}},
+        {"type": "compare", "title": "Cross-market comparison", "params": {"markets": ["day_ahead", "afrr_up", "mfrr", "net_position"]}},
+        {"type": "anomalies", "title": "Price and imbalance anomalies, with similar past events", "params": {"series": ["imbalance_price", "system_imbalance", "gi_be_price_da", "entsoe_be_afrr_price_up", "entsoe_be_mfrr_price", "gi_fcr_be_price"], "days": 60, "limit": 8}},
+        {"type": "intel", "params": {"limit": 10}},
+        {"type": "gridmix"},
+        {"type": "technology", "params": {"limit": 6}},
+        {"type": "consultations", "title": "Regulatory context", "params": {"limit": 5}},
+        {"type": "metrics", "title": "Generation and demand", "params": {"metrics": ["load_actual", "load_forecast_da", "wind_measured", "wind_forecast_da", "solar_measured", "gen_nuclear", "gen_gas"]}},
+        {"type": "questions", "title": "Evidence-backed investigations"},
+        {"type": "briefing"},
+        {"type": "data_quality", "params": {"metrics": ["imbalance_price", "day_ahead_be", "day_ahead_nl", "load_actual", "wind_measured", "netpos_be"]}}
+      ],
+      "suggested_questions": [
+        "How did the Belgian day-ahead price compare with France, the Netherlands and Germany over the last two weeks?",
+        "Which days this month had unusual imbalance prices, and what happened on those days?",
+        "When did a similar imbalance price spike happen before, and what was different?",
+        "How did wind generation compare with its day-ahead forecast this week?",
+        "What storage and offshore wind developments affect Belgian balancing?",
+        "Which regulatory decisions this quarter affect the imbalance price formula?"
+      ],
+      "alerts": {"template": "analyst", "min_severity": "notable", "channel": "feed", "timing": "daily",
+                 "rules": ["market_anomaly", "market_regime", "price_spike", "negative_price", "grid_mix", "tech_signal"]},
+      "briefings": [
+        {"key": "daily", "title": "Daily market analysis", "hours": 24, "sections": ["metrics", "anomalies", "intel", "data_quality"]},
+        {"key": "weekly", "title": "Weekly market review", "hours": 168, "sections": ["metrics", "anomalies", "intel", "consultations", "technology", "data_quality"]}
+      ],
+      "recency_half_life_hours": 96,
+      "role_pack": "analyst"
+    },
+    {
+      "key": "stakeholder_manager",
+      "name": "Stakeholder and Client Manager",
+      "short": "SM",
+      "kind": "functional",
+      "priority": 3,
+      "department": "Customer relations and stakeholder management",
+      "summary": "Looks after market parties, BSPs, regulators and associations: what they said, where they stand, and what to raise in the next meeting.",
+      "source_note": "Proposed functional persona aligned with the Market Intelligence challenge.",
+      "responsibilities": [
+        "Know each stakeholder's public positions and recent developments",
+        "Prepare meetings with evidence-backed briefings",
+        "Track consultation responses and stance changes",
+        "Spot relationships between organisations in the knowledge graph",
+        "Answer client questions about market events with sources"
+      ],
+      "markets": ["balancing_capacity", "balancing_energy", "capacity_mechanism"],
+      "countries": ["BE", "EU"],
+      "products": ["aFRR", "mFRR", "FCR"],
+      "topics": ["network_codes", "balancing", "flexibility", "crm", "tariffs"],
+      "technologies": ["storage", "electrification"],
+      "data_sources": ["Company wikis", "Consultation responses (stakeholder matrix)", "Company press releases", "Knowledge Graph", "CREG / ACER consultations"],
+      "intel_categories": {"companies": 1.0, "regulatory": 0.8, "news": 0.6, "financial": 0.5, "technology": 0.4, "market": 0.3, "geopolitics": 0.2, "outages": 0.2, "gridmix": 0.1, "infrastructure": 0.3},
+      "default_metrics": ["imbalance_price", "afrr_price_up", "mfrr_price", "fcr_price"],
+      "unavailable_metrics": ["bsp_activation"],
+      "widgets": [
+        {"type": "companies"},
+        {"type": "stakeholders", "params": {"limit": 12}},
+        {"type": "intel", "params": {"limit": 8}},
+        {"type": "consultations", "params": {"limit": 6}},
+        {"type": "meeting_briefs", "params": {"limit": 5}},
+        {"type": "strategy", "params": {"limit": 5}},
+        {"type": "alerts", "params": {"limit": 5}},
+        {"type": "metrics", "title": "Numbers clients ask about", "params": {"metrics": ["imbalance_price", "afrr_price_up", "mfrr_price", "fcr_price"]}},
+        {"type": "questions"},
+        {"type": "briefing"}
+      ],
+      "suggested_questions": [
+        "What has Fluxys said publicly about hydrogen in the last six months?",
+        "Which organisations oppose or support the latest CREG balancing proposals?",
+        "What should I know before meeting a BSP about this week's imbalance prices?",
+        "How are Elia and 50Hertz connected in the knowledge graph?",
+        "Which stakeholders changed their position on network codes recently?"
+      ],
+      "alerts": {"template": "comms", "min_severity": "notable", "channel": "feed", "timing": "daily",
+                 "rules": ["company_statement", "consultation_open", "consultation_deadline", "graph_fact", "financial_fact"]},
+      "briefings": [
+        {"key": "meeting_prep", "title": "Stakeholder update", "hours": 168, "sections": ["companies", "intel", "consultations", "strategy"]},
+        {"key": "weekly", "title": "Weekly stakeholder digest", "hours": 168, "sections": ["companies", "intel", "consultations", "metrics"]}
+      ],
+      "recency_half_life_hours": 240,
+      "role_pack": "comms"
+    },
+    {
+      "key": "market_product_manager",
+      "name": "Market Product Manager",
+      "short": "PM",
+      "kind": "functional",
+      "priority": 4,
+      "department": "Market design and products",
+      "summary": "Owns one or more market products (aFRR, mFRR, FCR, imbalance): how they perform, how reserve markets evolve in Europe and what regulation asks.",
+      "source_note": "Proposed functional persona aligned with the Market Intelligence challenge.",
+      "responsibilities": [
+        "Track product-specific prices, volumes and offered bids",
+        "Follow reserve market evolution and European benchmarks",
+        "Know stakeholder positions on product design changes",
+        "Follow regulations and consultations that change the product"
+      ],
+      "markets": ["balancing_capacity", "balancing_energy"],
+      "countries": ["BE", "NL", "FR", "DE", "AT", "EU"],
+      "products": ["aFRR", "mFRR", "FCR"],
+      "topics": ["afrr", "mfrr", "fcr", "network_codes", "balancing"],
+      "technologies": ["storage"],
+      "data_sources": ["ENTSO-E Transparency (balancing)", "Elia Open Data", "regelleistung.net (FCR)", "CREG / ACER documents", "Stakeholder matrix"],
+      "intel_categories": {"market": 0.9, "regulatory": 0.9, "companies": 0.7, "technology": 0.4, "news": 0.4, "geopolitics": 0.2, "outages": 0.3, "gridmix": 0.3, "financial": 0.1, "infrastructure": 0.1},
+      "default_metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "fcr_price", "fcr_demand"],
+      "unavailable_metrics": ["bsp_activation", "afrr_activation_1m"],
+      "widgets": [
+        {"type": "metrics", "title": "Product metrics", "params": {"metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "fcr_price", "fcr_demand"]}},
+        {"type": "compare", "title": "European benchmarking", "params": {"markets": ["afrr_up", "afrr_down", "mfrr"]}},
+        {"type": "anomalies", "title": "Reserve market evolution", "params": {"series": ["entsoe_be_afrr_price_up", "entsoe_be_afrr_price_down", "entsoe_be_mfrr_price", "gi_fcr_be_price"], "days": 60, "limit": 6}},
+        {"type": "stakeholders", "title": "Stakeholder positions on my products", "params": {"limit": 10}},
+        {"type": "consultations", "title": "Relevant regulations and consultations", "params": {"limit": 6}},
+        {"type": "intel", "params": {"limit": 8}},
+        {"type": "briefing"},
+        {"type": "questions"},
+        {"type": "unavailable"}
+      ],
+      "suggested_questions": [
+        "How did Belgian aFRR energy prices compare with neighbouring countries this month?",
+        "Which documents concern aFRR product design?",
+        "What do stakeholders say about the mFRR product in consultations?",
+        "How did FCR capacity prices evolve over the last 30 days?"
+      ],
+      "alerts": {"template": "afrr-po", "min_severity": "notable", "channel": "feed", "timing": "daily",
+                 "rules": ["price_spike", "new_document", "document_version", "consultation_open", "company_statement"]},
+      "briefings": [
+        {"key": "product", "title": "Product briefing", "hours": 168, "sections": ["metrics", "anomalies", "consultations", "intel"]}
+      ],
+      "recency_half_life_hours": 168,
+      "role_pack": "afrr-po"
+    },
+    {
+      "key": "regulatory_expert",
+      "name": "Regulatory Expert",
+      "short": "RE",
+      "kind": "functional",
+      "priority": 5,
+      "department": "Regulatory affairs",
+      "summary": "Follows regulators and EU institutions: consultations, decisions, methodologies, network codes and REMIT cases.",
+      "source_note": "Proposed functional persona aligned with the Market Intelligence challenge.",
+      "responsibilities": [
+        "Track open consultations and their deadlines",
+        "Follow decisions, methodologies and network codes",
+        "Monitor REMIT and market integrity cases",
+        "Know stakeholder positions in consultations"
+      ],
+      "markets": ["balancing_energy", "imbalance_settlement", "capacity_mechanism", "cross_border_capacity"],
+      "countries": ["BE", "EU"],
+      "products": ["aFRR", "mFRR", "FCR", "imbalance"],
+      "topics": ["network_codes", "remit", "tariffs", "crm", "balancing", "congestion"],
+      "technologies": [],
+      "data_sources": ["CREG", "ACER", "European Commission", "VREG / CWaPE / Brugel", "Stakeholder matrix"],
+      "intel_categories": {"regulatory": 1.0, "companies": 0.7, "news": 0.5, "geopolitics": 0.4, "market": 0.3, "technology": 0.2, "financial": 0.2, "outages": 0.1, "gridmix": 0.1, "infrastructure": 0.2},
+      "default_metrics": ["imbalance_price"],
+      "unavailable_metrics": [],
+      "widgets": [
+        {"type": "consultations", "params": {"limit": 8}},
+        {"type": "intel", "params": {"limit": 10}},
+        {"type": "stakeholders", "params": {"limit": 10}},
+        {"type": "topic_docs", "title": "Network codes and REMIT", "params": {"topics": ["network_codes", "remit"], "limit": 6}},
+        {"type": "strategy", "params": {"limit": 4}},
+        {"type": "briefing"},
+        {"type": "questions"}
+      ],
+      "suggested_questions": [
+        "What is ACER consulting stakeholders on, and until when can they respond?",
+        "Who was fined under REMIT, by whom, and how much?",
+        "What did CREG publish recently about balancing?",
+        "What does the Electricity Market Design reform ask ACER to do?"
+      ],
+      "alerts": {"template": "reg-affairs", "min_severity": "notable", "channel": "feed", "timing": "weekly",
+                 "rules": ["new_document", "document_version", "graph_fact", "consultation_open", "consultation_deadline"]},
+      "briefings": [
+        {"key": "weekly", "title": "Weekly regulatory briefing", "hours": 168, "sections": ["consultations", "intel", "strategy"]}
+      ],
+      "recency_half_life_hours": 240,
+      "role_pack": "reg-affairs"
+    },
+    {
+      "key": "system_engineer",
+      "name": "System Engineer",
+      "short": "SE",
+      "kind": "operational",
+      "priority": 6,
+      "department": "National Control Centre (NCC), system operations",
+      "summary": "Keeps the system secure: flows, outages, generation and load. Most real-time security data (EMS, SCADA) is internal and NOT available here; this workspace shows the public context only.",
+      "source_note": "Operational persona described to the team by an Elia employee.",
+      "responsibilities": [
+        "Follow cross-border physical flows and net positions",
+        "Track generation and grid outages",
+        "Follow load and renewable forecasts against measurements",
+        "Keep the system secure (internal tools, not in this platform)"
+      ],
+      "markets": ["cross_border_capacity"],
+      "countries": ["BE", "NL", "FR", "DE", "GB", "LU"],
+      "products": [],
+      "topics": ["outages", "congestion", "generation", "demand", "cybersecurity"],
+      "technologies": ["grid_tech", "offshore_hvdc"],
+      "data_sources": ["ENTSO-E Transparency", "Grid Intel <- Energy-Charts / Elia", "JAO", "REMIT unavailability messages"],
+      "intel_categories": {"outages": 1.0, "gridmix": 0.9, "market": 0.5, "infrastructure": 0.5, "technology": 0.4, "geopolitics": 0.4, "regulatory": 0.3, "news": 0.3, "companies": 0.1, "financial": 0.0},
+      "default_metrics": ["flow_fr", "flow_nl", "flow_de", "flow_gb", "netpos_be", "load_actual", "outage_total", "outage_forced"],
+      "unavailable_metrics": ["line_loadings", "n1_contingency", "voltage_profile", "network_topology", "frequency_realtime", "redispatch_orders"],
+      "widgets": [
+        {"type": "metrics", "title": "Flows and positions (public)", "params": {"metrics": ["flow_fr", "flow_nl", "flow_de", "flow_gb", "netpos_be"]}},
+        {"type": "outages", "params": {"zone": "BE", "limit": 8}},
+        {"type": "metrics", "title": "Load and unavailability", "params": {"metrics": ["load_actual", "load_forecast_da", "outage_total", "outage_forced"]}},
+        {"type": "gridmix"},
+        {"type": "intel", "params": {"limit": 8}},
+        {"type": "unavailable"},
+        {"type": "questions"},
+        {"type": "briefing"}
+      ],
+      "suggested_questions": [
+        "Which outages reduce available capacity in Belgium in the next two weeks?",
+        "How did the physical flow between Belgium and France change this week?",
+        "Which nuclear units are unavailable right now?"
+      ],
+      "alerts": {"template": "outages", "min_severity": "notable", "channel": "feed", "timing": "instant",
+                 "rules": ["outage_new", "outage_update", "grid_mix", "gridintel_event"]},
+      "briefings": [
+        {"key": "shift", "title": "Shift context (public data)", "hours": 8, "sections": ["metrics", "outages", "intel", "unavailable"]}
+      ],
+      "recency_half_life_hours": 12
+    },
+    {
+      "key": "c2rt_engineer",
+      "name": "Close-to-Real-Time Engineer",
+      "short": "C2RT",
+      "kind": "operational",
+      "priority": 7,
+      "department": "National Control Centre (NCC), close-to-real-time operations",
+      "summary": "Prepares the next hours: forecasts against measurements, outages, cross-border capacity and day-ahead positions. Internal planning tools are NOT available here; this workspace shows public context only.",
+      "source_note": "Operational persona described to the team by an Elia employee.",
+      "responsibilities": [
+        "Compare load, wind and solar forecasts with measurements",
+        "Follow day-ahead prices and Core net positions",
+        "Track outages that affect the next hours and days",
+        "Coordinate with neighbouring TSOs (internal, not in this platform)"
+      ],
+      "markets": ["day_ahead", "intraday", "cross_border_capacity"],
+      "countries": ["BE", "NL", "FR", "DE"],
+      "products": ["day-ahead", "imbalance"],
+      "topics": ["outages", "congestion", "generation", "demand", "balancing"],
+      "technologies": ["offshore_hvdc", "solar"],
+      "data_sources": ["Grid Intel <- Elia forecasts", "ENTSO-E Transparency", "JAO", "REMIT unavailability messages"],
+      "intel_categories": {"gridmix": 1.0, "outages": 0.9, "market": 0.8, "infrastructure": 0.3, "regulatory": 0.2, "news": 0.2, "technology": 0.3, "geopolitics": 0.3, "companies": 0.1, "financial": 0.0},
+      "default_metrics": ["load_actual", "load_forecast_da", "wind_measured", "wind_forecast_da", "solar_measured", "solar_forecast_da", "day_ahead_be", "netpos_be"],
+      "unavailable_metrics": ["internal_outage_plan", "redispatch_orders", "n1_contingency"],
+      "widgets": [
+        {"type": "metrics", "title": "Forecast vs measured", "params": {"metrics": ["load_actual", "load_forecast_da", "wind_measured", "wind_forecast_da", "solar_measured", "solar_forecast_da"]}},
+        {"type": "metrics", "title": "Day-ahead and positions", "params": {"metrics": ["day_ahead_be", "netpos_be", "system_imbalance"]}},
+        {"type": "outages", "params": {"zone": "BE", "limit": 6}},
+        {"type": "compare", "params": {"markets": ["day_ahead", "net_position"]}},
+        {"type": "intel", "params": {"limit": 8}},
+        {"type": "data_quality", "params": {"metrics": ["load_actual", "wind_measured", "solar_measured", "day_ahead_be", "netpos_be"]}},
+        {"type": "unavailable"},
+        {"type": "questions"},
+        {"type": "briefing"}
+      ],
+      "suggested_questions": [
+        "How far was wind generation from its day-ahead forecast yesterday?",
+        "What was Belgium's Core net position for today's peak hours?",
+        "Which forced outages started in the last 24 hours?"
+      ],
+      "alerts": {"template": "grid_mix", "min_severity": "notable", "channel": "feed", "timing": "instant",
+                 "rules": ["grid_mix", "outage_new", "outage_update", "gridintel_event", "market_anomaly"]},
+      "briefings": [
+        {"key": "shift", "title": "Shift context (public data)", "hours": 8, "sections": ["metrics", "outages", "intel", "data_quality", "unavailable"]}
+      ],
+      "recency_half_life_hours": 12
+    }
+  ]
+}

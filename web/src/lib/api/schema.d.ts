@@ -398,6 +398,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ask/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My saved Ask conversations (pinned first, then newest) */
+        get: operations["ask_conversations_ask_conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ask/conversations/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One saved conversation with every question and answer */
+        get: operations["ask_conversation_ask_conversations__cid__get"];
+        put?: never;
+        post?: never;
+        /** Delete a saved conversation and its turns */
+        delete: operations["ask_conversation_delete_ask_conversations__cid__delete"];
+        options?: never;
+        head?: never;
+        /** Rename or pin a saved conversation */
+        patch: operations["ask_conversation_update_ask_conversations__cid__patch"];
+        trace?: never;
+    };
     "/newsletters": {
         parameters: {
             query?: never;
@@ -1881,6 +1917,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The persona registry: every persona (role, department, responsibilities, default metrics, products, data sources, intel categories, widgets, suggested questions, alert preferences, briefing templates), the metric catalogue with what is genuinely available, widget types and onboarding options */
+        get: operations["personas_list_personas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personas/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One persona, with its metrics resolved */
+        get: operations["persona_get_personas__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profile/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Onboarding choices: personas, markets, countries, products, briefing frequencies (registry) and topics, technologies and companies (live data) */
+        get: operations["profile_options_profile_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My profile and persona; needs_onboarding=true when I have none */
+        get: operations["my_profile_me_profile_get"];
+        /** Onboard or change my preferences: persona, markets, countries, products, companies, technologies, topics and briefing frequency (all choices can be changed later). create_alerts=true adds my persona's default watch once */
+        put: operations["put_my_profile_me_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/profile/widgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save my own widget layout (order, hidden, titles, params) or null to use my persona's layout again */
+        put: operations["put_my_widgets_me_profile_widgets_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/profile/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My profile changes, newest first (append-only) */
+        get: operations["my_profile_history_me_profile_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My workspace: the widgets to render (my layout or my persona's), suggested questions, briefing templates, and the metrics that are not available here with the reason */
+        get: operations["my_workspace_me_workspace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest published value, the latest UTC day's statistics, freshness and completeness for catalogue metric ids (comma-separated). Deterministic: values are copied from approved claims, never estimated */
+        get: operations["workspace_metrics_workspace_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notable and major flags of the Markets agent for the given series, each with its most similar past events (same series, same flag kind, closest value). Similar is a comparison, not a cause */
+        get: operations["workspace_anomalies_workspace_anomalies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/intel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Intelligence events ranked for me (personalised relevance engine, no model): each card with a score, a level (high / medium / low), one-line 'why' and every reason (role, products, countries, companies, technologies, topics, significance, data quality, recency) */
+        get: operations["my_intel_me_intel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/briefing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate a role-specific briefing from one of my persona's templates: metrics, alerts, anomalies, outages, ranked intelligence, consultations, technology, companies, strategy, data quality and what is not available. Deterministic ($0): every line is copied from verified data */
+        post: operations["my_briefing_me_briefing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1900,6 +2124,26 @@ export interface components {
              * @example What was the highest imbalance price on 3 December, and when?
              */
             question: string;
+            /**
+             * Conversation Id
+             * @description Add to this saved conversation (follow-ups use its earlier turns); empty: start a new one
+             */
+            conversation_id?: number | null;
+            /**
+             * Save
+             * @description Keep the question and answer in a conversation
+             * @default true
+             */
+            save: boolean;
+        };
+        /** BriefingIn */
+        BriefingIn: {
+            /**
+             * Template
+             * @description a briefing key of my persona (GET /me/workspace)
+             * @example shift
+             */
+            template: string;
         };
         /** ChannelTestIn */
         ChannelTestIn: {
@@ -1979,6 +2223,13 @@ export interface components {
              */
             timing: "instant" | "daily" | "weekly";
         };
+        /** ConversationPatch */
+        ConversationPatch: {
+            /** Title */
+            title?: string | null;
+            /** Pinned */
+            pinned?: boolean | null;
+        };
         /** DigestIn */
         DigestIn: {
             /** Watch Id */
@@ -1998,6 +2249,14 @@ export interface components {
              * @default false
              */
             send: boolean;
+        };
+        /** LayoutIn */
+        LayoutIn: {
+            /**
+             * Widgets
+             * @description the full layout in order; null = back to the persona's own
+             */
+            widgets: components["schemas"]["WidgetIn"][] | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -2119,6 +2378,69 @@ export interface components {
              * @enum {string}
              */
             access: "viewer" | "proposer" | "approver";
+        };
+        /** ProfileIn */
+        ProfileIn: {
+            /**
+             * Persona
+             * @example market_engineer
+             */
+            persona: string;
+            /**
+             * Markets
+             * @example [
+             *       "balancing_energy"
+             *     ]
+             */
+            markets?: string[];
+            /**
+             * Countries
+             * @example [
+             *       "BE",
+             *       "NL"
+             *     ]
+             */
+            countries?: string[];
+            /**
+             * Products
+             * @example [
+             *       "aFRR",
+             *       "imbalance"
+             *     ]
+             */
+            products?: string[];
+            /**
+             * Companies
+             * @description company ids from GET /profile/options
+             */
+            companies?: number[];
+            /**
+             * Technologies
+             * @example [
+             *       "storage"
+             *     ]
+             */
+            technologies?: string[];
+            /**
+             * Topics
+             * @example [
+             *       "balancing",
+             *       "network_codes"
+             *     ]
+             */
+            topics?: string[];
+            /**
+             * Briefing Frequency
+             * @default daily
+             * @enum {string}
+             */
+            briefing_frequency: "shift" | "daily" | "weekly" | "off";
+            /**
+             * Create Alerts
+             * @description also create my persona's default watch (alerts), once
+             * @default false
+             */
+            create_alerts: boolean;
         };
         /** ReasonIn */
         ReasonIn: {
@@ -2263,6 +2585,22 @@ export interface components {
             timing?: ("instant" | "daily" | "weekly") | null;
             /** Active */
             active?: boolean | null;
+        };
+        /** WidgetIn */
+        WidgetIn: {
+            /** Type */
+            type: string;
+            /** Title */
+            title?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
         };
     };
     responses: never;
@@ -3130,6 +3468,146 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AskIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_conversations_ask_conversations_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_conversation_ask_conversations__cid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                cid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_conversation_delete_ask_conversations__cid__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                cid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_conversation_update_ask_conversations__cid__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                cid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationPatch"];
             };
         };
         responses: {
@@ -6314,6 +6792,416 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RecStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personas_list_personas_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    persona_get_personas__key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    profile_options_profile_options_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_profile_me_profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_my_profile_me_profile_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_my_widgets_me_profile_widgets_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LayoutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_profile_history_me_profile_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_workspace_me_workspace_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_metrics_workspace_metrics_get: {
+        parameters: {
+            query: {
+                ids: string;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_anomalies_workspace_anomalies_get: {
+        parameters: {
+            query: {
+                series: string;
+                days?: number;
+                limit?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_intel_me_intel_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                category?: string | null;
+                min_level?: "high" | "medium" | "low";
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_briefing_me_briefing_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BriefingIn"];
             };
         };
         responses: {

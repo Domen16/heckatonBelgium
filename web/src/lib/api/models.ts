@@ -139,6 +139,33 @@ export interface AskResult {
   spent_today_usd: number;
   daily_budget_usd: number;
   model: string;
+  /** the standalone question the agent answered (a follow-up rewritten with the conversation's earlier turns) */
+  asked_as?: string;
+  /** set when the turn was saved */
+  conversation_id?: number;
+  turn_id?: number;
+}
+
+/** A saved Ask conversation in the sidebar. */
+export interface AskConversationSummary {
+  id: number;
+  title: string;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+  turns: number;
+}
+
+export interface AskTurn {
+  id: number;
+  question: string;
+  asked_as: string;
+  created_at: string;
+  result: AskResult;
+}
+
+export interface AskConversation extends Omit<AskConversationSummary, "turns"> {
+  turns: AskTurn[];
 }
 
 export interface DigestSummary {

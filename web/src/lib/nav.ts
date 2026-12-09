@@ -1,6 +1,6 @@
 import {
   Bell, BookOpenText, Bot, Building2, ChartColumnBig, Cpu, Database, Eye, FileText, Globe2, Inbox, LayoutGrid, LayoutDashboard, Library, Mail,
-  Network, Scale, Settings, Sparkles, Target, UtilityPole, type LucideIcon,
+  Network, Newspaper, Scale, Settings, Sparkles, Target, UserRoundCog, UtilityPole, type LucideIcon,
 } from "lucide-react";
 
 /** Screens grouped by what the user is doing: today's attention, one subject, research, running the system. */
@@ -29,8 +29,11 @@ export const NAV_GROUPS: NavGroup[] = ["Today", "Areas", "Research", "Admin"];
 
 /** Every screen, grouped as in the sidebar. Visibility follows the permissions /me returns. */
 export const NAV: NavItem[] = [
-  { href: "/overview", label: "Overview", short: "Today", icon: LayoutGrid, group: "Today", permission: "read", phone: true },
+  // the personalised homepage: widgets of the user's persona (common/personas.json), ranked for them
+  { href: "/workspace", label: "My workspace", short: "Home", icon: UserRoundCog, group: "Today", permission: "read", phone: true },
+  { href: "/overview", label: "Overview", short: "Today", icon: LayoutGrid, group: "Today", permission: "read" },
   { href: "/feed", label: "Feed", short: "Feed", icon: Bell, group: "Today", permission: "read", badge: "unread" },
+  { href: "/official", label: "Official sources", short: "Official", icon: Newspaper, group: "Today", permission: "read" },
   { href: "/strategy", label: "Strategic impact", short: "Strategy", icon: Target, group: "Today", permission: "read" },
   { href: "/areas", label: "All areas", short: "Areas", icon: LayoutDashboard, group: "Areas", permission: "read", phone: true, phoneOnly: true },
   { href: "/areas/markets", label: "Markets", short: "Markets", icon: ChartColumnBig, group: "Areas", permission: "read" },

@@ -503,6 +503,9 @@ class DigestIn(BaseModel):
 
 class AskIn(BaseModel):
     question: str = Field(examples=["What was the highest imbalance price on 3 December, and when?"])
+    conversation_id: int | None = Field(default=None, description="Add to this saved conversation (follow-ups "
+                                                                   "use its earlier turns); empty: start a new one")
+    save: bool = Field(default=True, description="Keep the question and answer in a conversation")
 
 
 @app.get("/digests", tags=["digests"], summary="My digests (newest first)")
@@ -541,10 +544,80 @@ def make_digest(body: DigestIn, user=Depends(require("ask"))):
 def ask(body: AskIn, user=Depends(require("ask"))):
     from agent.__main__ import Refused, answer
     with _llm_conn() as conn:
+        history = None
+        if body.conversation_id is not None:
+            _my_conversation(conn, body.conversation_id, user)
+            rows = conn.execute("""SELECT question, result->>'answer' FROM ask_turns WHERE conversation_id = %s
+                                   ORDER BY id DESC LIMIT 4""", (body.conversation_id,)).fetchall()
+            history = [{"question": q, "answer": a or ""} for q, a in reversed(rows)]
         try:
-            return answer(conn, body.question)
+            r = answer(conn, body.question, history=history)
         except Refused as e:
             raise HTTPException(429 if e.code == 3 else 400, str(e))
+        if not body.save:
+            return r
+        with conn.transaction():
+            cid = body.conversation_id
+            if cid is None:
+                title = re.sub(r"\s+", " ", body.question).strip()[:80] or "New chat"
+                cid = conn.execute("INSERT INTO ask_conversations (owner, title) VALUES (%s, %s) RETURNING id",
+                                   (user["username"], title)).fetchone()[0]
+            tid = conn.execute("""INSERT INTO ask_turns (conversation_id, question, asked_as, run_id, result)
+                                  VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+                               (cid, body.question, r.get("asked_as") or body.question, r.get("run_id"),
+                                json.dumps(r, default=str))).fetchone()[0]
+            conn.execute("UPDATE ask_conversations SET updated_at = now() WHERE id = %s", (cid,))
+        return {**r, "conversation_id": cid, "turn_id": tid}
+
+
+# ------------------------------------------------------------------ saved Ask conversations (migration 52)
+def _my_conversation(conn, cid: int, user: dict):
+    row = conn.execute("SELECT owner FROM ask_conversations WHERE id = %s", (cid,)).fetchone()
+    owner = row[0] if row and not isinstance(row, dict) else (row or {}).get("owner")
+    if owner != user["username"]:
+        raise HTTPException(404, "No such conversation")
+
+
+class ConversationPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: bool | None = None
+
+
+@app.get("/ask/conversations", tags=["agent"], summary="My saved Ask conversations (pinned first, then newest)")
+def ask_conversations(limit: int = 100, user=Depends(require("ask")), conn=Depends(db)):
+    return conn.execute("""SELECT c.id, c.title, c.pinned, c.created_at, c.updated_at,
+                                  (SELECT count(*) FROM ask_turns t WHERE t.conversation_id = c.id) AS turns
+                           FROM ask_conversations c WHERE c.owner = %s
+                           ORDER BY c.pinned DESC, c.updated_at DESC LIMIT %s""",
+                        (user["username"], min(max(limit, 1), 500))).fetchall()
+
+
+@app.get("/ask/conversations/{cid}", tags=["agent"], summary="One saved conversation with every question and answer")
+def ask_conversation(cid: int, user=Depends(require("ask")), conn=Depends(db)):
+    _my_conversation(conn, cid, user)
+    c = conn.execute("SELECT id, title, pinned, created_at, updated_at FROM ask_conversations WHERE id = %s",
+                     (cid,)).fetchone()
+    c["turns"] = conn.execute("""SELECT id, question, asked_as, created_at, result FROM ask_turns
+                                 WHERE conversation_id = %s ORDER BY id""", (cid,)).fetchall()
+    return c
+
+
+@app.patch("/ask/conversations/{cid}", tags=["agent"], summary="Rename or pin a saved conversation")
+def ask_conversation_update(cid: int, body: ConversationPatch, user=Depends(require("ask")), conn=Depends(db)):
+    _my_conversation(conn, cid, user)
+    if body.title is not None:
+        conn.execute("UPDATE ask_conversations SET title = %s WHERE id = %s", (body.title.strip(), cid))
+    if body.pinned is not None:
+        conn.execute("UPDATE ask_conversations SET pinned = %s WHERE id = %s", (body.pinned, cid))
+    return conn.execute("SELECT id, title, pinned, created_at, updated_at FROM ask_conversations WHERE id = %s",
+                        (cid,)).fetchone()
+
+
+@app.delete("/ask/conversations/{cid}", tags=["agent"], summary="Delete a saved conversation and its turns")
+def ask_conversation_delete(cid: int, user=Depends(require("ask")), conn=Depends(db)):
+    _my_conversation(conn, cid, user)
+    conn.execute("DELETE FROM ask_conversations WHERE id = %s", (cid,))
+    return {"deleted": cid}
 
 
 # ------------------------------------------------------------------ newsletters (migration 51, agent/newsletter.py)
@@ -2966,3 +3039,4 @@ def strategy_briefing(user=Depends(require("read")), conn=Depends(db)):
 # The knowledge graph through the ontology (/kg/*): its own module, registered on this app.
 from . import kg_routes  # noqa: E402,F401
 from . import report_routes  # noqa: E402,F401   (the Reporting & Recommendation agent: /reports, /recommendations)
+from . import persona_routes  # noqa: E402,F401  (personas and personalised workspaces: /personas, /me/profile, /me/workspace)

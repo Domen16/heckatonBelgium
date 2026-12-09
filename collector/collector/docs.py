@@ -2,6 +2,7 @@
 
   rss           an RSS feed; each <item> links to an article page
   page_listing  an HTML list page (optionally several pages); each item links to a detail page
+  sitemap       the site's sitemap.xml (or .xml.gz), pages whose URL matches a pattern, newest first
 
 config keys
   rss:          content_selector (default "main"), title_selector (default "h1"), kind,
@@ -165,4 +166,104 @@ def page_listing(src: dict):
                       _parse_date(raw_date, cfg), cfg.get("kind", "document"), text)
 
 
-TYPES = {"rss": rss, "page_listing": page_listing}
+SITEMAP_NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+URL_DATE = re.compile(r"(20\d{2})-(\d{2})-(\d{2})")
+
+
+def _sitemap_root(src: dict, url: str):
+    import gzip
+    body = _fetch(src, url).content
+    if body[:2] == b"\x1f\x8b":                                   # sitemap.xml.gz
+        body = gzip.decompress(body)
+    return ET.fromstring(body)
+
+
+def _url_date(url: str, cfg: dict) -> str:
+    """YYYY-MM-DD from the URL: config.url_date {regex, format} (e.g. Fluxys '/260928_' with '%y%m%d'), else ISO."""
+    rule = cfg.get("url_date")
+    if rule:
+        m = re.search(rule["regex"], url)
+        if m:
+            try:
+                return dt.datetime.strptime(m.group(1), rule["format"]).date().isoformat()
+            except ValueError:
+                return ""
+        return ""
+    m = URL_DATE.search(url)
+    return "-".join(m.groups()) if m else ""
+
+
+def _page_date(page: BeautifulSoup) -> str:
+    """Publication date the article page states about itself (Open Graph / schema.org / <time>), or ''."""
+    for sel, attr in (('meta[property="article:published_time"]', "content"), ('meta[name="date"]', "content"),
+                      ('meta[itemprop="datePublished"]', "content"), ("time[datetime]", "datetime")):
+        el = page.select_one(sel)
+        if el and el.get(attr):
+            return el[attr]
+    return ""
+
+
+def sitemap(src: dict):
+    """Pages listed in the site's sitemap whose URL matches config.url_pattern, newest first.
+
+    For sites whose news list is built in the browser (no RSS, no server-side list). Same domain fence,
+    robots.txt and pacing as every fetch. Order and date: a YYYY-MM-DD in the URL if there is one, else the
+    sitemap's <lastmod>; the stored published_at prefers the date the article page states (meta tags), because
+    <lastmod> moves when an old page is edited. config: sitemap_urls (list; index files are followed),
+    url_pattern (regex), index_pattern (regex: which sub-sitemaps of an index to read), kind, content_selector,
+    title_selector, max_age_days (default 365), url_date ({regex, format} when the URL holds a non-ISO date),
+    date_from_lastmod (true only where <lastmod> is known to be the publication date).
+    """
+    cfg = src["config"]
+    rx = re.compile(cfg["url_pattern"], re.I)
+    queue = list(cfg.get("sitemap_urls") or [src["start_url"]])
+    seen, found = set(), {}
+    while queue and len(seen) < int(cfg.get("max_sitemaps", 20)):
+        u = queue.pop(0)
+        if u in seen:
+            continue
+        seen.add(u)
+        try:
+            root = _sitemap_root(src, u)
+        except Exception as e:                                      # off-domain, robots, not XML: skip that file
+            print(f"    skip sitemap {u}: {type(e).__name__}: {e}")
+            continue
+        if root.tag.endswith("sitemapindex"):
+            subs = [s.findtext(f"{SITEMAP_NS}loc") or "" for s in root.iter(f"{SITEMAP_NS}sitemap")]
+            want = cfg.get("index_pattern")
+            queue += [s.strip() for s in subs if s and (not want or re.search(want, s, re.I))]
+            continue
+        for e in root.iter(f"{SITEMAP_NS}url"):
+            loc = (e.findtext(f"{SITEMAP_NS}loc") or "").strip()
+            if loc and rx.search(loc):
+                found[loc] = _url_date(loc, cfg) or (e.findtext(f"{SITEMAP_NS}lastmod") or "")[:10]
+    oldest = (dt.date.today() - dt.timedelta(days=int(cfg.get("max_age_days", 365)))).isoformat()
+    ranked = sorted((d, u) for u, d in found.items() if d and d >= oldest)[::-1]
+    stored = 0
+    for hint, url in ranked:
+        if stored >= src["max_items"]:
+            break
+        try:
+            page = BeautifulSoup(_fetch(src, url).text, "html.parser")
+        except Exception as e:
+            print(f"    skip {url}: {e}")
+            continue
+        h = page.select_one(cfg.get("title_selector", "h1"))
+        body = page.select_one(cfg.get("content_selector", "main")) or page.body
+        if body is None:
+            continue
+        stated = _parse_date(_page_date(page), cfg)
+        if stated is None and (_url_date(url, cfg) or cfg.get("date_from_lastmod")):
+            stated = _parse_date(hint, cfg)                          # the URL's own date, or <lastmod> if trusted
+        if stated is not None and stated.tzinfo is None:            # "2026-12-03": a local calendar date
+            stated = stated.replace(tzinfo=ZoneInfo(cfg.get("date_timezone", "Europe/Brussels")))
+        title = h.get_text(" ", strip=True) if h else ""
+        if not title:                                                # no <h1>: the page's own og:title / <title>
+            og = page.select_one('meta[property="og:title"]')
+            title = (og.get("content") if og else "") or (page.title.get_text(strip=True) if page.title else "")
+        stored += 1
+        yield Doc(url, title or url, src["publisher"],
+                  stated, cfg.get("kind", "news"), _clean(body))
+
+
+TYPES = {"rss": rss, "page_listing": page_listing, "sitemap": sitemap}

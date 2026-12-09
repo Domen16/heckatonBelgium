@@ -38,12 +38,12 @@ const DIR = { up: ChevronUp, down: ChevronDown, flat: Minus };
 /** Latest published quarter-hour values with the change since the quarter-hour before. */
 export function Tickers({ tickers }: { tickers: Shell["tickers"] }) {
   return (
-    <ul className="hidden min-w-0 items-stretch 2xl:flex" aria-label={`Latest Elia values${tickers.as_of ? `, ${fmtDateTime(tickers.as_of)}` : ""}`}>
+    <ul className="hidden h-11 min-w-0 flex-1 flex-wrap items-stretch overflow-hidden 2xl:flex" aria-label={`Latest Elia values${tickers.as_of ? `, ${fmtDateTime(tickers.as_of)}` : ""}`}>
       {tickers.items.map((t) => {
         const ch = tickerChange(t);
         const Icon = ch ? DIR[ch.dir] : null;
         return (
-          <li key={t.key} className="border-l px-4 first:border-l-0 2xl:px-5">
+          <li key={t.key} className="h-11 shrink-0 border-l px-4 first:border-l-0 2xl:px-3">
             <p className="text-xs whitespace-nowrap text-muted-foreground">{t.label}</p>
             <p className="flex items-baseline gap-1.5 whitespace-nowrap">
               <span className="text-lg font-semibold tabular-nums">{fmtNumber(t.value, 1)}</span>

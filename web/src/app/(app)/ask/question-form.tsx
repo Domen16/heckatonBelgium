@@ -19,23 +19,47 @@ export function QuestionForm({
   showExamples,
   onAsk,
   initial = "",
+  placeholder = "Ask about prices, imbalance, or what CREG, ACER and Elia published…",
 }: {
   pending: boolean;
   showExamples: boolean;
   onAsk: (question: string) => void;
   /** pre-filled text, e.g. from an area screen; the user still presses Ask */
   initial?: string;
+  placeholder?: string;
 }) {
   const [question, setQuestion] = useState(initial);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const submit = () => {
-    if (pending || question.trim().length < 3) return;
+    if (pending || question.trim().length < 2) return;
     onAsk(question.trim());
     setQuestion("");
   };
 
   return (
     <>
+      {showExamples && (
+        <div className="mb-3">
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Sparkles className="size-3.5" aria-hidden /> Try one of these
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {EXAMPLES.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => {
+                  setQuestion(q);
+                  inputRef.current?.focus();
+                }}
+                className="rounded-full border bg-surface px-3 py-1.5 text-left text-sm transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -59,39 +83,17 @@ export function QuestionForm({
           }}
           maxLength={MAX_QUESTION_LENGTH}
           rows={2}
-          placeholder="Ask about prices, imbalance, or what CREG, ACER and Elia published…"
+          placeholder={placeholder}
           className="min-h-16 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
         />
         <div className="flex items-center justify-between gap-2 px-1 pt-1">
           <span className="text-xs text-muted-foreground">Enter to send · Shift+Enter for a new line · about $0.001 per answer</span>
-          <Button type="submit" size="icon" disabled={pending || question.trim().length < 3} aria-label="Ask">
+          <Button type="submit" size="icon" disabled={pending || question.trim().length < 2} aria-label="Ask">
             {pending ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowUp aria-hidden />}
           </Button>
         </div>
       </form>
 
-      {showExamples && (
-        <div>
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Sparkles className="size-3.5" aria-hidden /> Try one of these
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => {
-                  setQuestion(q);
-                  inputRef.current?.focus();
-                }}
-                className="rounded-full border bg-surface px-3 py-1.5 text-left text-sm transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </>
   );
 }

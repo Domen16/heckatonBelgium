@@ -111,11 +111,14 @@ class Refused(Exception):
         self.code = code
 
 
-def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = None) -> dict:
+def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = None,
+           history: list[dict] | None = None) -> dict:
     """Runs the agent loop once. Returns the checked answer as data (used by the CLI and the API).
 
     Two checks after the model answers: citations.check (code: numbers belong to their citations),
-    then verify.judge (second model: the meaning follows from the cited items). VERIFY=off skips the second."""
+    then verify.judge (second model: the meaning follows from the cited items). VERIFY=off skips the second.
+    history: earlier turns of a saved conversation ({"question", "answer"}, oldest first). The question is
+    then first rewritten into a standalone one (agent/followup.py); everything after is unchanged."""
     t0 = time.monotonic()
     if not os.environ.get("OPENAI_API_KEY") and llm.MODEL.startswith("openai/"):
         raise Refused("OPENAI_API_KEY is not set. Add the line OPENAI_API_KEY=... to market-radar\\.env", 2)
@@ -124,6 +127,13 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
         raise Refused(f"Daily budget reached: ${today:.4f} of ${llm.DAILY_BUDGET}. Raise LLM_DAILY_BUDGET_USD in .env.", 3)
 
     run_id = uuid.uuid4()
+    typed, rewrite = question, llm.Usage(0, 0)
+    if history:
+        from . import followup
+        question, rewrite = followup.standalone(history, question)
+        log(conn, run_id, 0, f"follow-up: {typed}"[:200], rewrite)
+        if verbose:
+            print(f"  follow-up asked as: {question}")
     # Routing: the answer model only sees the 2-3 tools this question needs (plus search_documents).
     rt = router.route(conn, question, log, run_id)
     schemas = [sc for sc in tools.SCHEMAS + [charts.SCHEMA] if sc["function"]["name"] in rt["tools"]]
@@ -132,7 +142,7 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
               + f"\nTools for this question: {', '.join(rt['tools'])}.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     seen = tools.Seen()
-    total = llm.Usage(0, 0)
+    total = rewrite
     reply, steps = "", []
     made: list[dict] = []          # charts drawn in this run (blocks for the app)
 
@@ -221,7 +231,7 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
                         VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                      (run_id, question, rt["intents"], rt["tools"], rt["method"],
                       json.dumps({**rt["evidence"], "notes": rt["notes"]}), json.dumps(fx, default=str)))
-    result = {"question": question, "run_id": str(run_id),
+    result = {"question": typed, "asked_as": question, "run_id": str(run_id),
               "route": {k: rt[k] for k in ("intents", "tools", "method", "notes")}, "fixes": fx,
               "answer": text,
               "answer_markdown": "\n".join(evidence.render(s) for s in sents),

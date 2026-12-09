@@ -68,10 +68,10 @@ export function ImpactMatrix({ areas, active }: { areas: StrategyArea[]; active?
       <thead>
         <tr className="text-xs text-muted-foreground">
           <th scope="col" className="py-1 text-left font-medium">Area</th>
-          <th scope="col" className="py-1 text-right font-medium">Risk</th>
-          <th scope="col" className="py-1 text-right font-medium">Opp.</th>
-          <th scope="col" className="py-1 text-right font-medium">Watch</th>
-          <th scope="col" className="w-24 py-1 pl-3 text-left font-medium">Items</th>
+          <th scope="col" className="py-1 pl-3 text-right font-medium">Risk</th>
+          <th scope="col" className="py-1 pl-3 text-right font-medium">Opp.</th>
+          <th scope="col" className="py-1 pl-3 text-right font-medium">Watch</th>
+          <th scope="col" className="w-16 py-1 pl-3 text-left font-medium">Items</th>
         </tr>
       </thead>
       <tbody>
@@ -82,9 +82,9 @@ export function ImpactMatrix({ areas, active }: { areas: StrategyArea[]; active?
                 {a.name}
               </Link>
             </th>
-            <td className="py-1.5 text-right tabular-nums">{a.risk || <span className="text-muted-foreground">–</span>}</td>
-            <td className="py-1.5 text-right tabular-nums">{a.opportunity || <span className="text-muted-foreground">–</span>}</td>
-            <td className="py-1.5 text-right tabular-nums">{a.watch || <span className="text-muted-foreground">–</span>}</td>
+            <td className="py-1.5 pl-3 text-right tabular-nums">{a.risk || <span className="text-muted-foreground">–</span>}</td>
+            <td className="py-1.5 pl-3 text-right tabular-nums">{a.opportunity || <span className="text-muted-foreground">–</span>}</td>
+            <td className="py-1.5 pl-3 text-right tabular-nums">{a.watch || <span className="text-muted-foreground">–</span>}</td>
             <td className="py-1.5 pl-3">
               <span className="flex h-1.5 overflow-hidden rounded-full bg-muted" title={`${a.items} items, ${a.high} high severity`}>
                 <span className="bg-danger" style={{ width: `${(a.risk / max) * 100}%` }} />
