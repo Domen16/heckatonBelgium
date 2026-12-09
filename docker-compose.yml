@@ -121,16 +121,16 @@ services:
       AUTH_URL: ${WEB_URL:-http://localhost:3000}
 
   # ---------------------------------------------------------------- Grid Intel: the market data engine
-  # Built from ../grid-intel (VidKalisnik/grid-intel), with its own database and its own .env (../grid-intel/.env).
+  # Built from ./grid-intel (VidKalisnik/grid-intel), with its own database and its own .env (./grid-intel/.env).
   # Our collector reads it only through its API (registry source with adapter grid_intel,
   # scripts/propose_gridintel_source.sql). Its web UI stays on http://localhost:8080 for deep links.
-  # GI_POSTGRES_PASSWORD in our .env = POSTGRES_PASSWORD in ../grid-intel/.env.
+  # GI_POSTGRES_PASSWORD in our .env = POSTGRES_PASSWORD in ./grid-intel/.env.
   # Its services sit on their own network, where its API is "api" (its nginx expects that name); on our network
   # the same container is "gridintel-api", so it never clashes with our own api.
   gi-db:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file: ../grid-intel/.env
+    env_file: ./grid-intel/.env
     volumes:
       - gi_pgdata:/var/lib/postgresql/data
     ports:
@@ -143,9 +143,9 @@ services:
       retries: 30
 
   gi-api:
-    build: ../grid-intel/backend
+    build: ./grid-intel/backend
     restart: unless-stopped
-    env_file: ../grid-intel/.env
+    env_file: ./grid-intel/.env
     environment: &gi-env
       DATABASE_URL: postgresql://gridintel:${GI_POSTGRES_PASSWORD}@gi-db:5432/gridintel
     extra_hosts:
@@ -165,10 +165,10 @@ services:
       retries: 5
 
   gi-collector:
-    build: ../grid-intel/backend
+    build: ./grid-intel/backend
     restart: unless-stopped
     command: ["python", "-m", "app.collector"]
-    env_file: ../grid-intel/.env
+    env_file: ./grid-intel/.env
     environment: *gi-env
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -178,7 +178,7 @@ services:
     networks: [gridintel]
 
   gi-web:
-    build: ../grid-intel/frontend
+    build: ./grid-intel/frontend
     restart: unless-stopped
     depends_on:
       - gi-api

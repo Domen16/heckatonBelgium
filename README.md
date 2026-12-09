@@ -1373,7 +1373,15 @@ Each document is read once per agent version (`financials v1 doc N` in the cost 
 
 ## Grid Intel: the market data engine (Domen, 2026-12-07)
 
-Grid Intel (`../grid-intel`, VidKalisnik/grid-intel) collects the market data: 95 series (Elia, Energy-Charts, ENTSO-E, regelleistung.net), millions of points, its own anomaly rules. We do not copy its code: it runs as four extra services in our compose file, and we read it only through its API.
+Grid Intel (`grid-intel/`, by Vid) collects the market data: 95 series (Elia, Energy-Charts, ENTSO-E, regelleistung.net), millions of points, its own anomaly rules, and on top of them Laya and the specialist agents (see below). Its code lives in this repo under `grid-intel/` (a git subtree of VidKalisnik/grid-intel, with its history). It runs as four extra services in our compose file, and our side reads it only through its API.
+
+Working on Grid Intel: edit `grid-intel/` here and commit as usual. To bring in commits made in Vid's own repo, or send ours back:
+
+```powershell
+git remote add gridintel https://github.com/VidKalisnik/grid-intel.git   # once
+git subtree pull --prefix=grid-intel gridintel main
+git subtree push --prefix=grid-intel gridintel <branch>                  # then open a PR there
+```
 
 | Service | What it is |
 |---|---|
@@ -1382,7 +1390,7 @@ Grid Intel (`../grid-intel`, VidKalisnik/grid-intel) collects the market data: 9
 | `gi-collector` | its collectors (live polling, backfill, events) |
 | `gi-web` | its web UI on http://localhost:8080, used for deep links from our alerts |
 
-Setup, once: clone grid-intel next to this folder, create `../grid-intel/.env` (its `docs/SETUP.md`), and set `GI_POSTGRES_PASSWORD` in our `.env` to its `POSTGRES_PASSWORD`. Then `docker compose up -d --build` starts both.
+Setup, once: create `grid-intel/.env` (its `grid-intel/docs/SETUP.md`; never committed), and set `GI_POSTGRES_PASSWORD` in our `.env` to its `POSTGRES_PASSWORD`. Then `docker compose up -d --build` starts both.
 
 How its data reaches our agents (`collector/collector/gridintel.py`, migration `36_gridintel.sql`):
 - One registry source (id 52), `scripts/propose_gridintel_source.sql`, approved by Domen on 2026-12-07. Its config lists the 82 series we take: every Grid Intel series except the ones our Elia ods134 source owns (imbalance price, system imbalance, MIP, MDP), the 1-minute series, and the duplicate ENTSO-E BE price. 34 are quarter-hour (BE load, wind, solar, generation per fuel, flows, alpha, ACE, day-ahead prices BE/NL/FR/DE-LU), 45 hourly (unavailable capacity per zone and fuel, NL/FR/DE-LU generation per fuel) and 3 in 4-hour blocks (FCR auctions). Adding a series changes the config, so the source needs a new approval.

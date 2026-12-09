@@ -1,4 +1,4 @@
-"""Grid Intel adapter: market data from the Grid Intel engine (../grid-intel), read through its API. No model, $0.
+"""Grid Intel adapter: market data from the Grid Intel engine (grid-intel/), read through its API. No model, $0.
 
 Grid Intel collects Elia, Energy-Charts, ENTSO-E and regelleistung.net data into its own database. This adapter
 copies a CHOSEN set of its series into our claims, so our Markets agent, Ask, alerts and digests use them with the

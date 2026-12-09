@@ -1,4 +1,4 @@
--- Grid Intel (the market data engine in ../grid-intel), entered as PROPOSED by the setup script. Approving it is
+-- Grid Intel (the market data engine in grid-intel/), entered as PROPOSED by the setup script. Approving it is
 -- Domen's decision (four-eyes): python -m collector registry approve <id> --as ana --reason TEXT (or in the web app).
 -- Nothing is collected until then; `python -m collector gridintel dry-run <id>` shows what a run would store.
 -- Safe to re-run: an existing name is skipped.
