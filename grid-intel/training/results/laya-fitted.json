@@ -1,0 +1,106 @@
+{
+  "name": "laya-fitted",
+  "model": "nandakishorm/vega-U",
+  "device": "mps",
+  "items": 37,
+  "important_accuracy": 0.865,
+  "important_precision": 0.8,
+  "important_recall": 0.5,
+  "said_important": 0.135,
+  "gold_important": 0.216,
+  "agents_f1": 0.683,
+  "score_mae": 9.3,
+  "median_seconds": 10.59,
+  "fit": {
+    "n_rows": 287,
+    "n_fit": 215,
+    "n_calibrate": 72,
+    "serving": [
+      "agent_balancing",
+      "agent_grid",
+      "agent_prices",
+      "agent_renewables",
+      "agent_reserves",
+      "agent_statistician",
+      "important",
+      "level"
+    ],
+    "kept": [
+      "agent_balancing",
+      "agent_grid",
+      "agent_news",
+      "agent_prices",
+      "agent_renewables",
+      "agent_reserves",
+      "agent_statistician",
+      "important",
+      "level"
+    ],
+    "seconds": 3079,
+    "heads": {
+      "important": {
+        "fitted": true,
+        "examples": 215,
+        "cv_accuracy": 0.8697674418604651,
+        "engine_accuracy": 0.15813953488372093,
+        "used_by_auto": true
+      },
+      "level": {
+        "fitted": true,
+        "examples": 215,
+        "cv_accuracy": 0.6558139534883721,
+        "engine_accuracy": 0.06976744186046512,
+        "used_by_auto": true
+      },
+      "agent_balancing": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 0.9117647058823529,
+        "engine_accuracy": 0.8823529411764706,
+        "used_by_auto": true
+      },
+      "agent_grid": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 0.7941176470588235,
+        "engine_accuracy": 0.38235294117647056,
+        "used_by_auto": true
+      },
+      "agent_news": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": null,
+        "engine_accuracy": null,
+        "used_by_auto": false
+      },
+      "agent_prices": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 0.9705882352941176,
+        "engine_accuracy": 0.6764705882352942,
+        "used_by_auto": true
+      },
+      "agent_renewables": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 0.9117647058823529,
+        "engine_accuracy": 0.6764705882352942,
+        "used_by_auto": true
+      },
+      "agent_reserves": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 1.0,
+        "engine_accuracy": 0.8823529411764706,
+        "used_by_auto": true
+      },
+      "agent_statistician": {
+        "fitted": true,
+        "examples": 34,
+        "cv_accuracy": 0.8529411764705882,
+        "engine_accuracy": 0.6176470588235294,
+        "used_by_auto": true
+      }
+    }
+  }
+}

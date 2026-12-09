@@ -1,0 +1,4 @@
+# Laya (convaiinnovations/laya) for fit_laya.py and serve_laya.py. The fitted heads in policy/ were made with these;
+# the engine is checked by hash when they load, so a newer vegaml may refuse them until they are fitted again.
+laya==0.5.13
+vegaml==0.20.8

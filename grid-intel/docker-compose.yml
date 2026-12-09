@@ -1,0 +1,114 @@
+name: grid-intel
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-gridintel}:${POSTGRES_PASSWORD:-gridintel}@db:5432/${POSTGRES_DB:-gridintel}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  ENTSOE_TOKEN: ${ENTSOE_TOKEN:-}
+  OUTAGE_ZONES: ${OUTAGE_ZONES:-BE,FR,NL,DE-LU}
+  OUTAGE_BACKFILL_DAYS: ${OUTAGE_BACKFILL_DAYS:-400}
+  OUTAGE_LONG_DAYS: ${OUTAGE_LONG_DAYS:-180}
+  GEN_ZONES: ${GEN_ZONES:-FR,NL,DE-LU}
+  BACKFILL_START: ${BACKFILL_START:-2024-01-01}
+  ENABLE_BACKFILL: ${ENABLE_BACKFILL:-1}
+  FCR_BACKFILL_DAYS: ${FCR_BACKFILL_DAYS:-90}
+  PRICE_ZONES: ${PRICE_ZONES:-BE,NL,FR,DE-LU}
+  ANOMALY_IMBALANCE_PRICE_ABS: ${ANOMALY_IMBALANCE_PRICE_ABS:-500}
+  ANOMALY_SYSTEM_IMBALANCE_ABS: ${ANOMALY_SYSTEM_IMBALANCE_ABS:-800}
+  ANOMALY_DA_PRICE_HIGH: ${ANOMALY_DA_PRICE_HIGH:-400}
+  ANOMALY_DA_PRICE_FACTOR: ${ANOMALY_DA_PRICE_FACTOR:-2.5}
+  ANOMALY_WIND_FORECAST_MISS: ${ANOMALY_WIND_FORECAST_MISS:-1000}
+  ANOMALY_SOLAR_FORECAST_MISS: ${ANOMALY_SOLAR_FORECAST_MISS:-1500}
+  ANOMALY_LOAD_FORECAST_MISS: ${ANOMALY_LOAD_FORECAST_MISS:-1000}
+  ANOMALY_FCR_PRICE_FACTOR: ${ANOMALY_FCR_PRICE_FACTOR:-2.5}
+  ANOMALY_FORCED_OUTAGE_MW: ${ANOMALY_FORCED_OUTAGE_MW:-400}
+  # AI layer (all optional; without keys the app runs facts-only)
+  LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+  GEMINI_FALLBACK_MODELS: ${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite}
+  GEMINI_TIMEOUT_S: ${GEMINI_TIMEOUT_S:-30}
+  EMBED_MODEL: ${EMBED_MODEL:-gemini-embedding-001}
+  EMBED_PER_MIN: ${EMBED_PER_MIN:-90}
+  ALERT_BACKFILL_DAYS: ${ALERT_BACKFILL_DAYS:-3}
+  NEWS_ALERTS_PER_DAY: ${NEWS_ALERTS_PER_DAY:-8}
+  CHANGE_ALERTS_PER_DAY: ${CHANGE_ALERTS_PER_DAY:-6}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+  ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-medium}
+  LABEL_MODEL: ${LABEL_MODEL:-claude-opus-5-5}
+  LLM_MAX_CALLS_PER_MIN: ${LLM_MAX_CALLS_PER_MIN:-10}
+  BRIEFING_AUTO: ${BRIEFING_AUTO:-1}
+  BRIEFING_LLM_PER_HOUR: ${BRIEFING_LLM_PER_HOUR:-6}
+  CLASSIFIER_URL: ${CLASSIFIER_URL:-}
+  CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-llama3.1:latest}
+  CLASSIFIER_RESPONSE_FORMAT: ${CLASSIFIER_RESPONSE_FORMAT:-json_schema}
+  CLASSIFIER_BATCH: ${CLASSIFIER_BATCH:-20}
+  # Laya, the local triage model: convaiinnovations/laya with fitted heads, served on this Mac (training/laya/serve_laya.py).
+  LAYA_API: ${LAYA_API:-laya}
+  LAYA_URL: ${LAYA_URL:-http://host.docker.internal:8765/v1}
+  LAYA_MODEL: ${LAYA_MODEL:-laya-fitted}
+  LAYA_AGENT_P: ${LAYA_AGENT_P:-0.5}
+  LAYA_NEWS_MODE: ${LAYA_NEWS_MODE:-shadow}
+  LAYA_NEWS_PER_RUN: ${LAYA_NEWS_PER_RUN:-25}
+  LAYA_NEWS_DAYS: ${LAYA_NEWS_DAYS:-2}
+  NEWS_INVESTIGATIONS_PER_DAY: ${NEWS_INVESTIGATIONS_PER_DAY:-6}
+  LAYA_MODE: ${LAYA_MODE:-shadow}
+  LAYA_TIMEOUT_S: ${LAYA_TIMEOUT_S:-90}
+  LAYA_MAX_PER_RUN: ${LAYA_MAX_PER_RUN:-20}
+  INVESTIGATE_AUTO: ${INVESTIGATE_AUTO:-1}
+  INVESTIGATIONS_PER_DAY: ${INVESTIGATIONS_PER_DAY:-10}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gridintel}
+      POSTGRES_USER: ${POSTGRES_USER:-gridintel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gridintel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"   # this machine only, for psql / DBeaver
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment: *backend-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # local classifier (Ollama / mlx_lm.server) on this machine
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  collector:
+    build: ./backend
+    command: ["python", "-m", "app.collector"]
+    environment: *backend-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:

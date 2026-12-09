@@ -1,0 +1,22 @@
+# mlx_lm.lora config for the local model (news labels and Laya's triage). Starting points, not tuned values.
+model: mlx-community/Qwen3-4B-Instruct-2507-4bit   # QLoRA on 4-bit weights; fits in 16 GB
+train: true
+data: data
+fine_tune_type: lora
+num_layers: 16            # LoRA on the top 16 layers
+batch_size: 1             # Laya cards are long; batch 2 swapped a 16 GB Mac running Docker and froze the app
+iters: 600                # ~2 epochs for 300 examples at batch 1; scale with the data
+learning_rate: 1e-4
+steps_per_report: 20
+steps_per_eval: 100
+val_batches: -1            # the whole validation set
+save_every: 200
+adapter_path: adapters
+max_seq_length: 2560      # Laya: system prompt + card + answer is 1,560-2,340 tokens; a cut would drop the answer
+mask_prompt: true         # learn only the label JSON, not the prompt
+grad_checkpoint: true
+seed: 7
+lora_parameters:
+  rank: 8
+  scale: 20.0
+  dropout: 0.0

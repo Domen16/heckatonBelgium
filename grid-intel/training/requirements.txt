@@ -1,0 +1,4 @@
+# Runs on the Mac (Apple Silicon), not in Docker: MLX needs the GPU.
+mlx-lm>=0.32,<1
+# Optional, only for the DPO step on colleagues' corrections:
+mlx-lm-lora>=1,<2

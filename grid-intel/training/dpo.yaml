@@ -1,0 +1,10 @@
+# mlx_lm_lora.train config for the optional DPO round on colleagues' corrections.
+train: true
+data: data_dpo
+beta: 0.1
+iters: 200
+batch_size: 2
+learning_rate: 5.0e-6
+resume_adapter_file: adapters/adapters.safetensors
+adapter_path: adapters_dpo
+fuse: false            # keep only the small adapter (fusing writes a full de-quantized model)

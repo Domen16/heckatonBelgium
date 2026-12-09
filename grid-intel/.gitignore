@@ -1,0 +1,32 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# node
+node_modules/
+dist/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# keep challenge documents and private material out of the repo
+*.pdf
+*.docx
+
+# database dumps shared between teammates
+*.dump
+*.sql.gz
+
+# training artefacts (regenerate with training/get_data.sh and train.sh)
+training/data/
+training/data_dpo/
+training/adapters*/
