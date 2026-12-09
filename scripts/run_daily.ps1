@@ -35,6 +35,9 @@
 #   4 detect    find changes ONCE for everyone (prices, documents, new graph facts)
 #               and deliver them to matching watches (feeds; email/Teams are stubs)     free
 #   5 digests   a verified one-page briefing for each watch that is due                 LLM
+#   5b newsletters each user's newsletter that is due: one checked Ask run per section (their prompt), plus
+#               the matching alerts of the period; emailed (Mailpit locally) or posted to Teams      LLM
+#               For sends on the hour, also run hourly: docker compose run --rm agent newsletter due
 #   6 strategy  Strategic Impact: business areas, cross-source patterns, risks / opportunities from the
 #               verified cards (rules, $0); checked narratives for the top items (cached per evidence)  LLM
 #   7 report    Reporting & Recommendation: the register of recommendations from step 6 (every day) and the
@@ -105,6 +108,7 @@ Invoke-Step "3c positions" "agent"   "positions extract all --mentions" $true
 Invoke-Step "3d consultations" "agent" "positions consultations" $true
 Invoke-Step "4 detect"  "collector" "detect --quiet" $false
 Invoke-Step "5 digests" "agent"     ("due" + $(if ($ForceDigests) { " --force" } else { "" })) $true
+Invoke-Step "5b newsletters" "agent" "newsletter due" $true
 Invoke-Step "6 strategy" "agent"    ("strategy run" + $(if ($capped) { " --narratives 0" } else { "" })) $true
 Invoke-Step "7 report"  "agent"     "report build --period week --if-due" $false
 

@@ -42,6 +42,14 @@ services:
       APP_URL: ${APP_URL:-}
       # ENTSO-E Transparency API token: sent with each request, never stored (collector/collector/entsoe.py)
       ENTSOE_TOKEN: ${TRANSPARENCY_ENTSOE_API_KEY:-}
+      # Email (common/channels.py): Mailpit by default, a local inbox on http://localhost:8025; nothing leaves.
+      # For real mail set SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD, SMTP_FROM in .env.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURITY: ${SMTP_SECURITY:-none}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./collector/collector:/app/collector:ro   # live code, no rebuild after edits
       - ./common:/app/common:ro                   # shared embedding code (block 4)
@@ -60,6 +68,15 @@ services:
       # The agent logs in as market_agent: it can read ONLY the approved_* views (migration 08).
       DATABASE_URL: postgresql://market_agent:${AGENT_DB_PASSWORD}@db:5432/${POSTGRES_DB}
       FASTEMBED_CACHE: /models
+      # Email (common/channels.py): Mailpit by default, a local inbox on http://localhost:8025; nothing leaves.
+      # For real mail set SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD, SMTP_FROM in .env.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURITY: ${SMTP_SECURITY:-none}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      APP_URL: ${APP_URL:-}
     volumes:
       - ./agent/agent:/app/agent:ro
       - ./common:/app/common:ro
@@ -96,6 +113,14 @@ services:
       TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
       TEAMS_WEBHOOKS: ${TEAMS_WEBHOOKS:-}
       CHAT_WEBHOOK_SECRET: ${CHAT_WEBHOOK_SECRET:-}
+      # Email (common/channels.py): Mailpit by default, a local inbox on http://localhost:8025; nothing leaves.
+      # For real mail set SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER, SMTP_PASSWORD, SMTP_FROM in .env.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURITY: ${SMTP_SECURITY:-none}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       APP_URL: ${APP_URL:-}
       FASTEMBED_CACHE: /models
     volumes:
@@ -119,6 +144,14 @@ services:
       API_URL: http://api:8000          # server-side calls inside the compose network
       AUTH_SECRET: ${AUTH_SECRET}       # encrypts the session cookie; scripts\set_web_secret.ps1
       AUTH_URL: ${WEB_URL:-http://localhost:3000}
+
+  # A local inbox for every email the app sends (newsletters, digests, alerts): http://localhost:8025.
+  # Nothing leaves this machine. Point SMTP_HOST at a real server in .env to send real mail.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
 
   # ---------------------------------------------------------------- Grid Intel: the market data engine
   # Built from ./grid-intel (VidKalisnik/grid-intel), with its own database and its own .env (./grid-intel/.env).

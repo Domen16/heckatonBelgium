@@ -398,6 +398,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/newsletters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My newsletters, with their sections and last issue */
+        get: operations["newsletters_newsletters_get"];
+        put?: never;
+        /** Create a newsletter: one section per prompt, written by the Ask agent for each issue */
+        post: operations["create_newsletter_newsletters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/newsletters/{nid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One newsletter with its sections */
+        get: operations["get_newsletter_newsletters__nid__get"];
+        /** Change a newsletter; its sections are replaced */
+        put: operations["update_newsletter_newsletters__nid__put"];
+        post?: never;
+        /** Delete a newsletter and its issues */
+        delete: operations["delete_newsletter_newsletters__nid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/newsletters/{nid}/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issues of a newsletter, newest first */
+        get: operations["newsletter_issues_newsletters__nid__issues_get"];
+        put?: never;
+        /** Write an issue now (one checked Ask run per section, about $0.001 each); send it if asked */
+        post: operations["make_issue_newsletters__nid__issues_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/newsletter-issues/{iid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One issue: per section the checked sentences, what the checks removed, the sources; the email HTML */
+        get: operations["newsletter_issue_newsletter_issues__iid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/newsletter-issues/{iid}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send (or re-send) an issue on its channel */
+        post: operations["send_issue_newsletter_issues__iid__send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/charts/{chid}": {
         parameters: {
             query?: never;
@@ -1902,6 +1991,14 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** IssueIn */
+        IssueIn: {
+            /**
+             * Send
+             * @default false
+             */
+            send: boolean;
+        };
         /** LoginIn */
         LoginIn: {
             /**
@@ -1917,6 +2014,65 @@ export interface components {
              * @description the meeting topic, e.g. aFRR, flexibility, network tariffs
              */
             topic?: string | null;
+        };
+        /** NewsletterIn */
+        NewsletterIn: {
+            /**
+             * Title
+             * @example My Monday market letter
+             */
+            title: string;
+            /** Intro */
+            intro?: string | null;
+            /**
+             * Cadence
+             * @default weekly
+             * @enum {string}
+             */
+            cadence: "daily" | "weekly" | "manual";
+            /**
+             * Send Hour
+             * @description Brussels time
+             * @default 7
+             */
+            send_hour: number;
+            /**
+             * Weekday
+             * @description weekly: 1 = Monday
+             * @default 1
+             */
+            weekday: number;
+            /**
+             * Channel
+             * @default email
+             * @enum {string}
+             */
+            channel: "email" | "teams" | "log";
+            /**
+             * Email
+             * @description empty: the address linked to the user
+             */
+            email?: string | null;
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Sections */
+            sections: components["schemas"]["NewsletterSectionIn"][];
+        };
+        /** NewsletterSectionIn */
+        NewsletterSectionIn: {
+            /**
+             * Title
+             * @description Heading in the email; empty: from the prompt
+             */
+            title?: string | null;
+            /**
+             * Prompt
+             * @example Tell me about new CREG decisions and consultations on tariffs
+             */
+            prompt: string;
         };
         /** OnboardIn */
         OnboardIn: {
@@ -2976,6 +3132,320 @@ export interface operations {
                 "application/json": components["schemas"]["AskIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    newsletters_newsletters_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_newsletter_newsletters_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsletterIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_newsletter_newsletters__nid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_newsletter_newsletters__nid__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsletterIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_newsletter_newsletters__nid__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    newsletter_issues_newsletters__nid__issues_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    make_issue_newsletters__nid__issues_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    newsletter_issue_newsletter_issues__iid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                iid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_issue_newsletter_issues__iid__send_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                iid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -20,6 +20,7 @@
     {"key": "strategy-rules",     "agent": "strategy",    "label": "Rebuild risks and opportunities (no notes)","service": "agent",     "cmd": "strategy run --narratives 0",      "paid": false},
     {"key": "strategy",           "agent": "strategy",    "label": "Rebuild risks, opportunities and notes",    "service": "agent",     "cmd": "strategy run",                     "paid": true},
     {"key": "digests-due",        "agent": "digest",      "label": "Write the digests that are due",            "service": "agent",     "cmd": "due",                              "paid": true},
+    {"key": "newsletters-due",    "agent": "digest",      "label": "Write and send the newsletters that are due","service": "agent",    "cmd": "newsletter due",                   "paid": true},
     {"key": "evals",              "agent": "evals",       "label": "Run the test question set",                 "service": "agent",     "cmd": "eval",                             "paid": true}
   ]
 }

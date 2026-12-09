@@ -517,6 +517,46 @@ The E-Control fine (major) went to Ana's aFRR watch and into her digest as a ver
 
 Eval after the wiring: 25/27, with graph 6/6 and graph Q&A 3/3 ("who was fined under REMIT, by whom, how much" → E-Control, €150,000, linked). The 2 misses were "don't know" questions where gpt-5-nano added Belgian numbers to its refusal; asked again, both refused correctly. No wrong facts.
 
+## Newsletter agent: your own newsletter, written from your prompts (Domen, 2026-12-09)
+
+A user builds a newsletter in the web app (**Research → Newsletters**). Each section is a prompt in plain words:
+"Notify me about new CREG and ACER consultations", "Tell me about forced outages of Belgian power plants".
+They choose daily, weekly (day and hour, Brussels time) or only-on-demand, and email, Teams or the app.
+
+For every issue, each section gets two parts:
+
+- **In short**: the prompt goes through the Ask agent, limited to the issue's period. That means the same tools
+  on approved data only, the citation check in code and the verifier. Only cited sentences are kept, and what
+  the checks removed stays visible on the issue page.
+- **New this period**: the period's alerts that match the prompt, picked by code at no cost. Matching weights
+  the prompt's words by how rare they are among the period's alerts. With three or more words, an alert must
+  contain two of them. Source health, calm or volatile days and withdrawn alerts are never included.
+
+A section with nothing in the period says so instead of padding. Every issue is stored (`newsletter_issues`)
+with its sections, the email HTML, the cost and the delivery result.
+
+```
+docker compose run --rm agent newsletter list --as ana      # a user's newsletters
+docker compose run --rm agent newsletter run 1 --send       # write an issue now and send it
+docker compose run --rm agent newsletter due                # every scheduled issue that is due (run_daily step 5b)
+docker compose run --rm --entrypoint python agent -m agent.selftest_newsletter   # 23 checks, $0
+```
+
+**Email.** Mail goes to **Mailpit**, a local inbox at http://localhost:8025, so nothing leaves the machine.
+For real mail, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (none, starttls or ssl), `SMTP_USER`,
+`SMTP_PASSWORD` and `SMTP_FROM` in `.env`.
+
+**Schedule.** `run_daily.ps1` sends what is due once a day. For sends on the hour, also run
+`newsletter due` hourly. A newsletter is sent at most once per scheduled time, and the next issue starts
+where the last scheduled one ended.
+
+**Cost.** One Ask run per section, about $0.001 to $0.007 each with the default models. The daily budget
+stops it like any other question (the API returns 429).
+
+**API.** `GET/POST /newsletters`, `GET/PUT/DELETE /newsletters/{id}` (sections are replaced on PUT),
+`POST /newsletters/{id}/issues {send}`, `GET /newsletters/{id}/issues`, `GET /newsletter-issues/{id}`,
+`POST /newsletter-issues/{id}/send`. Owners see only their own newsletters.
+
 ## Delivery channels: Teams, WhatsApp, email, log (Domen, 2026-12-05)
 
 `common/channels.py` is one shared "messenger": watches (instant alerts), digests and chat answers call `send(person, channel, message)`, and the channel does the rest. Migration `21_channels.sql`.

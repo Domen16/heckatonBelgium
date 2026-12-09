@@ -1245,3 +1245,78 @@ export interface AgentJobs {
   /** when the host runner last started or finished a job; null = it never ran */
   runner_last_seen: string | null;
 }
+
+// ------------------------------------------------------------------ newsletters (GET /newsletters, /newsletter-issues/{id})
+export interface NewsletterSection {
+  id?: number;
+  position?: number;
+  title: string | null;
+  prompt: string;
+}
+
+export interface Newsletter {
+  id: number;
+  owner: string;
+  title: string;
+  intro: string | null;
+  cadence: "daily" | "weekly" | "manual";
+  send_hour: number;
+  weekday: number;
+  channel: "email" | "teams" | "log";
+  email: string | null;
+  active: boolean;
+  sections: NewsletterSection[];
+  last_issue_id?: number | null;
+  last_issue_at?: string | null;
+  last_sent_at?: string | null;
+  issues?: number;
+}
+
+/** A matching alert in a section: picked by code from the period's alerts, its text as the agents wrote it. */
+export interface NewsletterAlert {
+  change_id: number;
+  rule: string;
+  severity: "major" | "notable" | "info";
+  text: string;
+  title: string | null;
+  when: string;
+  matched: number;
+  links: { label: string; url: string; title: string | null }[];
+}
+
+export interface IssueSection {
+  title: string;
+  prompt: string;
+  question: string;
+  run_id: number | null;
+  empty: boolean;
+  sentences: Sentence[];
+  alerts?: NewsletterAlert[];
+  removed: RemovedSentence[];
+  verified: boolean;
+  cost_usd: number;
+  tools: string[];
+}
+
+export interface NewsletterIssueSummary {
+  id: number;
+  title: string;
+  period_from: string;
+  period_to: string;
+  created_at: string;
+  trigger: "manual" | "schedule";
+  sent_at: string | null;
+  delivery: { status: string; target?: string; detail?: string } | null;
+  cost_usd: number;
+  sections: number;
+  empty_sections: number;
+}
+
+export interface NewsletterIssue extends Omit<NewsletterIssueSummary, "sections" | "empty_sections"> {
+  newsletter_id: number;
+  owner: string;
+  sections: IssueSection[];
+  html: string;
+  text_body: string;
+  newsletter: { id: number; title: string; channel: string; email: string | null };
+}

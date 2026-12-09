@@ -1,5 +1,5 @@
 import {
-  Bell, BookOpenText, Bot, Building2, ChartColumnBig, Cpu, Database, Eye, FileText, Globe2, Inbox, LayoutGrid, LayoutDashboard, Library,
+  Bell, BookOpenText, Bot, Building2, ChartColumnBig, Cpu, Database, Eye, FileText, Globe2, Inbox, LayoutGrid, LayoutDashboard, Library, Mail,
   Network, Scale, Settings, Sparkles, Target, UtilityPole, type LucideIcon,
 } from "lucide-react";
 
@@ -41,6 +41,7 @@ export const NAV: NavItem[] = [
   { href: "/areas/geopolitics", label: "Geopolitics", short: "Geo", icon: Globe2, group: "Areas", permission: "read" },
   { href: "/ask", label: "Ask", short: "Ask", icon: Sparkles, group: "Research", permission: "ask", phone: true },
   { href: "/reports", label: "Reports", short: "Reports", icon: FileText, group: "Research", permission: "read" },
+  { href: "/newsletters", label: "Newsletters", short: "Letters", icon: Mail, group: "Research", permission: "read" },
   { href: "/digests", label: "Digests", short: "Digests", icon: BookOpenText, group: "Research", permission: "read" },
   { href: "/wiki", label: "Wiki & search", short: "Search", icon: Library, group: "Research", permission: "read", phone: true },
   { href: "/graph", label: "Knowledge Graph", short: "Graph", icon: Network, group: "Research", permission: "read" },

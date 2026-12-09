@@ -9,7 +9,10 @@ Watches (alerts), digests and chat answers all call send(). They don't know how 
 Channels
   feed      nothing to send: the notification row IS the feed item
   log       write what would be sent; send nothing (tests and demos)
-  email     stub for now (written to delivery_log)
+  email     REAL when SMTP_HOST is set: plain text + HTML (newsletters) over SMTP. The compose file points it at
+            Mailpit (http://localhost:8025), a local inbox where every mail lands and nothing leaves the machine.
+            For real mail set SMTP_HOST, SMTP_PORT, SMTP_SECURITY (none / starttls / ssl), SMTP_USER,
+            SMTP_PASSWORD and SMTP_FROM in .env. No SMTP_HOST -> stub (written to delivery_log).
   teams     REAL: a Teams "Workflow" webhook (Workflows app: "When a Teams webhook request is received";
             the old Office 365 connector webhooks were retired in May 2026). The message is an Adaptive Card.
             .env: TEAMS_WEBHOOK_URL (default channel) and/or TEAMS_WEBHOOKS="ana=https://...;bram=https://..."
@@ -25,10 +28,14 @@ from __future__ import annotations
 
 import json
 import os
+import smtplib
+import ssl
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
 
 from psycopg.types.json import Jsonb
 
@@ -163,10 +170,43 @@ def _post(url: str, payload: dict) -> tuple[bool, str]:
     return False, "failed"
 
 
+def send_email(to: str, subject: str, text: str, html: str | None = None) -> tuple[str, str]:
+    """(status, detail). SMTP settings come from the environment only; the password is never logged."""
+    host = os.environ.get("SMTP_HOST", "").strip()
+    if not host:
+        return "stub", "email is a stub: no SMTP_HOST in .env"
+    security = os.environ.get("SMTP_SECURITY", "none").lower()
+    port = int(os.environ.get("SMTP_PORT") or {"ssl": 465, "starttls": 587}.get(security, 25))
+    m = EmailMessage()
+    m["Subject"] = subject
+    m["From"] = os.environ.get("SMTP_FROM") or formataddr(("Market Radar", "radar@market-radar.local"))
+    m["To"] = to
+    m["Message-ID"] = make_msgid(domain="market-radar.local")
+    m.set_content(text)
+    if html:
+        m.add_alternative(html, subtype="html")
+    try:
+        if security == "ssl":
+            server = smtplib.SMTP_SSL(host, port, timeout=20, context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP(host, port, timeout=20)
+        with server:
+            if security == "starttls":
+                server.starttls(context=ssl.create_default_context())
+            if os.environ.get("SMTP_USER"):
+                server.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
+            server.send_message(m)
+        return "sent", f"SMTP {host}:{port}"
+    except (smtplib.SMTPException, OSError) as e:
+        return "failed", f"SMTP {host}:{port}: {type(e).__name__}: {str(e)[:160]}"
+
+
 # ------------------------------------------------------------------ send
 def send(conn, owner: str, channel: str, msg: Message, *, watch_id: int | None = None,
-         change_id: int | None = None, digest_id: int | None = None, reply_to: str | None = None) -> dict:
-    """Deliver one message to one person on one channel, and log what happened (never the secret)."""
+         change_id: int | None = None, digest_id: int | None = None, reply_to: str | None = None,
+         html: str | None = None, email_to: str | None = None, newsletter_issue_id: int | None = None) -> dict:
+    """Deliver one message to one person on one channel, and log what happened (never the secret).
+    html: an HTML version for email (newsletters). email_to: an address that overrides the user's linked one."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel}")
     status, target, detail, payload = "skipped", channel, "", None
@@ -175,10 +215,13 @@ def send(conn, owner: str, channel: str, msg: Message, *, watch_id: int | None =
     if channel == "log":
         status, detail, payload = "stub", "log channel: nothing sent", {"text": as_text(msg)}
     elif channel == "email":
-        addr = _address(conn, owner, "email")
-        status, target = "stub", f"email:{owner}"
-        detail = "email is a stub for now" + ("" if addr else " (no address linked)")
-        payload = {"subject": msg.title, "text": as_text(msg)}
+        addr = email_to or _address(conn, owner, "email")
+        target = f"email:{owner}"
+        payload = {"subject": msg.title, "to": addr, "text": as_text(msg), "html": bool(html)}
+        if not addr:
+            status, detail = "skipped", "no email address: link one to this user, or give one in the newsletter"
+        else:
+            status, detail = send_email(addr, msg.title, as_text(msg), html)
     elif channel == "teams":
         url, target = _teams_url(owner)
         payload = teams_card(msg)
@@ -197,9 +240,11 @@ def send(conn, owner: str, channel: str, msg: Message, *, watch_id: int | None =
             status = "simulated"
             detail = ("free-text reply (inside the 24 h window)" if reply_to else
                       f"template '{WHATSAPP_TEMPLATE}' (business-initiated); not sent: WhatsApp is simulated")
-    conn.execute("""INSERT INTO delivery_log (channel, owner, watch_id, message, status, target, detail, kind,
-                                              change_id, digest_id, payload)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+    extra = ", newsletter_issue_id" if newsletter_issue_id else ""          # column from migration 51
+    conn.execute(f"""INSERT INTO delivery_log (channel, owner, watch_id, message, status, target, detail, kind,
+                                               change_id, digest_id, payload{extra})
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s{', %s' if extra else ''})""",
                  (channel, owner, watch_id, as_text(msg, short=True)[:2000], status, target, detail, msg.kind,
-                  change_id, digest_id, Jsonb(payload) if payload is not None else None))
+                  change_id, digest_id, Jsonb(payload) if payload is not None else None)
+                 + ((newsletter_issue_id,) if extra else ()))
     return {"status": status, "target": target, "detail": detail}

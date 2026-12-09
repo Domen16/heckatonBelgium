@@ -547,6 +547,164 @@ def ask(body: AskIn, user=Depends(require("ask"))):
             raise HTTPException(429 if e.code == 3 else 400, str(e))
 
 
+# ------------------------------------------------------------------ newsletters (migration 51, agent/newsletter.py)
+class NewsletterSectionIn(BaseModel):
+    title: str | None = Field(default=None, max_length=120, description="Heading in the email; empty: from the prompt")
+    prompt: str = Field(min_length=3, max_length=600,
+                        examples=["Tell me about new CREG decisions and consultations on tariffs"])
+
+
+class NewsletterIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120, examples=["My Monday market letter"])
+    intro: str | None = Field(default=None, max_length=600)
+    cadence: Literal["daily", "weekly", "manual"] = "weekly"
+    send_hour: int = Field(default=7, ge=0, le=23, description="Brussels time")
+    weekday: int = Field(default=1, ge=1, le=7, description="weekly: 1 = Monday")
+    channel: Literal["email", "teams", "log"] = "email"
+    email: str | None = Field(default=None, max_length=200, description="empty: the address linked to the user")
+    active: bool = True
+    sections: list[NewsletterSectionIn] = Field(min_length=1, max_length=12)
+
+
+class IssueIn(BaseModel):
+    send: bool = False
+
+
+def _section_title(s: NewsletterSectionIn) -> str:
+    if s.title and s.title.strip():
+        return s.title.strip()
+    p = re.sub(r"^(?:please\s+)?(?:tell me|notify me|let me know|keep me posted|update me)\s+(?:about|on|when)\s+", "",
+               s.prompt.strip(), flags=re.I)
+    p = p.rstrip(".?! ")
+    return (p[:1].upper() + p[1:])[:80] or "Section"
+
+
+def _my_newsletter(conn, nid: int, user: dict) -> dict:
+    nl = conn.execute("SELECT * FROM newsletters WHERE id = %s", (nid,)).fetchone()
+    if not nl or (nl["owner"] != user["username"] and user["role"] != "admin"):
+        raise HTTPException(404, "No such newsletter")
+    nl["sections"] = conn.execute("""SELECT id, position, title, prompt FROM newsletter_sections
+                                     WHERE newsletter_id = %s ORDER BY position, id""", (nid,)).fetchall()
+    return nl
+
+
+def _write_sections(conn, nid: int, sections: list[NewsletterSectionIn]) -> None:
+    conn.execute("DELETE FROM newsletter_sections WHERE newsletter_id = %s", (nid,))
+    for i, sec in enumerate(sections, 1):
+        conn.execute("INSERT INTO newsletter_sections (newsletter_id, position, title, prompt) VALUES (%s,%s,%s,%s)",
+                     (nid, i, _section_title(sec), sec.prompt.strip()))
+
+
+def _email_ok(email: str | None) -> str | None:
+    e = (email or "").strip() or None
+    if e and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+        raise HTTPException(422, "That email address does not look right")
+    return e
+
+
+@app.get("/newsletters", tags=["newsletters"], summary="My newsletters, with their sections and last issue")
+def newsletters(user=Depends(require("read")), conn=Depends(db)):
+    rows = conn.execute("""SELECT n.*, i.id AS last_issue_id, i.created_at AS last_issue_at, i.sent_at AS last_sent_at,
+                                  (SELECT count(*) FROM newsletter_issues x WHERE x.newsletter_id = n.id) AS issues
+                           FROM newsletters n
+                           LEFT JOIN LATERAL (SELECT id, created_at, sent_at FROM newsletter_issues x
+                                              WHERE x.newsletter_id = n.id ORDER BY id DESC LIMIT 1) i ON true
+                           WHERE n.owner = %s ORDER BY n.id DESC""", (user["username"],)).fetchall()
+    for r in rows:
+        r["sections"] = conn.execute("""SELECT id, position, title, prompt FROM newsletter_sections
+                                        WHERE newsletter_id = %s ORDER BY position, id""", (r["id"],)).fetchall()
+    return rows
+
+
+@app.post("/newsletters", tags=["newsletters"], status_code=201,
+          summary="Create a newsletter: one section per prompt, written by the Ask agent for each issue")
+def create_newsletter(body: NewsletterIn, user=Depends(require("ask")), conn=Depends(db)):
+    with conn.transaction():
+        nid = conn.execute("""INSERT INTO newsletters (owner, title, intro, cadence, send_hour, weekday, channel, email,
+                                                       active)
+                              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                           (user["username"], body.title.strip(), (body.intro or "").strip() or None, body.cadence,
+                            body.send_hour, body.weekday, body.channel, _email_ok(body.email), body.active)
+                           ).fetchone()["id"]
+        _write_sections(conn, nid, body.sections)
+    return {"id": nid}
+
+
+@app.get("/newsletters/{nid}", tags=["newsletters"], summary="One newsletter with its sections")
+def get_newsletter(nid: int, user=Depends(require("read")), conn=Depends(db)):
+    return _my_newsletter(conn, nid, user)
+
+
+@app.put("/newsletters/{nid}", tags=["newsletters"], summary="Change a newsletter; its sections are replaced")
+def update_newsletter(nid: int, body: NewsletterIn, user=Depends(require("ask")), conn=Depends(db)):
+    _my_newsletter(conn, nid, user)
+    with conn.transaction():
+        conn.execute("""UPDATE newsletters SET title = %s, intro = %s, cadence = %s, send_hour = %s, weekday = %s,
+                               channel = %s, email = %s, active = %s, updated_at = now() WHERE id = %s""",
+                     (body.title.strip(), (body.intro or "").strip() or None, body.cadence, body.send_hour,
+                      body.weekday, body.channel, _email_ok(body.email), body.active, nid))
+        _write_sections(conn, nid, body.sections)
+    return {"id": nid}
+
+
+@app.delete("/newsletters/{nid}", tags=["newsletters"], summary="Delete a newsletter and its issues")
+def delete_newsletter(nid: int, user=Depends(require("ask")), conn=Depends(db)):
+    _my_newsletter(conn, nid, user)
+    conn.execute("DELETE FROM newsletters WHERE id = %s", (nid,))
+    return {"deleted": nid}
+
+
+@app.post("/newsletters/{nid}/issues", tags=["newsletters"], status_code=201,
+          summary="Write an issue now (one checked Ask run per section, about $0.001 each); send it if asked")
+def make_issue(nid: int, body: IssueIn, user=Depends(require("ask")), conn=Depends(db)):
+    _my_newsletter(conn, nid, user)
+    from agent import newsletter as nlr
+    from agent.__main__ import Refused
+    with _llm_conn() as lconn:
+        try:
+            issue = nlr.build(lconn, nid, send=body.send, log=lambda *_: None)
+        except Refused as e:
+            raise HTTPException(429 if e.code == 3 else 400, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    return {"id": issue["id"], "title": issue["title"], "cost_usd": issue["cost_usd"],
+            "delivery": issue.get("delivery")}
+
+
+@app.get("/newsletters/{nid}/issues", tags=["newsletters"], summary="Issues of a newsletter, newest first")
+def newsletter_issues(nid: int, user=Depends(require("read")), conn=Depends(db)):
+    _my_newsletter(conn, nid, user)
+    return conn.execute("""SELECT id, title, period_from, period_to, created_at, trigger, sent_at, delivery, cost_usd,
+                                  jsonb_array_length(sections) AS sections,
+                                  (SELECT count(*) FROM jsonb_array_elements(sections) s
+                                   WHERE (s->>'empty')::boolean) AS empty_sections
+                           FROM newsletter_issues WHERE newsletter_id = %s ORDER BY id DESC LIMIT 50""",
+                        (nid,)).fetchall()
+
+
+def _my_issue(conn, iid: int, user: dict) -> dict:
+    row = conn.execute("SELECT * FROM newsletter_issues WHERE id = %s", (iid,)).fetchone()
+    if not row or (row["owner"] != user["username"] and user["role"] != "admin"):
+        raise HTTPException(404, "No such issue")
+    return row
+
+
+@app.get("/newsletter-issues/{iid}", tags=["newsletters"],
+         summary="One issue: per section the checked sentences, what the checks removed, the sources; the email HTML")
+def newsletter_issue(iid: int, user=Depends(require("read")), conn=Depends(db)):
+    row = _my_issue(conn, iid, user)
+    nl = conn.execute("SELECT id, title, channel, email FROM newsletters WHERE id = %s", (row["newsletter_id"],)).fetchone()
+    return {**row, "newsletter": nl}
+
+
+@app.post("/newsletter-issues/{iid}/send", tags=["newsletters"], summary="Send (or re-send) an issue on its channel")
+def send_issue(iid: int, user=Depends(require("ask")), conn=Depends(db)):
+    _my_issue(conn, iid, user)
+    from agent import newsletter as nlr
+    with _llm_conn() as lconn:
+        return nlr.deliver(lconn, iid)
+
+
 @app.get("/charts/{chid}", tags=["agent"],
          summary="A chart the agent made: spec, data points (each with claim id, source, dates), markers, sources")
 def chart(chid: int, user=Depends(require("read")), conn=Depends(db)):
