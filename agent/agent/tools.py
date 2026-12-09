@@ -312,6 +312,37 @@ def news_stories(cur, a: dict):
     return cur
 
 
+def gridintel_analyses(cur, a: dict):
+    """Grid Intel's specialist agents' conclusions (latest per subject): why a market series changed unusually, or
+    whether a news item shows in the data. Model-written, every number checked against their evidence."""
+    cur.execute("""
+      SELECT * FROM (
+      SELECT DISTINCT ON (c.subject) c.id AS claim_id, c.source_id, c.qualifiers->>'kind' AS kind,
+             c.happened_at::date AS day, c.qualifiers->>'series_name' AS series, c.qualifiers->>'gridintel_series' AS series_id,
+             c.qualifiers->>'detector' AS detector, c.value_num AS every_days, (c.qualifiers->>'beyond')::boolean AS beyond,
+             c.qualifiers->>'day_from' AS day_from, c.qualifiers->>'day_to' AS day_to,
+             c.qualifiers->>'news_title' AS news_title, c.qualifiers->>'impact' AS impact,
+             c.qualifiers->>'impact_detail' AS impact_detail,
+             c.object_value AS headline, c.qualifiers->>'what_happened' AS what_happened, c.qualifiers->'causes' AS causes,
+             c.qualifiers->>'not_explained' AS not_explained, c.qualifiers->'watch_next' AS watch_next,
+             c.qualifiers->>'confidence' AS confidence, c.qualifiers->'agents' AS agents, c.qualifiers->>'model' AS model,
+             c.qualifiers->>'link' AS link, c.learned_at
+      FROM approved_claims c
+      WHERE c.predicate = 'gridintel_analysis'
+        AND (%(k)s::text IS NULL OR c.qualifiers->>'kind' = %(k)s)
+        AND (%(s)s::text IS NULL OR c.qualifiers->>'series_name' ILIKE '%%' || %(s)s || '%%'
+             OR c.qualifiers->>'gridintel_series' ILIKE '%%' || %(s)s || '%%'
+             OR c.qualifiers->>'news_title' ILIKE '%%' || %(s)s || '%%')
+        AND (%(f)s::date IS NULL OR c.happened_at >= %(f)s::date)
+        AND (%(t)s::date IS NULL OR c.happened_at < %(t)s::date + 1)
+      ORDER BY c.subject, c.learned_at DESC, c.id DESC) x
+      ORDER BY day DESC, claim_id DESC LIMIT %(n)s""",
+                {"k": a.get("kind") if a.get("kind") in ("change", "news") else None,
+                 "s": (a.get("series") or "").strip() or None, "f": a.get("from_date"), "t": a.get("to_date"),
+                 "n": max(1, min(int(a.get("limit") or 8), 20))})
+    return cur
+
+
 def generation_mix(cur, a: dict):
     """Belgium per UTC day (ENTSO-E): demand, forecast error, each fuel's energy and share, residual load."""
     cur.execute("""
@@ -424,7 +455,8 @@ RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "outages_active": outages_active, "technology_signals": technology_signals,
            "geopolitical_signals": geopolitical_signals,
            "consultations": consultations, "company_financials": company_financials,
-           "generation_mix": generation_mix, "news_stories": news_stories}
+           "generation_mix": generation_mix, "news_stories": news_stories,
+           "gridintel_analyses": gridintel_analyses}
 
 _range = {
     "predicate": {"type": "string", "enum": PREDICATES, "description": PREDICATE_HELP},
@@ -548,6 +580,22 @@ SCHEMAS = [
             "topic": {"type": "string", "description": "optional topic key, e.g. storage, offshore_hvdc, tariffs"},
             "region": {"type": "string", "enum": ["BE", "NL", "FR", "DE", "LU", "GB", "EU"]},
             "limit": {"type": "integer", "description": "default 10"}}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "gridintel_analyses",
+        "description": ("Grid Intel's specialist agents' conclusions: WHY a market series (prices, load, wind, solar, "
+                        "flows, generation, outages, in Belgium and its neighbours) changed unusually, with likely "
+                        "causes and their confidence, what is not explained and what to watch; or whether a news item "
+                        "already shows in the data. Each row is one conclusion with a ready [claim:ID] citation. "
+                        "These are model-written explanations (the 'model' and 'agents' fields say whose), with every "
+                        "number checked against their evidence: present them as 'Grid Intel's agents conclude ...', "
+                        "never as measured fact, and keep the stated confidence."),
+        "parameters": {"type": "object", "properties": {
+            "series": {"type": "string", "description": "part of a series or news title, e.g. 'day-ahead', 'wind', "
+                                                       "'BE', 'imbalance'"},
+            "kind": {"type": "string", "enum": ["change", "news"]},
+            "from_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "to_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "limit": {"type": "integer", "description": "default 8"}}, "required": []}}},
     {"type": "function", "function": {
         "name": "generation_mix",
         "description": ("Belgium's electricity per UTC day, from ENTSO-E: what produced it (energy in MWh and share "
@@ -768,6 +816,15 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
                                              f"{r['ends_at'] or 'open end'}" + (f"; reason: {r['reason']}" if r.get('reason') else ""))]
     if name == "get_sources":
         return [(f"source:{r['source_id']}", f"{r['publisher']} {r['url']}, fetched {_hm(r['fetched_at'])}")]
+    if name == "gridintel_analyses":
+        about = (f"{r['series'] or r['series_id']} ({r['detector']}, {r['day_from']}..{r['day_to']}, about 1 in "
+                 f"{r['every_days']} days)" if r["kind"] == "change" else f"news '{r['news_title']}' (impact: {r['impact']})")
+        causes = "; ".join(f"{c.get('cause')} ({c.get('confidence')})" for c in r.get("causes") or [])
+        return [(f"claim:{r['claim_id']}", f"Grid Intel's specialist agents' conclusion ({r['model']}, "
+                                           f"{r['confidence']} confidence) about {about}: {r['headline']} "
+                                           f"{r['what_happened'] or ''} Causes: {causes or 'none stated'}. "
+                                           f"Not explained: {r['not_explained']}. Model-written explanation with its "
+                                           f"numbers checked against the agents' evidence, not a measurement.")]
     if name == "consultations":
         return [(f"doc:{r['chunk_id']}", f"{r['publisher']} public consultation {r['code']} '{r['title']}': status "
                                          f"{r['status']}, opened {r['opened'] or 'not stated'}, deadline "
@@ -803,10 +860,15 @@ def run(conn, name: str, args_json: str) -> tuple[str, Seen]:
             r["cite"] = f"[source:{r['source_id']}]"
         if "p50" in r:              # market_stats: mean, spread and percentiles are computed from the sources
             r["stats_cite"] = r["avg_cite"]
+        if name == "gridintel_analyses":   # the numbers the agents wrote are part of what this row shows
+            text = " ".join(str(r.get(k) or "") for k in ("headline", "what_happened", "impact_detail", "not_explained",
+                                                          "causes", "watch_next"))
+            r["_numbers"] = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", text.replace(",", ""))]
 
     claim_ids, source_ids, values = set(), set(), set()
     chunk_ids = {int(r["chunk_id"]) for r in rows if r.get("chunk_id") is not None}
     for r in rows:
+        values.update(r.pop("_numbers", []))
         values.update(float(v) for k, v in r.items()
                       if isinstance(v, (int, float)) and not k.endswith("id")
                       and k not in ("quarter_hours", "similarity"))

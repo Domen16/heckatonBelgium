@@ -4,6 +4,7 @@
    what will it change. "Ask Laya again" classifies the item afresh as a new trace; nothing from this page reaches an
    inbox. */
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Bell, Bot, Check, ExternalLink, FileText, Microscope, Newspaper, Play, RotateCw, Scale, Sparkles, TriangleAlert, X } from 'lucide-react'
 import { api, type ChatSource, type NewsAnswer, type NewsLayaLabels, type NewsPipelineRow, type NewsPipelineShow, type NewsPipelineTrace } from '../api'
 import { AgentCard, ConclusionView, EvidenceList } from '../components/Analysis'
@@ -252,7 +253,8 @@ function Row({ r, open, names, onToggle, onOpen }: { r: NewsPipelineRow; open: b
 
 export default function NewsPipeline({ names }: { names: Record<string, string> }) {
   const [show, setShow] = useState<NewsPipelineShow>('all')
-  const [open, setOpen] = useState<number | null>(null)
+  const [params] = useSearchParams()
+  const [open, setOpen] = useState<number | null>(Number(params.get('item')) || null)   // ?view=news&item=<id>: deep link
   const list = usePoll((s) => api.pipelineNews(show, s), [show], 30000)
   const counts = list.data?.counts
   const openTrace = (id: number) => { setShow('all'); setOpen(id); list.refresh() }

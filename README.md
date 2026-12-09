@@ -1407,6 +1407,41 @@ docker compose run --rm collector registry approve 52 --as ana --reason "..."   
 docker compose run --rm collector collect 52                # or: scripts\run_daily.ps1 (collect all)
 ```
 
+### Grid Intel's specialist agents: Laya triage, agents explain (Vid, 2026-12-08; wired in 2026-12-09)
+
+Grid Intel finds unusual changes in about 100 series with 15 statistical techniques ("about 1 in N days"). For each
+colleague, **Laya** (a small local decision model, `convaiinnovations/laya` with heads fitted on Claude's labels)
+decides whether a change story matters and which **specialist agents** (Gemini) look at it. The agents read evidence
+(decomposition, change points, drivers, outages, news) and a **lead agent** concludes: what happened, likely causes with
+a confidence, what is not explained, what to watch. Every number they write is checked against the evidence. News
+goes the same way: Laya classifies each item and decides whether the agents check if it already shows in the data.
+Details: `grid-intel/README.md` and `grid-intel/docs/NOTIFICATIONS.md`; admin pages on http://localhost:8080/admin
+(Pipeline, Laya, Agents).
+
+How their conclusions reach us:
+- Grid Intel serves the finished ones at `GET /api/investigations` (one per change or news item, latest first).
+- Registry source **`grid_intel_agents`** (`scripts/propose_gridintel_agents_source.sql`, entered as proposed, id 87
+  here; needs a second person's approval) stores each conclusion as a **`gridintel_analysis`** claim. Only conclusions
+  whose numbers all passed Grid Intel's check are taken (`require_checks_ok`). Qualifiers keep the headline, what
+  happened, causes with confidence, what is not explained, what to watch, the agents, the model, and a link that
+  opens the story in Grid Intel's Pipeline page (`?story=<id>`, `?view=news&item=<id>`).
+- Change rule **`gridintel_analysis`** (migration `50_gridintel_agents.sql`): a conclusion about a change rarer than
+  about 1 in 30 days, or a news item whose effect is visible or expected, becomes a notable alert (medium confidence
+  or more). Watches that follow `gridintel_event` got it too. The dashboard lists them as "unusual changes explained by
+  Grid Intel's agents".
+- Ask tool **`gridintel_analyses`** (intent `analysis`; also picked for "why" questions about market data): the
+  answer says "Grid Intel's agents conclude ..." and cites the claim. These are model-written explanations, never
+  presented as measurements.
+
+Needs: `GEMINI_API_KEY` in `grid-intel/.env`. Laya's own server (`grid-intel/training/laya/serve_laya.py`, port
+8765, Apple Silicon) is optional: without it the rarity rules triage and the agents still run. Agents start only
+for colleagues with a Grid Intel profile (onboarding on http://localhost:8080).
+
+```powershell
+docker compose run --rm collector gridintel dry-run 87      # what a run would store
+docker compose run --rm --entrypoint python collector -m collector.selftest_gridintel_agents   # $0, no network
+```
+
 Energy news feeds that Grid Intel follows are also our own sources now (`scripts/propose_news_feeds.sql`, approved 2026-12-07): pv magazine (EN, DE, FR), Clean Energy Wire, electrive. Energy-Storage.news is disabled: it answers 403 to automated readers, including its robots.txt. Still proposed: regelleistung.net (source 30): Domen proposed it, so someone else must approve it (four-eyes); its FCR prices already come through Grid Intel.
 
 ## Market world sources (Domen's source list, 2026-12-07)

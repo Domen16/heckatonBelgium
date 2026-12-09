@@ -36,6 +36,9 @@ INTENTS = {
     "technology": (["technology_signals", "topic_timeline"],
                    "technology developments: storage, hydrogen, offshore wind / HVDC, solar, EVs, heat pumps, "
                    "grid technology, nuclear; projects, capacities, costs, targets"),
+    "analysis": (["gridintel_analyses", "market_stats"],
+                 "why a market series (price, load, wind, solar, flows, generation) changed unusually: Grid Intel's "
+                 "agents' explanations; whether news shows in the data"),
     "geopolitics": (["geopolitical_signals", "search_documents"],
                     "geopolitics reaching energy: gas supply and LNG, Russia, sanctions, tariffs, export controls, "
                     "critical raw materials, China, sabotage, cyber attacks, wars, EU security of supply"),
@@ -59,6 +62,9 @@ RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS mat
     ("facts", W(r"fined?", r"fines", r"fining", r"penalt\w*", r"sanction\w*", r"decid\w*", r"decision\w*",
                 r"approv\w*", r"who", r"regulator\w*", r"connected to")),
     ("why", W(r"why", r"cause\w*", r"reason\w*", r"explain\w*", r"because", r"due to", r"what changed")),
+    ("analysis", W(r"Grid Intel", r"specialist agents?", r"Laya", r"agents?(?:'|’)? (?:analys[ie]s|explanation\w*|conclusion\w*)",
+                   r"unusual change\w*", r"rare change\w*", r"(?:show|shows|showing|visible) in the data",
+                   r"level shift\w*", r"change points?", r"decoupl\w*")),
     ("outage", W(r"outages?", r"unavailab\w*", r"forced", r"tripp?ed", r"UMMs?", r"urgent market messages?",
                  r"maintenance", r"offline", r"down for")),
     ("news", W(r"news", r"headlines?", r"top stories", r"stories", r"this week in", r"what happened (?:this|last) week",
@@ -149,6 +155,8 @@ def by_rules(question: str, company_names: list[str], topic_words: list[str] = (
     order = [i for i, _ in RULES]
     if "why" in hits:                   # "why did the price spike": the spike is the subject, not the ask
         hits.pop("extreme", None)
+        if DATA_WORDS.search(question) and "analysis" not in hits:   # "why did BE day-ahead prices jump": the agents
+            hits["analysis"] = [DATA_WORDS.search(question).group(0)]  # may already have explained that change
     intents = sorted(hits, key=order.index)
     return intents, hits
 

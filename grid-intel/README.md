@@ -212,6 +212,7 @@ Why it is built this way, every technique, the calibration table and the measure
 | `GET /api/findings/calibration` | how often each detector fired over 180 days against what its rarity promises (cached 6 h) |
 | `GET /api/profiles/{id}/alerts/{alert_id}/investigation`, `POST …/investigate` | the agents' latest investigation of an alert (Laya's plan, agents, conclusion, evidence, checks); start a new one |
 | `GET /api/evidence/products` | the evidence products agents can get |
+| `GET /api/investigations?since=&limit=` | finished investigations, one per change or news item (latest), with the lead's conclusion and whether its numbers passed the check; read by market-radar (`collector/collector/gridintel.py`) |
 | `GET`/`POST /api/agents`, `PUT`/`DELETE /api/agents/{id}` | specialist agents (built-in ones can be edited or switched off, not deleted) |
 | `GET /api/laya`, `POST /api/laya/mode` | Laya's status, statistics and system prompt; switch rules / shadow / live |
 | `POST /api/laya/news-mode` | Laya on news: off / shadow / live |

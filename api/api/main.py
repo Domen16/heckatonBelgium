@@ -2508,6 +2508,10 @@ def overview(range: Literal["24h", "7d", "30d", "90d"] = "24h", day: str | None 
         take.append({"text": f"{len(gi)} market event{'s' if len(gi) > 1 else ''} from Grid Intel"
                              + (f" ({n_major} major)" if n_major else "") + f", e.g. {gi[0]['title'] or gi[0]['summary']}",
                      "change_id": gi[0]["id"]})
+    ga = sorted([c for c in changes if c["rule"] == "gridintel_analysis"], key=lambda c: c["happened_from"], reverse=True)
+    if ga:   # Grid Intel's specialist agents: why a rare change happened (model-written, labelled as such)
+        take.append({"text": f"{len(ga)} unusual change{'s' if len(ga) > 1 else ''} explained by Grid Intel's agents, "
+                             f"e.g. {ga[0]['title'] or ga[0]['summary']}", "change_id": ga[0]["id"]})
     # consultation deadlines are about the future, so they are not limited to the window
     due = conn.execute("""SELECT id, title, summary FROM approved_changes WHERE rule = 'consultation_deadline'
                           AND happened_from >= now() - interval '1 day' ORDER BY happened_from LIMIT 20""").fetchall()

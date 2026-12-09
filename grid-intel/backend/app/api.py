@@ -1138,6 +1138,35 @@ def pipeline_investigate(decision_id: int):
     return {"investigation_id": _investigate_decision(r[0], lead[0], r[0]["findings"])}
 
 
+@app.get("/api/investigations")
+def investigations_done(since: str | None = None, limit: int = Query(200, ge=1, le=1000)):
+    """Finished investigations, newest first, one per subject (the latest of each change or news item): the lead's
+    conclusion, whether every number passed the check, and what it was about. Read by market-radar
+    (collector/collector/gridintel.py, adapter grid_intel_agents), which cites them as Grid Intel's agents."""
+    since_t = _time(since, datetime.now(UTC) - timedelta(days=30))
+    rows = _rows("""SELECT DISTINCT ON (coalesce('f' || i.finding_id, 'n' || i.news_id))
+                           i.id, i.finding_id, i.news_id, i.decision_id, i.news_decision_id, i.trigger, i.target,
+                           i.plan, i.conclusion, coalesce((i.checks->>'ok')::boolean, false) AS checks_ok,
+                           i.checks->'unverified_numbers' AS unverified, i.provider, i.model, i.finished_at,
+                           CASE WHEN i.news_id IS NOT NULL THEN 'news' ELSE 'change' END AS kind,
+                           f.title AS finding_title, f.detail AS finding_detail, f.detector, f.series_id, f.other_series,
+                           f.category, f.direction, f.day_from, f.day_to, f.peak_day, f.every_days, f.beyond,
+                           s.name AS series_name, s.unit AS series_unit,
+                           n.title AS news_title, n.source AS news_source, n.url AS news_url, n.published_at AS news_published
+                    FROM investigations i
+                    LEFT JOIN findings f ON f.id = i.finding_id
+                    LEFT JOIN series s ON s.id = f.series_id
+                    LEFT JOIN news_items n ON n.id = i.news_id
+                    WHERE i.status = 'done' AND i.conclusion IS NOT NULL AND i.finished_at >= %s
+                      AND (i.finding_id IS NOT NULL OR i.news_id IS NOT NULL)
+                    ORDER BY coalesce('f' || i.finding_id, 'n' || i.news_id), i.finished_at DESC, i.id DESC""", (since_t,))
+    rows.sort(key=lambda r: r["finished_at"], reverse=True)
+    names = {a["id"]: a["name"] for a in agent_reg.all_agents()}
+    for r in rows:
+        r["agents"] = [{"id": p.get("id"), "name": names.get(p.get("id"), p.get("id"))} for p in r.pop("plan") or []]
+    return {"since": since_t, "items": rows[:limit]}
+
+
 @app.get("/api/profiles/{profile_id}/news")
 def profile_news(profile_id: UUID, days: int = Query(14, ge=1, le=90), limit: int = Query(50, ge=1, le=200)):
     """News of the last days ranked for this profile, with the reasons for each item."""

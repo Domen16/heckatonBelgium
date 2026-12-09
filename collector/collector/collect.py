@@ -90,6 +90,11 @@ def _grid_intel(conn, src: dict) -> tuple[int, int]:
     return gridintel.collect(conn, src)
 
 
+def _grid_intel_agents(conn, src: dict) -> tuple[int, int]:
+    from . import gridintel
+    return gridintel.collect_analyses(conn, src)
+
+
 def _json_series(conn, src: dict) -> tuple[int, int]:
     from . import json_series
     return json_series.collect(conn, src)
@@ -106,7 +111,7 @@ def _consultations(conn, src: dict) -> tuple[int, int]:
 
 
 CUSTOM = {"elia_ods134": _elia_ods134, "dataset_table": _dataset_table, "ted_search": _ted_search,
-          "elia_outages": _elia_outages, "grid_intel": _grid_intel,
+          "elia_outages": _elia_outages, "grid_intel": _grid_intel, "grid_intel_agents": _grid_intel_agents,
           "json_series": _json_series, "consultations": _consultations, "entsoe": _entsoe}
 
 

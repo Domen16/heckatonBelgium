@@ -36,12 +36,17 @@ cases = [
     ("Why did the imbalance price spike on 3 December 2026?", "search_documents"),
     ("What was the imbalance price on 3 December 2026 at 14:15 UTC?", "value_at"),
     ("Which forced outages were active in Belgium on 6 December 2026?", "outages_active"),
+    ("Why did the Belgian day-ahead price jump on 7 December 2026?", "gridintel_analyses"),
+    ("What did Grid Intel's agents conclude about wind this week?", "gridintel_analyses"),
+    ("Does the Doel 4 restart already show in the data?", "gridintel_analyses"),
 ]
 for q, want in cases:
     t, i = tools_of(q)
     check(f"{want:18} <- {q[:60]}", want in t and len(t) <= 6, (i, t))
 t, i = tools_of("Why did the imbalance price spike on 3 December 2026?")
 check("'why ... spike' routes to documents, not to extremes", "top_values" not in t, (i, t))
+out, _ = tools.run(conn, "gridintel_analyses", '{"series": "price", "limit": 3}')
+check("gridintel_analyses runs on the approved views (market_agent login)", '"rows"' in out, out[:200])
 check("search_documents is always there", all("search_documents" in tools_of(q)[0] for q, _ in cases))
 check("other country -> a note to refuse", bool(router.ELSEWHERE.search("What was the German day-ahead price?")))
 

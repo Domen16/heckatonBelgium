@@ -84,6 +84,9 @@ Rules:
 - For company financials (revenue, EBITDA, net profit, capex, investment programme, RAB, net debt, dividend,
   capital increase, bonds, ratings, guidance), use company_financials (cite each as its [doc:ID]; copy value, unit
   and period exactly as in the row; say whether it is reported or guidance).
+- For why a market series changed unusually, or whether news shows in the data, use gridintel_analyses (cite each
+  conclusion as its [claim:ID]; say "Grid Intel's agents conclude", keep their confidence, and never present their
+  explanation as a measured fact).
 - If the tools do not contain the answer, say so. Be brief: at most 4 sentences."""
 
 

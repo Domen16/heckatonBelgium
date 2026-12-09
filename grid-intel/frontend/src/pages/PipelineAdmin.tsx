@@ -220,8 +220,9 @@ export default function PipelineAdmin() {
 }
 
 function Stories({ names }: { names: Record<string, string> }) {
+  const [params] = useSearchParams()
   const [show, setShow] = useState<PipelineShow>('all')
-  const [open, setOpen] = useState<number | null>(null)
+  const [open, setOpen] = useState<number | null>(Number(params.get('story')) || null)   // ?story=<id>: deep link from market-radar
   const list = usePoll((s) => api.pipeline(show, s), [show], 30000)
   const counts = list.data?.counts
   const openTrace = (id: number) => { setShow('all'); setOpen(id); list.refresh() }

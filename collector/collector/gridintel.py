@@ -23,6 +23,17 @@ What is stored:
   - one sources row per run of events; one claim per event version (a longer event or a new severity adds a row)
   - market_series rows for the configured series (provider 'gridintel'), live as soon as the source runs
 
+A second registry source, {"adapter": "grid_intel_agents", ...}, reads what Grid Intel's specialist agents concluded
+(Laya triage -> specialist agents -> lead agent, grid-intel/backend/app/ai/investigate.py):
+  base_url, public_url   as above
+  days                   finished investigations of the last N days (default 30)
+  require_checks_ok      only conclusions whose every number was found in the agents' evidence (default true)
+  kinds                  ["change", "news"]: explanations of unusual changes, and news checked against the data
+Each conclusion becomes one 'gridintel_analysis' claim (subject "Grid Intel analysis change <finding id>" or "... news
+<news id>"; a newer investigation of the same subject is a new version). They are model-written explanations, not
+measurements: qualifiers say so (generated_by, model, confidence), and the change rule 'gridintel_analysis' and the Ask
+tool 'gridintel_analyses' present them as Grid Intel's agents' reading, never as fact.
+
   python -m collector gridintel catalogue <registry id>     Grid Intel's series, and which ones we track
   python -m collector gridintel dry-run <registry id>       what one run WOULD store (works for proposed sources)
 """
@@ -34,10 +45,13 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import sys
 
 UTC = dt.timezone.utc
 PREDICATE = "gridintel_event"
+ANALYSIS = "gridintel_analysis"
+GENERATED_BY = "Grid Intel specialist agents (LLM), lead agent's conclusion"
 MAX_IDS = 40                     # Grid Intel's API takes at most 40 series per request
 FREQUENCY = {"PT15M": "quarter_hour", "PT60M": "hour", "PT4H": "four_hour"}
 
@@ -139,6 +153,88 @@ def event_claims(events: list[dict], src: dict, cat: dict[str, dict]) -> list[di
     return out
 
 
+# ------------------------------------------------------------------ the agents' conclusions (adapter grid_intel_agents)
+_MARK = re.compile(r"\s?\[\d+(?:\s*,\s*\d+)*\]")      # Grid Intel's own evidence markers [2], [1, 3]: not our citations
+
+
+def _plain(text) -> str:
+    return _MARK.sub("", str(text or "")).strip()
+
+
+def fetch_analyses(src: dict) -> tuple[str, list[dict]]:
+    since = dt.datetime.now(UTC) - dt.timedelta(days=int(src["config"].get("days", 30)))
+    r = _get(src, "/api/investigations", {"since": since.isoformat(), "limit": 1000})
+    return public(src, r.url), r.json()["items"]
+
+
+def _day(d) -> dt.datetime:
+    return dt.datetime.combine(dt.date.fromisoformat(str(d)[:10]), dt.time(), UTC)
+
+
+def analysis_claims(items: list[dict], src: dict) -> list[dict]:
+    """One claim per finished investigation that passes the config's filters (kinds, number check)."""
+    cfg = src["config"]
+    pub = cfg.get("public_url", "").rstrip("/")
+    kinds = set(cfg.get("kinds", ["change", "news"]))
+    out = []
+    for it in items:
+        c = it.get("conclusion") or {}
+        if it["kind"] not in kinds or not c.get("headline") or (cfg.get("require_checks_ok", True) and not it.get("checks_ok")):
+            continue
+        if it["kind"] == "change":
+            if not it.get("finding_id") or not it.get("peak_day"):
+                continue
+            subject, when = f"Grid Intel analysis change {it['finding_id']}", _day(it["peak_day"])
+            link = f"{pub}/admin/pipeline" + (f"?story={it['decision_id']}" if it.get("decision_id") else "")
+            about = {"finding_id": it["finding_id"], "finding_title": it.get("finding_title"),
+                     "detector": it.get("detector"), "gridintel_series": it.get("series_id"),
+                     "other_series": it.get("other_series"), "series_name": it.get("series_name"),
+                     "category": it.get("category"), "direction": it.get("direction"),
+                     "day_from": str(it.get("day_from") or "")[:10] or None, "day_to": str(it.get("day_to") or "")[:10] or None,
+                     "every_days": it.get("every_days"), "beyond": it.get("beyond")}
+            value = float(it["every_days"]) if it.get("every_days") is not None else None
+        else:
+            if not it.get("news_id"):
+                continue
+            subject = f"Grid Intel analysis news {it['news_id']}"
+            when = dt.datetime.fromisoformat(it["news_published"]) if it.get("news_published") else _day(it["finished_at"])
+            link = f"{pub}/admin/pipeline?view=news" + (f"&item={it['news_decision_id']}" if it.get("news_decision_id") else "")
+            about = {"news_id": it["news_id"], "news_title": it.get("news_title"), "news_source": it.get("news_source"),
+                     "news_url": it.get("news_url"), "impact": c.get("impact"), "impact_detail": _plain(c.get("impact_detail"))}
+            value = None
+        out.append({
+            "subject": subject, "predicate": ANALYSIS, "object_value": _plain(c["headline"]), "value_num": value,
+            "unit": "days (1 in N)" if value is not None else None, "happened_at": when,
+            # a newer investigation of the same subject is a new version of the claim
+            "qualifiers": {"quality_status": f"investigation {it['id']}", "dataset": "grid_intel", "kind": it["kind"],
+                           "investigation_id": it["id"], "generated_by": GENERATED_BY, "provider": it.get("provider"),
+                           "model": it.get("model"), "checks_ok": bool(it.get("checks_ok")),
+                           "trigger": it.get("trigger"), "finished_at": str(it.get("finished_at")),
+                           "headline": _plain(c["headline"]), "what_happened": _plain(c.get("what_happened")),
+                           "causes": [{"cause": _plain(x.get("cause")), "confidence": x.get("confidence"),
+                                       "support": _plain(x.get("support"))} for x in c.get("causes") or []],
+                           "not_explained": _plain(c.get("not_explained")),
+                           "disagreements": _plain(c.get("disagreements")),
+                           "watch_next": [_plain(w) for w in c.get("watch_next") or []],
+                           "confidence": c.get("confidence"),
+                           "agents": [a.get("name") for a in it.get("agents") or []],
+                           "link": link, **about}})
+    return out
+
+
+def collect_analyses(conn, src: dict) -> tuple[int, int]:
+    from . import store
+    url, items = fetch_analyses(src)
+    claims = analysis_claims(items, src)
+    if not claims:
+        print(f"    {len(items)} finished investigations, none to store")
+        return 0, 1
+    res = store.save_fetch(conn, url=url, publisher=src["publisher"], raw=store.canonical(items),
+                           published_at=None, claims=claims, registry_id=src["id"])
+    print(f"    {len(items)} finished investigations -> {res['status']}, {res['claims_new']} new or newer conclusions")
+    return (0, 1) if res["status"] == "unchanged" else (1, 0)
+
+
 # ------------------------------------------------------------------ the collector (APPROVED sources only)
 def _register_series(conn, src: dict, cat: dict[str, dict]) -> None:
     with conn.transaction():
@@ -190,8 +286,8 @@ def _source(conn, sid: int) -> dict:
     from psycopg.rows import dict_row
     with conn.cursor(row_factory=dict_row) as cur:
         src = cur.execute("SELECT * FROM source_registry WHERE id = %s", (sid,)).fetchone()
-    if not src or src["config"].get("adapter") != "grid_intel":
-        raise SystemExit(f"source {sid} is not a grid_intel source")
+    if not src or src["config"].get("adapter") not in ("grid_intel", "grid_intel_agents"):
+        raise SystemExit(f"source {sid} is not a grid_intel or grid_intel_agents source")
     return src
 
 
@@ -207,6 +303,8 @@ def main(a: argparse.Namespace) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         src = _source(conn, a.source)
+    if src["config"]["adapter"] == "grid_intel_agents":
+        return _dry_run_analyses(src)
     cat = catalogue(src)
     tracked = src["config"]["series"]
     if a.gcmd == "catalogue":
@@ -229,4 +327,17 @@ def main(a: argparse.Namespace) -> int:
         for c in ev[:5]:
             print(f"    {c['happened_at']:%Y-%m-%d %H:%M} [{c['qualifiers']['severity']}] {c['qualifiers']['title']}")
     print(json.dumps({"would_store": {"point_claims_per_day": len(claims)}}))
+    return 0
+
+
+def _dry_run_analyses(src: dict) -> int:
+    _, items = fetch_analyses(src)
+    claims = analysis_claims(items, src)
+    print(f"[{src['id']}] {src['name']}  status={src['status']}  (DRY RUN: nothing is stored)")
+    print(f"  {len(items)} finished investigations in the last {src['config'].get('days', 30)} days, "
+          f"{len(claims)} would be stored")
+    for c in claims[:10]:
+        q = c["qualifiers"]
+        print(f"    {c['happened_at']:%Y-%m-%d} [{q['kind']}, {q['confidence']}] {c['object_value'][:110]}")
+    print(json.dumps({"would_store": {"analysis_claims": len(claims)}}))
     return 0

@@ -857,6 +857,57 @@ def gridintel_event(conn, p: dict) -> list[Change]:
     return out
 
 
+_CONF = {"low": 0, "medium": 1, "high": 2}
+
+
+def gridintel_analysis(conn, p: dict) -> list[Change]:
+    """What Grid Intel's specialist agents concluded about a rare change in a market series, or about whether a news
+    item shows in the data (gridintel.py, adapter grid_intel_agents). A model-written explanation, so the summary says
+    whose reading it is. Changes: only those rarer than about 1 in min_every_days days; news: only when the agents see
+    (or expect) an effect in the data. Below min_confidence nothing is raised."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=p.get("max_age_days", 30))
+    kinds = set(p.get("kinds", ["change", "news"]))
+    out = []
+    for cid, sid, value, start, q in conn.execute("""
+            SELECT DISTINCT ON (subject) id, source_id, value_num::float, happened_at, qualifiers
+            FROM approved_claims WHERE predicate = 'gridintel_analysis' AND happened_at >= %s
+            ORDER BY subject, learned_at DESC, id DESC""", (since,)):
+        kind = q.get("kind")
+        if kind not in kinds or _CONF.get(q.get("confidence"), 0) < _CONF[p.get("min_confidence", "medium")]:
+            continue
+        if kind == "change" and (value or 0) < p.get("min_every_days", 30) and not q.get("beyond"):
+            continue
+        if kind == "news" and q.get("impact") not in ("already visible", "expected"):
+            continue
+        cause = next(iter(q.get("causes") or []), None)
+        about = (q.get("series_name") or q.get("gridintel_series") or "a market series") if kind == "change"             else f"news '{q.get('news_title')}'"
+        rarity = (f" (about 1 in {value:,.0f} days{', beyond 13 months of history' if q.get('beyond') else ''})"
+                  if kind == "change" and value else "")
+        summary = (f"Grid Intel's agents on {about}{rarity}: {q.get('headline')} {q.get('what_happened') or ''}".strip()
+                   + (f" Most likely cause ({cause['confidence']} confidence): {cause['cause']}." if cause else "")
+                   + (f" Impact on the data: {q.get('impact')}." if kind == "news" else "")
+                   + f" This is the agents' reading ({', '.join(q.get('agents') or []) or 'specialists'}; "
+                     f"{q.get('model') or 'LLM'}), with every number checked against their evidence, "
+                     f"not a measurement.")
+        series = q.get("gridintel_series") or ""
+        out.append(Change(
+            "gridintel_analysis", "notable", about, None, start, summary,
+            f"gridintel_analysis:{kind}:{q.get('finding_id') or q.get('news_id')}",
+            happened_to=_utc_day_end(q.get("day_to")) if q.get("day_to") else None,
+            new_value=value if kind == "change" else None, unit="days (1 in N)" if kind == "change" and value else None,
+            title=q.get("headline"),
+            baseline={"kind": kind, "investigation_id": q.get("investigation_id"), "confidence": q.get("confidence"),
+                      "gridintel_series": series or None, "detector": q.get("detector"), "impact": q.get("impact"),
+                      "link": q.get("link"), "generated_by": q.get("generated_by"), "model": q.get("model")},
+            claim_ids=[cid], source_ids=[sid],
+            regions=GI_REGIONS.get(series.split(".")[0], []) if series else [], publisher="Grid Intel"))
+    return out
+
+
+def _utc_day_end(day: str) -> dt.datetime:
+    return dt.datetime.combine(dt.date.fromisoformat(day[:10]), dt.time(23, 59), dt.timezone.utc)
+
+
 CONSULT_REGIONS = {"CREG": ["BE"], "ACER": ["EU"]}
 
 
@@ -913,6 +964,7 @@ RULES = {"price_spike": price_spike, "negative_price": negative_price,
          "market_anomaly": market_anomaly, "market_regime": market_regime,
          "procurement_deadline": procurement_deadline, "procurement_award": procurement_award,
          "outage_new": outage_new, "outage_update": outage_update, "gridintel_event": gridintel_event,
+         "gridintel_analysis": gridintel_analysis,
          "tech_signal": tech_signal, "geo_signal": geo_signal, "financial_fact": financial_fact,
          "grid_mix": grid_mix, "news_story": news_story,
          "consultation_open": consultation_open, "consultation_deadline": consultation_deadline}
