@@ -24,6 +24,9 @@ INTENTS = {
     "facts":    (["graph_lookup", "topic_timeline"], "who fined / decided / approved what, and when"),
     "why":      (["search_documents", "graph_lookup"], "why something happened; causes; explanations"),
     "documents": (["search_documents"], "what a regulator or document says"),
+    "rules":    (["search_documents"], "what the rules require: network codes (EB GL, SO GL, NC ER), system states "
+                                       "(alert, emergency, blackout, restoration), procedures, a TSO's or BSP's "
+                                       "obligations, 'what must / should be done if ...'"),
     "outage":   (["outages_active", "market_stats"], "outages, unavailable units or grid elements, forced / planned"),
     "news":     (["news_stories", "search_documents"],
                  "the week's news, headlines, top stories, what happened in the energy sector"),
@@ -48,6 +51,13 @@ MAX_INTENTS = 3
 
 W = lambda *ws: re.compile(r"(?<![\w-])(?:" + "|".join(ws) + r")(?![\w-])", re.I)
 RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS match
+    ("rules", W(r"network codes?", r"guidelines? on", r"EB ?GL", r"SO ?GL", r"NC ?ER", r"E&R", r"2017/2195",
+                r"2017/2196", r"2017/1485", r"emergency (?:state|and restoration)", r"alert state", r"normal state",
+                r"blackout state", r"restoration (?:state|plan)", r"system defen[cs]e plan", r"system states?",
+                r"procedures?", r"obligations?", r"obliged", r"(?:must|should|shall) (?:the |a )?(?:TSO|BSP|BRP)s?",
+                r"what (?:must|should|shall|do|does) (?:I|we|the TSO|a TSO|the operator|operators?) do",
+                r"what (?:to do|happens) (?:if|when)", r"article \d+", r"balancing rules", r"T&C (?:BSP|BRP)",
+                r"terms and conditions")),
     ("chart", W(r"chart", r"plot", r"graph of", r"visuali[sz]e", r"distribution", r"trend", r"show me")),
     ("stats", W(r"percentile", r"\d+(?:st|nd|rd|th) percentile", r"median", r"p\d\d", r"spread", r"volatil\w*",
                 r"unusual", r"anomal\w*", r"calm", r"standard deviation", r"stddev", r"regime")),
@@ -106,6 +116,13 @@ NOTE_ELSEWHERE = ("The market data covers Belgium, plus (via Grid Intel, gi_* me
                   "country or market: use only metrics for that country; if no tool returns data for it, say you do "
                   "not have that data; never give Belgian values instead.")
 
+NOTE_RULES = ("This is a rulebook question. The EU network codes are stored as documents: EB GL (Regulation 2017/2195, "
+              "balancing), SO GL (2017/1485, system operation and system states) and NC ER (2017/2196, emergency and "
+              "restoration), publisher 'Publications Office of the EU', published 2017. Call search_documents WITHOUT "
+              "publisher or since filters, with the rule's own words (e.g. 'alert state', 'emergency state', 'system "
+              "defence plan', 'frequency deviation'), and answer from the articles found, naming the regulation and "
+              "article. Elia's Balancing Rules and T&C BSP / BRP are not collected: say so if asked about them.")
+
 PROMPT = """Classify an energy-market question into 1-3 intents from this list (JSON only):
 {intents}
 Return {{"intents":["..."]}}."""
@@ -153,6 +170,8 @@ def by_rules(question: str, company_names: list[str], topic_words: list[str] = (
         hits["value_at"] = [DATA_WORDS.search(question).group(0)]
         hits["extreme"] = hits["value_at"]
     order = [i for i, _ in RULES]
+    if "rules" in hits and "company" not in hits:   # "what must a TSO do ...": the rulebook text, not graph facts
+        hits.pop("facts", None)
     if "why" in hits:                   # "why did the price spike": the spike is the subject, not the ask
         hits.pop("extreme", None)
         if DATA_WORDS.search(question) and "analysis" not in hits:   # "why did BE day-ahead prices jump": the agents
@@ -188,5 +207,7 @@ def route(conn, question: str, log=None, run_id=None) -> dict:
         if method != "model":
             intents, method = (intents[:MAX_INTENTS] or ["documents", "value_at"]), "fallback"
     notes = [NOTE_ELSEWHERE] if ELSEWHERE.search(question) else []
+    if "rules" in intents:
+        notes.append(NOTE_RULES)
     return {"intents": intents, "tools": tools_for(intents), "method": method,
             "evidence": {k: v[:5] for k, v in hits.items()}, "notes": notes}

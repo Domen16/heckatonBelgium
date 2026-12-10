@@ -43,6 +43,14 @@ cases = [
 for q, want in cases:
     t, i = tools_of(q)
     check(f"{want:18} <- {q[:60]}", want in t and len(t) <= 6, (i, t))
+# Rulebook / procedure questions: the network-code text first, not graph facts (source 103: EB GL, SO GL, NC ER)
+for q in ("What must a TSO do when frequency deviates outside the normal range and the system enters the alert "
+          "or emergency state?",
+          "What does the EB GL say about the activation of mFRR?",
+          "What do we do if the system enters the blackout state?",
+          "Which obligations does a BSP have under the terms and conditions?"):
+    t, i = tools_of(q)
+    check(f"rulebook question -> search_documents first <- {q[:50]}", t[:1] == ["search_documents"], (i, t))
 t, i = tools_of("Why did the imbalance price spike on 3 December 2026?")
 check("'why ... spike' routes to documents, not to extremes", "top_values" not in t, (i, t))
 out, _ = tools.run(conn, "gridintel_analyses", '{"series": "price", "limit": 3}')
