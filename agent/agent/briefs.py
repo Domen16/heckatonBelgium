@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import os
 import re
+import unicodedata
 from functools import lru_cache
 
 from . import tools
@@ -116,10 +117,89 @@ def company_in(question: str, conn=None) -> str | None:
     return None
 
 
+def _norm_asset(s: str) -> str:
+    """'Flémalle  NEW' -> 'FLEMALLE NEW', 'DOEL4' -> 'DOEL 4': no accents, upper case, dashes unified, a space
+    between letters and digits, one space."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).upper()
+    s = re.sub(r"[‐-―_]", "-", s)
+    s = re.sub(r"(?<=[A-Z])(?=\d)|(?<=\d)(?=[A-Z])", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def unit_of(asset_name: str) -> dict | None:
-    name = (asset_name or "").upper()
-    hits = [u for u in owners()["units"] if name.startswith(u["match"].upper())]
-    return max(hits, key=lambda u: len(u["match"])) if hits else None
+    """The reference-list row for an outage's asset name: its 'match' (or an 'also_match') starts the name, compared
+    without case, accents or extra spaces, and is not followed by a letter ('COO' matches 'COO 1-6', not 'COOLING';
+    'HAM 3' style prefixes may run into digits). The longest match wins, so 'DOEL 4' beats 'DOEL'."""
+    name = _norm_asset(asset_name)
+    best, best_len = None, 0
+    for u in owners()["units"]:
+        for m in [u["match"], *u.get("also_match", [])]:
+            p = _norm_asset(m)
+            if p and name.startswith(p) and not name[len(p):len(p) + 1].isalpha() and len(p) > best_len:
+                best, best_len = u, len(p)
+    return best
+
+
+def unit_groups(u: dict) -> list[str]:
+    """Every company a unit belongs to: a joint venture counts for each partner ('groups'), else its one 'group'."""
+    return u.get("groups") or [u["group"]]
+
+
+def ownership_of(u: dict, company: str) -> dict | None:
+    """A tracked company's stake in a unit, from the reference list's 'ownership' (DIRECT holders only):
+    direct_pct  - held by the company itself (or its wholly-owned operating company, e.g. Electrabel for ENGIE);
+    indirect_pct - through a joint venture / project company it partly owns (Doel 4: 50% of BE-NUC's 89.807% = 44.9035);
+    economic_pct - the sum, or None when a needed share is not stated; via - the holders it goes through.
+    None when the list states no ownership for the unit or the company holds no part of it. Operating a unit is not
+    owning it: see 'operator'."""
+    direct = indirect = 0.0
+    via, known, unknown = [], False, False
+    for o in u.get("ownership") or []:
+        sh = o.get("share_pct")
+        if o.get("group") == company:
+            if sh is None:
+                unknown = True
+            else:
+                direct, known = direct + sh, True
+        for p in o.get("holder_owned_by") or []:
+            if p.get("group") == company:
+                via.append(o["holder"])
+                if sh is None or p.get("share_pct") is None:
+                    unknown = True
+                else:
+                    indirect, known = indirect + sh * p["share_pct"] / 100, True
+    if not (known or unknown):
+        return None
+    return {"direct_pct": round(direct, 4), "indirect_pct": round(indirect, 4),
+            "economic_pct": None if unknown else round(direct + indirect, 4), "via": via}
+
+
+def _pct(x: float) -> str:
+    return f"{x:.4f}".rstrip("0").rstrip(".") + "%"
+
+
+def unit_reference(name: str, u: dict, company: str, fuel: str | None, planned: bool, day) -> str:
+    """The brief's reference line for an outage at a company's unit: who OPERATES it, who OWNS it directly, and the
+    company's own direct / indirect (economic) share, so a joint unit is never presented as wholly the company's."""
+    own = u.get("ownership") or []
+    owners = ", ".join(f"{o['holder']} {_pct(o['share_pct'])}" if o.get("share_pct") is not None else o["holder"] for o in own) \
+        or u.get("owner")
+    st = ownership_of(u, company)
+    if st is None:
+        stake = f"{company}'s ownership share is not stated in the reference list"
+    else:
+        parts = [f"{_pct(st['direct_pct'])} direct" if st["direct_pct"] else "no direct stake"]
+        if st["via"]:
+            parts.append(f"{_pct(st['indirect_pct'])} indirect through {', '.join(st['via'])}" if st["economic_pct"] is not None
+                         else f"an unstated indirect share through {', '.join(st['via'])}")
+        eco = f" (economic share {_pct(st['economic_pct'])})" if st["economic_pct"] is not None and st["via"] else ""
+        dated = sorted({p["as_of"] for o in own for p in o.get("holder_owned_by") or [] if p.get("group") == company and p.get("as_of")})
+        eco += f" [as of {'; '.join(dated)}]" if dated else ""
+        stake = f"{company} holds " + ", ".join(parts) + eco
+    owned = f"; owned by {owners}" if owners and owners != u["operator"] else ""
+    return (f"{name} ({fuel or 'unit'}; {'planned' if planned else 'forced'} outage active on {day}): operated by "
+            f"{u['operator']}{owned}; {stake}, per the reference list ({u['url']}).")
 
 
 # ------------------------------------------------------------------ the day a question is about
@@ -308,7 +388,6 @@ def meeting_extras(conn, day: dt.date, company: str | None, seen: tools.Seen):
         conn.rollback()
         for name, fuel, mw, planned, s, e in out:
             u = unit_of(name)
-            if u and u["group"] == company:
-                refs.append(f"{name} ({fuel or 'unit'}; {'planned' if planned else 'forced'} outage active on {day}): "
-                            f"operated by {u['operator']} per the reference list ({u['url']}).")
+            if u and company in unit_groups(u):
+                refs.append(unit_reference(name, u, company, fuel, planned, day))
     return facts, refs

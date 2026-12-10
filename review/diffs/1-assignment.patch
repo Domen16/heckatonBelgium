@@ -1,0 +1,2114 @@
+diff --git a/agent/agent/briefs.py b/agent/agent/briefs.py
+index 29e42d6..18db06d 100644
+--- a/agent/agent/briefs.py
++++ b/agent/agent/briefs.py
+@@ -20,6 +20,7 @@ import datetime as dt
+ import json
+ import os
+ import re
++import unicodedata
+ from functools import lru_cache
+ 
+ from . import tools
+@@ -116,10 +117,89 @@ def company_in(question: str, conn=None) -> str | None:
+     return None
+ 
+ 
++def _norm_asset(s: str) -> str:
++    """'Flémalle  NEW' -> 'FLEMALLE NEW', 'DOEL4' -> 'DOEL 4': no accents, upper case, dashes unified, a space
++    between letters and digits, one space."""
++    s = unicodedata.normalize("NFKD", s or "")
++    s = "".join(ch for ch in s if not unicodedata.combining(ch)).upper()
++    s = re.sub(r"[‐-―_]", "-", s)
++    s = re.sub(r"(?<=[A-Z])(?=\d)|(?<=\d)(?=[A-Z])", " ", s)
++    return re.sub(r"\s+", " ", s).strip()
++
++
+ def unit_of(asset_name: str) -> dict | None:
+-    name = (asset_name or "").upper()
+-    hits = [u for u in owners()["units"] if name.startswith(u["match"].upper())]
+-    return max(hits, key=lambda u: len(u["match"])) if hits else None
++    """The reference-list row for an outage's asset name: its 'match' (or an 'also_match') starts the name, compared
++    without case, accents or extra spaces, and is not followed by a letter ('COO' matches 'COO 1-6', not 'COOLING';
++    'HAM 3' style prefixes may run into digits). The longest match wins, so 'DOEL 4' beats 'DOEL'."""
++    name = _norm_asset(asset_name)
++    best, best_len = None, 0
++    for u in owners()["units"]:
++        for m in [u["match"], *u.get("also_match", [])]:
++            p = _norm_asset(m)
++            if p and name.startswith(p) and not name[len(p):len(p) + 1].isalpha() and len(p) > best_len:
++                best, best_len = u, len(p)
++    return best
++
++
++def unit_groups(u: dict) -> list[str]:
++    """Every company a unit belongs to: a joint venture counts for each partner ('groups'), else its one 'group'."""
++    return u.get("groups") or [u["group"]]
++
++
++def ownership_of(u: dict, company: str) -> dict | None:
++    """A tracked company's stake in a unit, from the reference list's 'ownership' (DIRECT holders only):
++    direct_pct  - held by the company itself (or its wholly-owned operating company, e.g. Electrabel for ENGIE);
++    indirect_pct - through a joint venture / project company it partly owns (Doel 4: 50% of BE-NUC's 89.807% = 44.9035);
++    economic_pct - the sum, or None when a needed share is not stated; via - the holders it goes through.
++    None when the list states no ownership for the unit or the company holds no part of it. Operating a unit is not
++    owning it: see 'operator'."""
++    direct = indirect = 0.0
++    via, known, unknown = [], False, False
++    for o in u.get("ownership") or []:
++        sh = o.get("share_pct")
++        if o.get("group") == company:
++            if sh is None:
++                unknown = True
++            else:
++                direct, known = direct + sh, True
++        for p in o.get("holder_owned_by") or []:
++            if p.get("group") == company:
++                via.append(o["holder"])
++                if sh is None or p.get("share_pct") is None:
++                    unknown = True
++                else:
++                    indirect, known = indirect + sh * p["share_pct"] / 100, True
++    if not (known or unknown):
++        return None
++    return {"direct_pct": round(direct, 4), "indirect_pct": round(indirect, 4),
++            "economic_pct": None if unknown else round(direct + indirect, 4), "via": via}
++
++
++def _pct(x: float) -> str:
++    return f"{x:.4f}".rstrip("0").rstrip(".") + "%"
++
++
++def unit_reference(name: str, u: dict, company: str, fuel: str | None, planned: bool, day) -> str:
++    """The brief's reference line for an outage at a company's unit: who OPERATES it, who OWNS it directly, and the
++    company's own direct / indirect (economic) share, so a joint unit is never presented as wholly the company's."""
++    own = u.get("ownership") or []
++    owners = ", ".join(f"{o['holder']} {_pct(o['share_pct'])}" if o.get("share_pct") is not None else o["holder"] for o in own) \
++        or u.get("owner")
++    st = ownership_of(u, company)
++    if st is None:
++        stake = f"{company}'s ownership share is not stated in the reference list"
++    else:
++        parts = [f"{_pct(st['direct_pct'])} direct" if st["direct_pct"] else "no direct stake"]
++        if st["via"]:
++            parts.append(f"{_pct(st['indirect_pct'])} indirect through {', '.join(st['via'])}" if st["economic_pct"] is not None
++                         else f"an unstated indirect share through {', '.join(st['via'])}")
++        eco = f" (economic share {_pct(st['economic_pct'])})" if st["economic_pct"] is not None and st["via"] else ""
++        dated = sorted({p["as_of"] for o in own for p in o.get("holder_owned_by") or [] if p.get("group") == company and p.get("as_of")})
++        eco += f" [as of {'; '.join(dated)}]" if dated else ""
++        stake = f"{company} holds " + ", ".join(parts) + eco
++    owned = f"; owned by {owners}" if owners and owners != u["operator"] else ""
++    return (f"{name} ({fuel or 'unit'}; {'planned' if planned else 'forced'} outage active on {day}): operated by "
++            f"{u['operator']}{owned}; {stake}, per the reference list ({u['url']}).")
+ 
+ 
+ # ------------------------------------------------------------------ the day a question is about
+@@ -308,7 +388,6 @@ def meeting_extras(conn, day: dt.date, company: str | None, seen: tools.Seen):
+         conn.rollback()
+         for name, fuel, mw, planned, s, e in out:
+             u = unit_of(name)
+-            if u and u["group"] == company:
+-                refs.append(f"{name} ({fuel or 'unit'}; {'planned' if planned else 'forced'} outage active on {day}): "
+-                            f"operated by {u['operator']} per the reference list ({u['url']}).")
++            if u and company in unit_groups(u):
++                refs.append(unit_reference(name, u, company, fuel, planned, day))
+     return facts, refs
+diff --git a/agent/agent/selftest_briefs.py b/agent/agent/selftest_briefs.py
+index 1881f79..ff46f79 100644
+--- a/agent/agent/selftest_briefs.py
++++ b/agent/agent/selftest_briefs.py
+@@ -37,7 +37,8 @@ def run() -> None:
+     # reference list
+     assert b.unit_of("COO 1 T")["group"] == "ENGIE" and b.unit_of("DOEL 2")["group"] == "ENGIE"
+     assert b.unit_of("EDF Luminus Seraing GT1")["group"] == "Luminus"
+-    assert b.unit_of("Flémalle CCGT") is None, "units without a confirmed operator are left out"
++    assert b.unit_of("PLATTE TAILLE 1") is None, "units without a confirmed operator are left out"
++    assert b.unit_of("Flémalle NEW")["group"] == "ENGIE", "Flémalle: confirmed by the 30 Sep 2026 decree and ENGIE"
+     assert all(u.get("url", "").startswith("https://") for u in b.owners()["units"]), "every row has its source"
+     h = b.headings("meeting", "ENGIE")
+     assert h["ask"] == "Questions to ask ENGIE" and "{company}" not in "".join(h.values())
+diff --git a/common/asset_owners.json b/common/asset_owners.json
+index f6f14ca..67e7dc9 100644
+--- a/common/asset_owners.json
++++ b/common/asset_owners.json
+@@ -1,25 +1,1597 @@
+ {
+-  "about": "Reference list: who operates the main Belgian generation units named in outage messages (REMIT / Elia ods202 carry no owner). Compiled 2026-12-10 from public pages (links per row); not collected or verified by the pipeline, so answers label it 'reference list', never a measured fact. Units whose operator no source confirmed (e.g. Flemalle CCGT, T-Power, Rentel, Estor-Lux) are left out on purpose. Match = case-insensitive start of the outage's asset name.",
+-  "groups": {
+-    "ENGIE": {"names": ["ENGIE", "Electrabel", "ENGIE Electrabel", "Engie Belgium"], "url": "https://en.wikipedia.org/wiki/Electrabel"},
+-    "Luminus": {"names": ["Luminus", "EDF Luminus", "EDF"], "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+-    "TotalEnergies": {"names": ["TotalEnergies", "Total", "Direct Energie"], "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
+-  },
+-  "units": [
+-    {"match": "DOEL", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Doel_Nuclear_Power_Station"},
+-    {"match": "TIHANGE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Tihange_Nuclear_Power_Station"},
+-    {"match": "COO ", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Coo-Trois-Ponts_Hydroelectric_Power_Station"},
+-    {"match": "AMERCOEUR", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "DROGENBOS", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "HERDERSBRUG", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "SAINT-GHISLAIN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "ZELZATE 2 KNIPPEGROEN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "VILVOORDE GT", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "ZANDVLIET POWER", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "RODENHUIZE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "RINGVAART", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+-    {"match": "SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+-    {"match": "EDF LUMINUS SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+-    {"match": "MARCINELLE ENERGIE", "operator": "TotalEnergies (formerly Direct Energie)", "group": "TotalEnergies", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
+-  ]
+-}
++ "about": "Reference list: who owns and who operates the main Belgian generation and storage units named in outage messages (REMIT, ENTSO-E and Elia outage data carry no owner). Primary source: the ministerial decree of 30 September 2026 (Belgian Official Journal 13 Oct 2026, numac 2026007488), whose annex lists each thermal unit with its owner as used in the CRM reference scenario; nuclear, storage, wind and joint ventures are checked against the operators' or partners' own pages. Checked 2026-12-10, with nuclear ownership from Commission Decision (EU) 2025/2370 and Luminus' parent from Implementing Decision (EU) 2025/477. 'ownership' gives shares where a source states them; a unit owned by more than one tracked company lists all of them in 'groups' and counts once per company, never with its full capacity for each. 'ownership' holds DIRECT holders only; a joint venture or project company is a holder whose shareholders are in 'holder_owned_by', so a tracked company's share through it is INDIRECT; 'economic_shares_pct' is the look-through result (e.g. Doel 4: Electrabel (ENGIE) 44.9035 indirect via BE-NUC, Belgian State 44.9035, Luminus 10.193 direct). 'operator' / 'operational_responsibility' say who runs the unit, which is not ownership. Not collected or verified by the pipeline, so answers label it 'reference list', never a measured fact. 'operator' runs the unit; 'owner' is the legal owner (the decree's owner column, unless a newer operator or partner source says otherwise); 'joint_venture' lists the partners; 'flags' mark unresolved, pending or historical points. Matching: case-, accent- and spacing-insensitive start of the outage's asset name ('match' or 'also_match'), not followed by a letter; the longest match wins. The outage names were NOT checked against live Elia or ENTSO-E data on 2026-12-10 (ENTSO-E token refused, Elia's robots.txt disallows the API for this collector); the decree's unit names are Elia's own.",
++ "version": 3,
++ "checked_on": "2026-12-10",
++ "primary_source": {
++  "title": "Ministerieel besluit van 30 september 2026 tot vaststelling van het referentiescenario voor de T-4, T-2 en T-1 veiling in 2027",
++  "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++  "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++  "published": "2026-10-13",
++  "numac": "2026007488"
++ },
++ "groups": {
++  "ENGIE": {
++   "names": [
++    "ENGIE",
++    "Electrabel",
++    "ENGIE Electrabel",
++    "Engie Belgium"
++   ],
++   "url": "https://corporate.engie.be/en/our-ambition"
++  },
++  "Luminus": {
++   "names": [
++    "Luminus",
++    "EDF Luminus"
++   ],
++   "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025"
++  },
++  "TotalEnergies": {
++   "names": [
++    "TotalEnergies",
++    "Direct Energie",
++    "TotalEnergies Belgium"
++   ],
++   "url": "https://corporate.totalenergies.be/nl/nieuws"
++  },
++  "Tessenderlo Group": {
++   "names": [
++    "Tessenderlo Group",
++    "T-Power"
++   ],
++   "url": "https://www.tessenderlo.com/our-business/t-power"
++  },
++  "Otary": {
++   "names": [
++    "Otary",
++    "Rentel"
++   ],
++   "url": "https://www.otary.be/en/projects/rentel"
++  },
++  "BASF Antwerpen": {
++   "names": [
++    "BASF Antwerpen",
++    "BASF Antwerp"
++   ],
++   "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site"
++  },
++  "EStor-Lux": {
++   "names": [
++    "EStor-Lux",
++    "Estor Lux"
++   ],
++   "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/"
++  }
++ },
++ "units": [
++  {
++   "match": "DOEL 4",
++   "unit": "DOEL 4",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE",
++    "Luminus"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "BE-NUC 89.807% (a joint venture owned 50% by Electrabel and 50% by the Belgian State) and Luminus 10.193%",
++   "parent": "ENGIE (via Electrabel) and the Belgian State, through BE-NUC; Luminus (EDF group) directly",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 1026,
++   "status": "operating",
++   "operational_responsibility": "Electrabel is the licensed nuclear operator (nucleaire uitbater)",
++   "confidence": "EU decision+operator+decree",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "BE-NUC, owned 50% by Electrabel and 50% by the Belgian State, owns 89.807% of the LTO units Doel 4 and Tihange 3; the remaining 10.193% stays with Luminus; Electrabel remains the nuclear operator",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    },
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/nieuws/closing-van-de-overeenkomst-tussen-engie-en-de-belgische-overheid",
++     "what": "ENGIE Electrabel: Doel 4 and Tihange 3 go into a joint venture owned equally by the Belgian State and ENGIE",
++     "date": "2025-03-14"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4 lists DOEL 4 with owner 'Engie - Electrabel', 1026 MW; recitals name BE-NUC BV and Luminus in the remuneration agreement of 13 Dec 2023",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/pers/de-belgische-staat-en-engie-groep-zijn-overeengekomen-om-de-beoogde-datum-voor-de-afsluiting",
++     "what": "talks on a possible takeover of the nuclear activities by the Belgian State; Heads of Terms date moved to 12 Dec 2026",
++     "date": "2026-11-04"
++    }
++   ],
++   "flags": [
++    "PENDING: possible takeover of ENGIE's nuclear activities by the Belgian State (Heads of Terms due 12 Dec 2026); ownership may change",
++    "the decree's table lists 'Engie - Electrabel' as owner (the CRM capacity holder), not the legal owners above",
++    "ENGIE holds NO direct stake: its 44.9035% is indirect (50% of BE-NUC's 89.807%); the Belgian State holds the other 44.9035%; Luminus 10.193% directly; Electrabel operates"
++   ],
++   "ownership": [
++    {
++     "holder": "BE-NUC",
++     "share_pct": 89.807,
++     "group": null,
++     "holder_owned_by": [
++      {
++       "party": "Electrabel (ENGIE)",
++       "share_pct": 50,
++       "group": "ENGIE"
++      },
++      {
++       "party": "Belgian State",
++       "share_pct": 50,
++       "group": null
++      }
++     ]
++    },
++    {
++     "holder": "Luminus",
++     "share_pct": 10.193,
++     "group": "Luminus"
++    }
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 44.9035,
++    "Belgian State": 44.9035,
++    "Luminus": 10.193
++   }
++  },
++  {
++   "match": "TIHANGE 3",
++   "unit": "TIHANGE 3",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE",
++    "Luminus"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "BE-NUC 89.807% (a joint venture owned 50% by Electrabel and 50% by the Belgian State) and Luminus 10.193%",
++   "parent": "ENGIE (via Electrabel) and the Belgian State, through BE-NUC; Luminus (EDF group) directly",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 1030,
++   "status": "operating",
++   "operational_responsibility": "Electrabel is the licensed nuclear operator (nucleaire uitbater)",
++   "confidence": "EU decision+operator+decree",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "BE-NUC, owned 50% by Electrabel and 50% by the Belgian State, owns 89.807% of the LTO units Doel 4 and Tihange 3; the remaining 10.193% stays with Luminus; Electrabel remains the nuclear operator",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    },
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/nieuws/closing-van-de-overeenkomst-tussen-engie-en-de-belgische-overheid",
++     "what": "ENGIE Electrabel: Doel 4 and Tihange 3 go into a joint venture owned equally by the Belgian State and ENGIE",
++     "date": "2025-03-14"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4 lists TIHANGE 3 with owner 'Engie - Electrabel', 1030 MW",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/pers/de-belgische-staat-en-engie-groep-zijn-overeengekomen-om-de-beoogde-datum-voor-de-afsluiting",
++     "what": "possible State takeover of the nuclear activities; Heads of Terms date moved to 12 Dec 2026",
++     "date": "2026-11-04"
++    }
++   ],
++   "flags": [
++    "PENDING: possible takeover of ENGIE's nuclear activities by the Belgian State (Heads of Terms due 12 Dec 2026); ownership may change",
++    "the decree's table lists 'Engie - Electrabel' as owner (the CRM capacity holder), not the legal owners above",
++    "ENGIE holds NO direct stake: its 44.9035% is indirect (50% of BE-NUC's 89.807%); the Belgian State holds the other 44.9035%; Luminus 10.193% directly; Electrabel operates"
++   ],
++   "ownership": [
++    {
++     "holder": "BE-NUC",
++     "share_pct": 89.807,
++     "group": null,
++     "holder_owned_by": [
++      {
++       "party": "Electrabel (ENGIE)",
++       "share_pct": 50,
++       "group": "ENGIE"
++      },
++      {
++       "party": "Belgian State",
++       "share_pct": 50,
++       "group": null
++      }
++     ]
++    },
++    {
++     "holder": "Luminus",
++     "share_pct": 10.193,
++     "group": "Luminus"
++    }
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 44.9035,
++    "Belgian State": 44.9035,
++    "Luminus": 10.193
++   }
++  },
++  {
++   "match": "TIHANGE 1",
++   "also_match": [
++    "TIHANGE 1N",
++    "TIHANGE 1S"
++   ],
++   "unit": "TIHANGE 1 (TIHANGE 1N / 1S in the decree)",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE"
++   ],
++   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++   "owner": "Electrabel (ENGIE) 50%, EDF Belgium 50% (EU decision 2025/2370)",
++   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 962,
++   "status": "closed",
++   "operational_responsibility": "Electrabel (nuclear operator, now in the definitive shutdown phase)",
++   "confidence": "operator",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "Tihange 1: Electrabel 50%, EDF Belgium 50%; revised deactivation 30 Sep 2025",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    },
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++     "what": "Tihange 1, 50% ENGIE and 50% EDF Belgium, permanently disconnected on 30 Sep 2025",
++     "date": "2025-10-01"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.6 (delivery period 2031-2032) lists TIHANGE 1N and TIHANGE 1S; recitals: 'possible availability of Tihange 1' for 2031-2032",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "HISTORICAL: shut down on 30 Sep 2025; the decree keeps a possible availability for 2031-2032 (scenario, not a decision)",
++    "EDF Belgium is not Luminus; the 50% EDF share is not attributed to any tracked company",
++    "EDF Belgium's 50% is direct, not through Luminus: Tihange 1 is NOT a Luminus unit"
++   ],
++   "ownership": [
++    {
++     "holder": "Electrabel (ENGIE)",
++     "share_pct": 50,
++     "group": "ENGIE"
++    },
++    {
++     "holder": "EDF Belgium",
++     "share_pct": 50,
++     "group": null
++    }
++   ],
++   "history": [
++    {
++     "date": "1969",
++     "fact": "built for SEMO (Société belgo-française d'Énergie Nucléaire Mosane), owned equally by EDF and Electrabel",
++     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1"
++    }
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 50,
++    "EDF Belgium": 50
++   }
++  },
++  {
++   "match": "DOEL 1",
++   "unit": "DOEL 1",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "Electrabel (ENGIE) 100% (as of the 2025 decision)",
++   "ownership": [
++    {
++     "holder": "Electrabel (ENGIE)",
++     "share_pct": 100,
++     "group": "ENGIE"
++    }
++   ],
++   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 445,
++   "status": "closed",
++   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
++   "confidence": "EU decision",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "table 'Ownership 2023': DOEL 1 Electrabel (ENGIE) (100%); revised deactivation 14 Feb 2025",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    }
++   ],
++   "flags": [
++    "HISTORICAL: closed (revised deactivation 14 Feb 2025 per the decision)",
++    "ownership is the 2023 table of the decision, kept for older outage records"
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 100
++   }
++  },
++  {
++   "match": "DOEL 2",
++   "unit": "DOEL 2",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "Electrabel (ENGIE) 100% (as of the 2025 decision)",
++   "ownership": [
++    {
++     "holder": "Electrabel (ENGIE)",
++     "share_pct": 100,
++     "group": "ENGIE"
++    }
++   ],
++   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 433,
++   "status": "closed",
++   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
++   "confidence": "EU decision",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "table 'Ownership 2023': DOEL 2 Electrabel (ENGIE) (100%); revised deactivation 30 Nov 2025",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    }
++   ],
++   "flags": [
++    "HISTORICAL: closed (revised deactivation 30 Nov 2025 per the decision; the closure itself is not in a fetched source)",
++    "ownership is the 2023 table of the decision, kept for older outage records"
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 100
++   }
++  },
++  {
++   "match": "DOEL 3",
++   "unit": "DOEL 3",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE",
++    "Luminus"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "Electrabel (ENGIE) 89.807% / Luminus 10.193% (as of the 2025 decision)",
++   "ownership": [
++    {
++     "holder": "Electrabel (ENGIE)",
++     "share_pct": 89.807,
++     "group": "ENGIE"
++    },
++    {
++     "holder": "Luminus",
++     "share_pct": 10.193,
++     "group": "Luminus"
++    }
++   ],
++   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": 1006,
++   "status": "closed",
++   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
++   "confidence": "EU decision",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "table 'Ownership 2023': DOEL 3 Electrabel (ENGIE) (89.807%), Luminus (10.193%); deactivated 23 Sep 2022",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    }
++   ],
++   "flags": [
++    "HISTORICAL: closed (deactivated 23 Sep 2022)",
++    "ownership is the 2023 table of the decision, kept for older outage records"
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 89.807,
++    "Luminus": 10.193
++   }
++  },
++  {
++   "match": "TIHANGE 2",
++   "unit": "TIHANGE 2",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE",
++    "Luminus"
++   ],
++   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++   "owner": "Electrabel (ENGIE) 89.807% / Luminus 10.193% (as of the 2025 decision)",
++   "ownership": [
++    {
++     "holder": "Electrabel (ENGIE)",
++     "share_pct": 89.807,
++     "group": "ENGIE"
++    },
++    {
++     "holder": "Luminus",
++     "share_pct": 10.193,
++     "group": "Luminus"
++    }
++   ],
++   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "capacity_mw": null,
++   "status": "closed",
++   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
++   "confidence": "EU decision",
++   "sources": [
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
++     "what": "table 'Ownership 2023': TIHANGE 2 Electrabel (ENGIE) (89.807%), Luminus (10.193%); closed",
++     "date": "2025-02-21 (OJ 16.12.2025)"
++    }
++   ],
++   "flags": [
++    "HISTORICAL: closed (closed before Tihange 1 (operator page))",
++    "ownership is the 2023 table of the decision, kept for older outage records"
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 89.807,
++    "Luminus": 10.193
++   }
++  },
++  {
++   "match": "DOEL",
++   "unit": "other Doel names (catch-all)",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++   "owner": null,
++   "parent": "ENGIE",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "status": "closed",
++   "confidence": "operator",
++   "sources": [
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++     "what": "Doel 1 and Doel 3 are permanently shut down (before Tihange 1, 30 Sep 2025)",
++     "date": "2025-10-01"
++    }
++   ],
++   "flags": [
++    "catch-all for names that are not a known unit; owner unknown on purpose (the units differ: see the DOEL n / TIHANGE n rows)"
++   ]
++  },
++  {
++   "match": "TIHANGE",
++   "unit": "other Tihange names (catch-all)",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++   "owner": null,
++   "parent": "ENGIE",
++   "technology": "NU",
++   "fuel": "nuclear",
++   "status": "closed",
++   "confidence": "operator",
++   "sources": [
++    {
++     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
++     "what": "Tihange 2 is permanently shut down (before Tihange 1, 30 Sep 2025)",
++     "date": "2025-10-01"
++    }
++   ],
++   "flags": [
++    "catch-all for names that are not a known unit; owner unknown on purpose (the units differ: see the DOEL n / TIHANGE n rows)"
++   ]
++  },
++  {
++   "match": "COO",
++   "also_match": [
++    "COO-TROIS-PONTS"
++   ],
++   "unit": "Coo 1-6 (pumped storage)",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://corporate.engie.be/en/energy/water-reservoir/coo-pumped-storage-power-station",
++   "owner": "ENGIE (Electrabel); ENGIE Belgium presents it as its own station",
++   "parent": "ENGIE",
++   "technology": "pumped storage",
++   "fuel": "water",
++   "capacity_mw": 1089,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://corporate.engie.be/en/energy/water-reservoir/coo-pumped-storage-power-station",
++     "what": "ENGIE Belgium: Coo pumped storage, 1,089 MW, in its energy mix since 1972",
++     "date": "2026-12-10"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.7: Coo 1-6, pumping capacity 1161 MW (no owner column for storage)",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "legal entity not named on the page; the decree's storage table has no owner column"
++   ]
++  },
++  {
++   "match": "AMERCOEUR",
++   "unit": "AMERCOEUR 1 GT / ST",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 451,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "DROGENBOS",
++   "unit": "DROGENBOS GT1 / GT2 / ST",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 460,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "HERDERSBRUG",
++   "unit": "HERDERSBRUG GT1 / GT2 / ST",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 480.3,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "SAINT-GHISLAIN",
++   "unit": "SAINT-GHISLAIN STEG",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 385,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "also_match": [
++    "SAINT GHISLAIN",
++    "ST-GHISLAIN",
++    "ST GHISLAIN"
++   ]
++  },
++  {
++   "match": "KNIPPEGROEN",
++   "unit": "KNIPPEGROEN STEG",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CL",
++   "fuel": "gas (steelworks gases)",
++   "capacity_mw": 305,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "also_match": [
++    "ZELZATE 2 KNIPPEGROEN"
++   ],
++   "flags": [
++    "on the ArcelorMittal Gent site; any ArcelorMittal role (gas supply, offtake) is not stated in a fetched source"
++   ]
++  },
++  {
++   "match": "VILVOORDE GT",
++   "unit": "VILVOORDE GT",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "GT",
++   "fuel": "gas",
++   "capacity_mw": 264,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "RODENHUIZE",
++   "unit": "RODENHUIZE 4",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CL",
++   "fuel": "biomass",
++   "capacity_mw": null,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "the decree gives no capacity ('-') for RODENHUIZE 4; operating status unclear"
++   ]
++  },
++  {
++   "match": "FLÉMALLE",
++   "unit": "Flémalle NEW",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 890,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: 'Flémalle NEW', owner Engie - Electrabel, CCGT, 890 MW",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://tractebel-engie.com/nl-be/nieuws/engie-inaugurates-belgiums-flemalle-power-plant-supported-by-tractebels-expertise/",
++     "what": "ENGIE inaugurated its new 875 MW CCGT in Flémalle; available to the grid since 31 Oct 2025 (Tractebel is an ENGIE company)",
++     "date": "2026-09-09"
++    }
++   ]
++  },
++  {
++   "match": "AALTER TJ",
++   "unit": "AALTER TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "BEERSE TJ",
++   "unit": "BEERSE TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 32,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "CIERREUX TJ",
++   "unit": "CIERREUX TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "NOORDSCHOTE TJ",
++   "unit": "NOORDSCHOTE TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "ZEDELGEM TJ",
++   "unit": "ZEDELGEM TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "ZEEBRUGGE TJ",
++   "unit": "ZEEBRUGGE TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "ZELZATE TJ",
++   "unit": "ZELZATE TJ",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "TJ",
++   "fuel": "oil",
++   "capacity_mw": 18,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "not in the decree's 2031-2032 list (expected to close)"
++   ]
++  },
++  {
++   "match": "MONSANTO LILLO",
++   "unit": "MONSANTO LILLO WKK EBL",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 43,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "OORDEREN BAYER",
++   "unit": "Oorderen Bayer",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 43,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "ZWIJNDRECHT LANXESS",
++   "unit": "Zwijndrecht Lanxess GT",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 43,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "not in the decree's 2031-2032 list (expected to close)"
++   ]
++  },
++  {
++   "match": "ISVAG",
++   "unit": "ISVAG",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Engie - Electrabel (as listed in the decree)",
++   "parent": "ENGIE",
++   "technology": "IS",
++   "fuel": "waste",
++   "capacity_mw": 12,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    }
++   ],
++   "flags": [
++    "owner as listed in the decree only; ISVAG is a waste incinerator, so the decree's owner may mean the generation contract holder: not cross-checked"
++   ]
++  },
++  {
++   "match": "ZANDVLIET POWER",
++   "unit": "ZANDVLIET POWER",
++   "operator": "Electrabel (ENGIE)",
++   "group": "ENGIE",
++   "groups": [
++    "ENGIE",
++    "BASF Antwerpen"
++   ],
++   "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site",
++   "owner": "Zandvliet Power NV",
++   "parent": "ENGIE / BASF",
++   "technology": "CHP (combined cycle)",
++   "fuel": "gas",
++   "capacity_mw": 419,
++   "status": "operating",
++   "operational_responsibility": "operated and maintained by Electrabel",
++   "confidence": "decree+partner",
++   "sources": [
++    {
++     "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site",
++     "what": "BASF Antwerpen: Zandvliet Power NV (2002) is a 50/50 joint venture between Electrabel and BASF Antwerpen, operated and maintained by Electrabel",
++     "date": "2026-12-10"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: ZANDVLIET POWER, owner Zandvliet Power NV, CHP, 419 MW",
++     "date": "2026-09-30"
++    }
++   ],
++   "ownership": [
++    {
++     "holder": "Zandvliet Power NV",
++     "share_pct": 100,
++     "group": null,
++     "holder_owned_by": [
++      {
++       "party": "Electrabel (ENGIE)",
++       "share_pct": 50,
++       "group": "ENGIE"
++      },
++      {
++       "party": "BASF Antwerpen",
++       "share_pct": 50,
++       "group": "BASF Antwerpen"
++      }
++     ]
++    }
++   ],
++   "economic_shares_pct": {
++    "Electrabel (ENGIE)": 50.0,
++    "BASF Antwerpen": 50.0
++   }
++  },
++  {
++   "match": "RINGVAART",
++   "unit": "RINGVAART STEG",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 385,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ]
++  },
++  {
++   "match": "EDF LUMINUS SERAING",
++   "unit": "EDF LUMINUS SERAING NEW / TG1 / TG2",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "CCGT + GT",
++   "fuel": "gas",
++   "capacity_mw": 1185,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: EDF LUMINUS SERAING NEW (CCGT 885 MW), TG1 and TG2 (GT 150 MW each), owner Luminus",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/steg-seraing/",
++     "what": "Luminus builds a new CCGT next to its existing Seraing plant (in service since 1994)",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ]
++  },
++  {
++   "match": "ANGLEUR",
++   "unit": "ANGLEUR TG 31 / 32 / 41 / 42",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "GT",
++   "fuel": "gas",
++   "capacity_mw": 178,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ]
++  },
++  {
++   "match": "HAM 31",
++   "unit": "HAM 31",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "GT",
++   "fuel": "gas",
++   "capacity_mw": 58,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ],
++   "also_match": [
++    "GENT HAM 31"
++   ]
++  },
++  {
++   "match": "HAM 32",
++   "unit": "HAM 32",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "GT",
++   "fuel": "gas",
++   "capacity_mw": 58,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ],
++   "also_match": [
++    "GENT HAM 32"
++   ]
++  },
++  {
++   "match": "HAM GENT",
++   "unit": "HAM Gent-GT",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 39,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ],
++   "also_match": [
++    "GENT HAM"
++   ]
++  },
++  {
++   "match": "IZEGEM",
++   "unit": "IZEGEM",
++   "operator": "Luminus",
++   "group": "Luminus",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Luminus (as listed in the decree)",
++   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 20,
++   "status": "operating",
++   "confidence": "decree+operator",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
++     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
++     "date": "2026-07-07"
++    },
++    {
++     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
++     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
++     "date": "2025-03-06"
++    }
++   ]
++  },
++  {
++   "match": "MARCINELLE ENERGIE",
++   "unit": "MARCINELLE ENERGIE TGV",
++   "operator": "Marcinelle Energie (Direct Énergie, TotalEnergies group)",
++   "group": "TotalEnergies",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "Direct Energie (decree, 2026); the company Marcinelle Energie was a 100% TOTAL subsidiary in 2018",
++   "parent": "TotalEnergies (TOTAL S.A. acquired 100% of Direct Énergie in 2018)",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 413,
++   "status": "operating",
++   "confidence": "decree+parent(2018)",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: MARCINELLE ENERGIE TGV, owner Direct Energie, CCGT, 413 MW",
++     "date": "2026-09-30"
++    },
++    {
++     "url": "https://www.sec.gov/Archives/edgar/data/879764/000163462119000019/ex151.htm",
++     "what": "TOTAL 2018 Registration Document (SEC Form 20-F exhibit 15.1): 'Marcinelle Energie 100.00% Belgium' in the subsidiaries list; TOTAL S.A. acquired 100% of Direct Énergie SA in 2018",
++     "date": "2019"
++    },
++    {
++     "url": "https://opendata.elia.be/explore/dataset/ods202/",
++     "local_copy": "collector/collector/fixtures/elia_outages_sample.json (real Elia ods202 records, 2026-12-06, Elia Open Data Licence)",
++     "what": "Elia names the unit 'Marcinelle Energie (Carsid)', EIC 22WMARCIN150179H, technical Pmax 413 MW (read from the local copy, not fetched)",
++     "date": "2026-12-06"
++    }
++   ],
++   "flags": [
++    "CURRENT ownership inferred: the 2018 group structure plus the 2026 decree naming Direct Energie; no 2026 TotalEnergies source could be read (totalenergies.com answered 403)"
++   ],
++   "eic": "22WMARCIN150179H",
++   "also_match": [],
++   "elia_name": "Marcinelle Energie (Carsid)",
++   "ownership": [
++    {
++     "holder": "Marcinelle Energie (Direct Energie)",
++     "share_pct": 100,
++     "group": null,
++     "basis": "decree 2026 names Direct Energie; TOTAL's 2018 list gives Marcinelle Energie at 100%",
++     "holder_owned_by": [
++      {
++       "party": "TotalEnergies",
++       "share_pct": 100,
++       "group": "TotalEnergies",
++       "as_of": "2018 (inferred for today)"
++      }
++     ]
++    }
++   ],
++   "economic_shares_pct": {
++    "TotalEnergies": 100.0
++   }
++  },
++  {
++   "match": "WILMARSDONK TOTAL",
++   "unit": "WILMARSDONK TOTAL GT1 / GT2 / GT3",
++   "operator": "TotalEnergies",
++   "group": "TotalEnergies",
++   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++   "owner": "TOTAL (as listed in the decree)",
++   "parent": "TotalEnergies",
++   "technology": "CHP",
++   "fuel": "gas",
++   "capacity_mw": 129,
++   "status": "operating",
++   "confidence": "decree",
++   "sources": [
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: WILMARSDONK TOTAL GT1-GT3, owner TOTAL, CHP, 43 MW each",
++     "date": "2026-09-30"
++    }
++   ]
++  },
++  {
++   "match": "T-POWER",
++   "also_match": [
++    "T POWER",
++    "TPOWER"
++   ],
++   "unit": "T-POWER",
++   "operator": "T-Power NV",
++   "group": "Tessenderlo Group",
++   "url": "https://www.tessenderlo.com/our-business/t-power",
++   "owner": "T-Power NV",
++   "parent": "Tessenderlo Group (100% since October 2018)",
++   "technology": "CCGT",
++   "fuel": "gas",
++   "capacity_mw": 425,
++   "status": "operating",
++   "offtaker": "RWE (15-year gas-to-electricity tolling agreement)",
++   "confidence": "decree+parent",
++   "sources": [
++    {
++     "url": "https://www.tessenderlo.com/our-business/t-power",
++     "what": "Tessenderlo Group: owns 100% of T-Power since Oct 2018; 425 MW CCGT in Tessenderlo; tolling agreement with RWE",
++     "date": "2026-12-10"
++    },
++    {
++     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
++     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
++     "what": "annex 1.4: T-POWER, owner T-Power, CCGT, 425 MW",
++     "date": "2026-09-30"
++    }
++   ],
++   "ownership": [
++    {
++     "holder": "T-Power NV",
++     "share_pct": 100,
++     "group": null,
++     "holder_owned_by": [
++      {
++       "party": "Tessenderlo Group",
++       "share_pct": 100,
++       "group": "Tessenderlo Group"
++      }
++     ]
++    }
++   ],
++   "economic_shares_pct": {
++    "Tessenderlo Group": 100.0
++   }
++  },
++  {
++   "match": "RENTEL",
++   "unit": "Rentel offshore wind farm (42 turbines)",
++   "operator": "Otary (development and daily management)",
++   "group": "Otary",
++   "url": "https://www.otary.be/en/projects/rentel",
++   "owner": "Rentel NV, a consortium of eight Belgian shareholders including DEME, Otary Offshore Energy and Elicio",
++   "parent": null,
++   "technology": "offshore wind",
++   "fuel": "wind",
++   "capacity_mw": 309,
++   "status": "operating",
++   "confidence": "operator+partner",
++   "sources": [
++    {
++     "url": "https://www.otary.be/en/projects/rentel",
++     "what": "Otary developed Rentel and 'now takes care of its daily management'; fully operational since late 2018",
++     "date": "2026-12-10"
++    },
++    {
++     "url": "https://www.deme-group.com/projects/rentel-offshore-wind-farm",
++     "what": "DEME: Rentel, 309 MW, developed by Rentel NV, a consortium of eight Belgian shareholders including DEME, Otary Offshore Energy and Elicio (project 2016-2018)",
++     "date": "project page"
++    }
++   ],
++   "flags": [
++    "shareholder list is from the 2016-2018 project description: all eight holders and their shares are not stated, and later changes are not checked",
++    "not in the decree (renewables are not modelled per unit); Elia's outage name not checked"
++   ],
++   "ownership": [
++    {
++     "holder": "Rentel NV",
++     "share_pct": 100,
++     "group": null,
++     "holder_owned_by": [
++      {
++       "party": "DEME Group"
++      },
++      {
++       "party": "Otary Offshore Energy",
++       "group": "Otary"
++      },
++      {
++       "party": "Elicio NV"
++      },
++      {
++       "party": "five other Belgian shareholders (not named)"
++      }
++     ]
++    }
++   ]
++  },
++  {
++   "match": "ESTOR-LUX",
++   "also_match": [
++    "ESTOR LUX",
++    "ESTORLUX"
++   ],
++   "unit": "EStor-Lux battery park, Bastogne (10 MW / 20 MWh)",
++   "operator": "EStor-Lux / BSTOR (operation vehicle); Centrica named as optimiser in 2020",
++   "group": "EStor-Lux",
++   "url": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
++   "owner": "EStor-Lux project: BSTOR 75% (March 2024); remaining 25% not named",
++   "parent": null,
++   "technology": "battery",
++   "fuel": "storage",
++   "capacity_mw": 10,
++   "status": "operating",
++   "confidence": "owner(2024)",
++   "sources": [
++    {
++     "url": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
++     "what": "BSTOR owns 75% of the ESTOR-LUX project in Bastogne (10 MW / 20 MWh); BSTOR is 40% Ackermans & van Haaren, 40% Wallonie Entreprendre, 20% BEWATT",
++     "date": "2024-03-15"
++    },
++    {
++     "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/",
++     "what": "HISTORICAL: 2020 shareholders and Centrica role",
++     "date": "2020"
++    },
++    {
++     "url": "https://www.socofe.be/participations/estor-lux/historique/",
++     "what": "Socofe ownership history: NOT READ (TLS certificate failed verification, not bypassed)",
++     "date": null
++    }
++   ],
++   "flags": [
++    "the remaining 25% holder is not named in the 2024 source",
++    "ownership is as of March 2024; Centrica's current role is not verified (2020 only)"
++   ],
++   "ownership": [
++    {
++     "holder": "BSTOR",
++     "share_pct": 75,
++     "group": null,
++     "as_of": "2024-03-15",
++     "holder_owned_by": [
++      {
++       "party": "Ackermans & van Haaren",
++       "share_pct": 40
++      },
++      {
++       "party": "Wallonie Entreprendre",
++       "share_pct": 40
++      },
++      {
++       "party": "BEWATT",
++       "share_pct": 20
++      }
++     ]
++    },
++    {
++     "holder": "not named",
++     "share_pct": 25,
++     "group": null
++    }
++   ],
++   "history": [
++    {
++     "date": "2020",
++     "fact": "joint venture of Rent-a-Port, Idelux, Socofe and SRIW; Centrica Business Solutions to operate and optimise",
++     "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/"
++    }
++   ],
++   "economic_shares_pct": {
++    "Ackermans & van Haaren": 30.0,
++    "Wallonie Entreprendre": 30.0,
++    "BEWATT": 15.0,
++    "not named": 25
++   }
++  }
++ ],
++ "unresolved": [
++  {
++   "item": "Live outage names",
++   "note": "Not checked against Elia ods202 or ENTSO-E A80 on 2026-12-10: the ENTSO-E token answered 401 and Elia's robots.txt disallows /api/ for this collector. Re-check when Grid Intel's ENTSO-E token works."
++  },
++  {
++   "item": "Nuclear ownership",
++   "note": "Possible Belgian State takeover of ENGIE's nuclear activities; Heads of Terms due 12 Dec 2026. Re-check DOEL 4 / TIHANGE 3 after that date."
++  },
++  {
++   "item": "Platte Taille 1-4 (pumped storage, 144 MW)",
++   "note": "In the decree's storage table without an owner; no operator source fetched. Left out."
++  },
++  {
++   "item": "Short name 'SERAING'",
++   "note": "The old catch-all row 'SERAING' -> Luminus was removed: other assets in Seraing could match it. Luminus' units match on their decree names (EDF LUMINUS SERAING ...)."
++  },
++  {
++   "item": "Other decree owners",
++   "note": "Units of owners that are not tracked companies (Indaver, INEOS, Inovyn, Borealis, ExxonMobil, Stora, ...) are not listed."
++  },
++  {
++   "item": "Marcinelle current owner",
++   "note": "2018 TOTAL subsidiary list + 2026 decree (Direct Energie); no 2026 TotalEnergies source readable (403)."
++  },
++  {
++   "item": "EStor-Lux remaining 25%",
++   "note": "BSTOR holds 75% (March 2024); the other holder is not named."
++  },
++  {
++   "item": "Rentel shareholders",
++   "note": "Rentel NV: eight Belgian shareholders incl. DEME, Otary Offshore Energy, Elicio (2016-2018 project page); full list and shares not stated."
++  },
++  {
++   "item": "Doel 2 closure",
++   "note": "Revised deactivation 30 Nov 2025 per EU 2025/2370; the closure itself is not in a fetched source."
++  }
++ ],
++ "sources_round_2": {
++  "eu_2025_2370": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
++  "eu_2025_477": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
++  "total_2018": "https://www.sec.gov/Archives/edgar/data/879764/000163462119000019/ex151.htm",
++  "bstor_2024": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
++  "deme_rentel": "https://www.deme-group.com/projects/rentel-offshore-wind-farm",
++  "not_read": {
++   "news.belgium.be": "HTTP 403",
++   "totalenergies.com": "HTTP 403",
++   "eur-lex.europa.eu": "bot challenge (HTTP 202, empty); read through CELLAR instead",
++   "socofe.be": "TLS certificate failed"
++  }
++ }
++}
+\ No newline at end of file
+diff --git a/agent/agent/selftest_asset_owners.py b/agent/agent/selftest_asset_owners.py
+new file mode 100644
+index 0000000..68d2479
+--- /dev/null
++++ b/agent/agent/selftest_asset_owners.py
+@@ -0,0 +1,215 @@
++"""Selftest for the reference list common/asset_owners.json and its matching in briefs.py. No network, no database.
++
++  docker compose run --rm --no-deps --entrypoint python agent -m agent.selftest_asset_owners
++
++Checks: (1) the file keeps the shape older readers use (groups{names,url}, units[{match, operator, group, url}]) and
++every row names its sources; (2) the decree's own unit names (Elia style) land on the right company, also without
++accents or with other spacing; (3) near-miss names and common words do NOT match (false attributions found on
++2026-12-10: 'total capacity' -> TotalEnergies, 'EDF' nuclear -> Luminus, 'SERAING ...' -> Luminus).
++"""
++from __future__ import annotations
++
++from . import briefs as b
++
++passed = failed = 0
++
++
++def check(ok: bool, what: str, got=None) -> None:
++    global passed, failed
++    passed, failed = passed + ok, failed + (not ok)
++    print(f"{'PASS' if ok else 'FAIL'}  {what}" + ("" if ok else f"   got: {got!r}"))
++
++
++def unit(name: str):
++    u = b.unit_of(name)
++    return (u["match"], u["group"]) if u else None
++
++
++def run() -> int:
++    o = b.owners()
++    units, groups = o["units"], o["groups"]
++
++    # 1. shape and sources (compatibility with existing readers)
++    check(all({"match", "operator", "group", "url"} <= u.keys() for u in units), "every unit has match, operator, group, url")
++    check(all(u["url"].startswith("https://") for u in units), "every unit url is https")
++    check(all(isinstance(g.get("names"), list) and g.get("url", "").startswith("https://") for g in groups.values()),
++          "every group has names[] and an https url")
++    check(all(u["group"] in groups for u in units), "every unit's group is a known group",
++          [u["group"] for u in units if u["group"] not in groups])
++    check(all(set(b.unit_groups(u)) <= groups.keys() for u in units), "every joint-venture partner is a known group")
++    check(all(u.get("sources") and all(s["url"].startswith("https://") for s in u["sources"]) for u in units),
++          "every unit lists its sources")
++    check("wikipedia" not in str(o).lower(), "no Wikipedia references left")
++    check(all(u.get("flags") for u in units if u.get("status") in ("closed", "unresolved")),
++          "closed or unresolved units carry a flag saying so")
++    matches = [b._norm_asset(m) for u in units for m in [u["match"], *u.get("also_match", [])]]
++    check(len(matches) == len(set(matches)), "no match string is used twice",
++          sorted({m for m in matches if matches.count(m) > 1}))
++
++    # 2. decree names (annex 1.4/1.6/1.7, Elia's own spelling) -> company
++    expect = {
++        "DOEL 4": ("DOEL 4", "ENGIE"), "TIHANGE 3": ("TIHANGE 3", "ENGIE"),
++        "TIHANGE 1N": ("TIHANGE 1", "ENGIE"), "TIHANGE 1S": ("TIHANGE 1", "ENGIE"),
++        "DOEL 1": ("DOEL 1", "ENGIE"), "TIHANGE 2": ("TIHANGE 2", "ENGIE"), "DOEL 9": ("DOEL", "ENGIE"),
++        "Coo 1-6": ("COO", "ENGIE"), "COO-TROIS-PONTS 3": ("COO", "ENGIE"),
++        "AMERCOEUR 1 GT": ("AMERCOEUR", "ENGIE"), "DROGENBOS ST": ("DROGENBOS", "ENGIE"),
++        "HERDERSBRUG GT2": ("HERDERSBRUG", "ENGIE"), "SAINT-GHISLAIN STEG": ("SAINT-GHISLAIN", "ENGIE"),
++        "ST GHISLAIN STEG": ("SAINT-GHISLAIN", "ENGIE"),
++        "KNIPPEGROEN STEG": ("KNIPPEGROEN", "ENGIE"), "ZELZATE 2 KNIPPEGROEN": ("KNIPPEGROEN", "ENGIE"),
++        "ZELZATE TJ": ("ZELZATE TJ", "ENGIE"), "VILVOORDE GT": ("VILVOORDE GT", "ENGIE"),
++        "RODENHUIZE 4": ("RODENHUIZE", "ENGIE"),
++        "Flémalle NEW": ("FLÉMALLE", "ENGIE"), "FLEMALLE NEW": ("FLÉMALLE", "ENGIE"), "FLÉMALLE  NEW": ("FLÉMALLE", "ENGIE"),
++        "flemalle new": ("FLÉMALLE", "ENGIE"),
++        "ZANDVLIET POWER": ("ZANDVLIET POWER", "ENGIE"),
++        "RINGVAART STEG": ("RINGVAART", "Luminus"), "EDF LUMINUS SERAING NEW": ("EDF LUMINUS SERAING", "Luminus"),
++        "EDF LUMINUS SERAING TG1": ("EDF LUMINUS SERAING", "Luminus"), "ANGLEUR TG 41": ("ANGLEUR", "Luminus"),
++        "HAM 31": ("HAM 31", "Luminus"), "HAM Gent-GT": ("HAM GENT", "Luminus"), "IZEGEM": ("IZEGEM", "Luminus"),
++        "MARCINELLE ENERGIE TGV": ("MARCINELLE ENERGIE", "TotalEnergies"),
++        "WILMARSDONK TOTAL GT2": ("WILMARSDONK TOTAL", "TotalEnergies"),
++        "T-POWER": ("T-POWER", "Tessenderlo Group"), "T POWER": ("T-POWER", "Tessenderlo Group"),
++        "RENTEL": ("RENTEL", "Otary"), "EStor-Lux": ("ESTOR-LUX", "EStor-Lux"),
++    }
++    for name, want in expect.items():
++        got = unit(name)
++        check(got == want, f"{name!r} -> {want[1]} ({want[0]})", got)
++
++    # 3. no false attribution
++    for name in ["COOLING WATER PUMP", "HAMME WINDPARK", "HAM-SUR-HEURE", "SERAING STEEL WORKS", "DOELSTRA",
++                 "TIHANGEWEG SUBSTATION", "TESSENDERLO CHEMIE", "INESCO GT1", "SCHELDELAAN EXXONMOBIL", "BEVEREN SLECO",
++                 "BOREALIS KALLO COGEN GT-ST", "ANGLEURX", "RENTELSTRAAT", "", None]:
++        check(b.unit_of(name) is None, f"{name!r} matches nothing", unit(name or ""))
++    for name, want in [("DOEL4", ("DOEL 4", "ENGIE")), ("TIHANGE3", ("TIHANGE 3", "ENGIE")), ("HAM31", ("HAM 31", "Luminus")),
++                       ("TIHANGE1N", ("TIHANGE 1", "ENGIE")), ("EDF LUMINUS SERAING TG1", ("EDF LUMINUS SERAING", "Luminus"))]:
++        check(unit(name) == want, f"no space between name and number: {name!r} -> {want[0]}", unit(name))
++    # the longest match wins
++    check(unit("DOEL 4") == ("DOEL 4", "ENGIE") and unit("DOEL 3") == ("DOEL 3", "ENGIE") and unit("DOEL 7") == ("DOEL", "ENGIE"),
++          "'DOEL 4' and 'DOEL 3' take their own rows; an unknown 'DOEL 7' falls to the catch-all")
++    check(b.unit_of("DOEL 7")["owner"] is None, "the catch-all claims no owner (the units' owners differ)")
++    check(all(b.unit_of(n)["status"] == "closed" for n in ("DOEL 1", "DOEL 2", "DOEL 3", "TIHANGE 1", "TIHANGE 2")),
++          "Doel 1-3, Tihange 1-2 are closed")
++
++    # nuclear: direct ownership, indirect (economic) ownership and operation are three different things (EU 2025/2370)
++    import datetime as dt
++    for n in ("DOEL 4", "TIHANGE 3"):
++        u = b.unit_of(n)
++        check("Electrabel" in u["operator"] and "operational_responsibility" in u, f"{n}: operated by Electrabel")
++        sh = {o["holder"]: o["share_pct"] for o in u["ownership"]}
++        check(sh == {"BE-NUC": 89.807, "Luminus": 10.193}, f"{n}: direct holders BE-NUC 89.807%, Luminus 10.193%", sh)
++        check(u["ownership"][0]["group"] is None, f"{n}: BE-NUC is a joint venture, not an ENGIE company (group None)")
++        jv = {p["party"]: p["share_pct"] for p in u["ownership"][0]["holder_owned_by"]}
++        check(jv == {"Electrabel (ENGIE)": 50, "Belgian State": 50}, f"{n}: BE-NUC is 50% Electrabel, 50% Belgian State", jv)
++        e = b.ownership_of(u, "ENGIE")
++        check(e == {"direct_pct": 0, "indirect_pct": 44.9035, "economic_pct": 44.9035, "via": ["BE-NUC"]},
++              f"{n}: ENGIE has NO direct stake and 44.9035% indirect via BE-NUC (not 89.807%)", e)
++        l = b.ownership_of(u, "Luminus")
++        check(l == {"direct_pct": 10.193, "indirect_pct": 0, "economic_pct": 10.193, "via": []}, f"{n}: Luminus 10.193% direct", l)
++        check(u["economic_shares_pct"] == {"Electrabel (ENGIE)": 44.9035, "Belgian State": 44.9035, "Luminus": 10.193},
++              f"{n}: stored look-through shares: ENGIE 44.9035, State 44.9035, Luminus 10.193", u["economic_shares_pct"])
++        check(b.unit_groups(u) == ["ENGIE", "Luminus"], f"{n}: counts for ENGIE and Luminus", b.unit_groups(u))
++        check(any("PENDING" in f for f in u["flags"]), f"{n}: flags the pending State takeover talks")
++        check(not any("89.807" in f and "ENGIE" in f and "indirect" not in f for f in u["flags"]), f"{n}: no flag gives ENGIE 89.807%")
++        line = b.unit_reference(n, u, "ENGIE", "nuclear", True, dt.date(2026, 12, 10))
++        check("operated by Electrabel" in line and "no direct stake" in line and "44.9035% indirect through BE-NUC" in line
++              and "ENGIE holds 89.807" not in line, f"{n}: the ENGIE brief line separates operation, direct and indirect", line)
++    t1 = b.unit_of("TIHANGE 1")
++    check(b.unit_groups(t1) == ["ENGIE"] and b.ownership_of(t1, "Luminus") is None,
++          "Tihange 1: EDF Belgium's 50% is direct, so NOT a Luminus unit", b.unit_groups(t1))
++    check(b.ownership_of(t1, "ENGIE")["direct_pct"] == 50, "Tihange 1: ENGIE (Electrabel) 50% direct")
++    d3 = b.ownership_of(b.unit_of("DOEL 3"), "ENGIE")
++    check(d3["direct_pct"] == 89.807 and d3["indirect_pct"] == 0, "Doel 3 (before BE-NUC): Electrabel 89.807% direct", d3)
++
++    # the other jointly owned / project-company units
++    z = b.unit_of("ZANDVLIET POWER")
++    for g in ("ENGIE", "BASF Antwerpen"):
++        st = b.ownership_of(z, g)
++        check(st == {"direct_pct": 0, "indirect_pct": 50.0, "economic_pct": 50.0, "via": ["Zandvliet Power NV"]},
++              f"Zandvliet Power: {g} 50% indirect via Zandvliet Power NV, no direct stake", st)
++    check("Electrabel" in z["operator"], "Zandvliet Power: operated by Electrabel (operation is not ownership)")
++    r = b.ownership_of(b.unit_of("RENTEL"), "Otary")
++    check(r is not None and r["economic_pct"] is None and r["direct_pct"] == 0 and r["via"] == ["Rentel NV"],
++          "Rentel: Otary's stake is indirect via Rentel NV and its size is NOT stated (economic None)", r)
++    check("unstated indirect share" in b.unit_reference("RENTEL", b.unit_of("RENTEL"), "Otary", "wind", True, dt.date(2026, 12, 10)),
++          "Rentel: the brief says the share is unstated, it does not invent one")
++    m = b.unit_of("MARCINELLE ENERGIE (CARSID)")
++    check(b.ownership_of(m, "TotalEnergies")["direct_pct"] == 0 and "[as of 2018" in
++          b.unit_reference("X", m, "TotalEnergies", "gas", True, dt.date(2026, 12, 10)),
++          "Marcinelle: TotalEnergies indirect via the project company, labelled as 2018 (inferred)")
++    check(b.ownership_of(b.unit_of("T-POWER"), "Tessenderlo Group")["indirect_pct"] == 100, "T-Power: Tessenderlo 100% via T-Power NV")
++    es = b.ownership_of(b.unit_of("ESTOR-LUX"), "EStor-Lux")
++    check(es is None, "EStor-Lux: the project company is the operator; no ownership share is claimed for it", es)
++
++    # no double counting, for every unit with ownership
++    for u in units:
++        own = u.get("ownership") or []
++        if not own:
++            check(len(b.unit_groups(u)) == 1, f"{u['match']}: a unit without stated ownership belongs to one company only")
++            continue
++        total = sum(o.get("share_pct") or 0 for o in own)
++        check(total <= 100.0005, f"{u['match']}: direct holders total {total}% (<= 100%)")
++        for o in own:
++            subs = o.get("holder_owned_by") or []
++            st = sum(p.get("share_pct") or 0 for p in subs)
++            check(st <= 100.0005, f"{u['match']}: shareholders of {o['holder']} total {st}% (<= 100%)")
++            check(not (o.get("group") and subs), f"{u['match']}: {o['holder']} is either a tracked company or a vehicle with shareholders, not both")
++        tracked = {o["group"] for o in own if o.get("group")} | {p["group"] for o in own for p in o.get("holder_owned_by") or [] if p.get("group")}
++        check(tracked <= set(b.unit_groups(u)), f"{u['match']}: every tracked (co-)owner is in its groups", (tracked, b.unit_groups(u)))
++        eco = [b.ownership_of(u, g) for g in b.unit_groups(u)]
++        known = [x["economic_pct"] for x in eco if x and x["economic_pct"] is not None]
++        check(sum(known) <= 100.0005, f"{u['match']}: tracked companies' economic shares total {sum(known)}% (<= 100%)")
++        if u.get("economic_shares_pct"):
++            check(abs(sum(u["economic_shares_pct"].values()) - total) < 0.001, f"{u['match']}: look-through shares add up to the direct holdings")
++            for g in b.unit_groups(u):
++                st = b.ownership_of(u, g)
++                party = next((p for p in u["economic_shares_pct"] if g in p), None)
++                if st and st["economic_pct"] is not None and party:
++                    check(abs(u["economic_shares_pct"][party] - st["economic_pct"]) < 0.001,
++                          f"{u['match']}: stored share for {g} matches the code ({st['economic_pct']}%)")
++        if u.get("capacity_mw"):
++            mw = sum(u["capacity_mw"] * x / 100 for x in known)
++            check(mw <= u["capacity_mw"] + 0.01, f"{u['match']}: capacity attributed to tracked companies {mw:.1f} <= {u['capacity_mw']} MW")
++    d4 = b.unit_of("DOEL 4")
++    check(abs(d4["capacity_mw"] * b.ownership_of(d4, "ENGIE")["economic_pct"] / 100 - 1026 * 0.449035) < 0.01,
++          "Doel 4: ENGIE's economic capacity is 44.9035% of 1026 MW (~460.7 MW), not 89.807%")
++
++    # Luminus' parent (EU 2025/477) and Marcinelle (2018 evidence, labelled)
++    check(all("EDF Belgium 68.63%" in (u.get("parent") or "") for u in units if u["group"] == "Luminus"),
++          "Luminus units name EDF Belgium 68.63% as parent")
++    m = b.unit_of("MARCINELLE ENERGIE TGV")
++    check("2018" in m["parent"] and any("inferred" in f for f in m["flags"]), "Marcinelle: TotalEnergies link labelled as 2018 evidence")
++
++    # real Elia names, from the local fixture (no network): production units match, grid elements do not
++    import json, pathlib
++    fx = pathlib.Path(__file__).resolve().parents[1] / "collector" / "fixtures" / "elia_outages_sample.json"
++    if fx.exists():
++        raw = json.loads(fx.read_text(encoding="utf-8"))
++        prod = {r["productionunitname"] for r in raw.get("ods202", [])}
++        grid = {r.get("assetname") or r.get("assetlocation") for r in raw.get("ods203", [])}
++        for n in sorted(prod):
++            check(unit(n) == ("MARCINELLE ENERGIE", "TotalEnergies"), f"real Elia name {n!r} -> TotalEnergies", unit(n))
++        for n in sorted(grid):
++            check(b.unit_of(n) is None, f"real Elia grid element {n!r} matches no plant", unit(n))
++    else:
++        print("SKIP  real Elia names (collector fixture not mounted in this container)")
++
++    # joint venture counts for both partners
++    z = b.unit_of("ZANDVLIET POWER")
++    check(b.unit_groups(z) == ["ENGIE", "BASF Antwerpen"], "Zandvliet Power belongs to ENGIE and BASF Antwerpen", b.unit_groups(z))
++    check(b.unit_groups(b.unit_of("RINGVAART STEG")) == ["Luminus"], "a normal unit has its one group")
++
++    # 4. company names in questions (no database): common words and other companies do not match
++    for q, want in [("What is the total capacity offered in aFRR today?", None),
++                    ("Total imbalance volume yesterday?", None),
++                    ("How did EDF French nuclear availability move prices?", None),
++                    ("Prepare my meeting with Electrabel", "ENGIE"), ("Meeting with EDF Luminus on Monday", "Luminus"),
++                    ("What did TotalEnergies say about Marcinelle?", "TotalEnergies"),
++                    ("Is T-Power running?", "Tessenderlo Group"), ("Brief me on Otary", "Otary"),
++                    ("What does Zandvliet Power do?", None)]:
++        got = b.company_in(q)
++        check(got == want, f"company_in({q!r}) -> {want}", got)
++
++    print(f"{passed}/{passed + failed} passed")
++    return 0 if not failed else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(run())
+diff --git a/common/market_party_sources.json b/common/market_party_sources.json
+new file mode 100644
+index 0000000..0d44b35
+--- /dev/null
++++ b/common/market_party_sources.json
+@@ -0,0 +1,131 @@
++{
++  "about": "Official sources of the 15 tracked market parties (scripts/add_market_parties.sql), for the Key Account / Stakeholder Manager persona. Import through the normal proposal workflow: `docker compose run --rm collector company import /app/common/market_party_sources.json --as <you> --dry-run`, then again without --dry-run. Every source lands PROPOSED and needs approval by someone else (four-eyes). 'relation' says who is speaking, relative to the tracked company: own = the tracked company itself, subsidiary = its Belgian or operating subsidiary, parent = the group it belongs to. 'page_url' is the page a person gave when the collector reads that page's feed or sitemap instead. Checked 2026-12-10 by andraz (robots.txt, domain fence, live preview).",
++  "version": 2,
++  "checked_on": "2026-12-10",
++  "checked_by": "andraz",
++  "defaults": {"collect_group": "companies", "schedule": "daily", "max_items": 20, "min_interval_s": 1.5},
++  "sources": [
++    {"company": "ENGIE", "kind": "press", "relation": "subsidiary", "publisher": "ENGIE Belgium",
++     "name": "ENGIE: press releases (ENGIE Belgium press room)", "type": "rss",
++     "start_url": "https://corporate.press.engie.be/feed", "page_url": "https://corporate.engie.be/en/press/",
++     "config": {"kind": "news"},
++     "note": "ENGIE Belgium's press room; corporate.engie.be/en/press advertises this feed. Belgian subsidiary of the ENGIE group, not group-level (Paris) statements."},
++    {"company": "ENGIE", "kind": "press", "relation": "subsidiary", "publisher": "ENGIE Electrabel",
++     "name": "ENGIE: nuclear news (ENGIE Electrabel)", "type": "sitemap",
++     "start_url": "https://nuclear.engie-electrabel.be/en/press",
++     "config": {"sitemap_urls": ["https://nuclear.engie-electrabel.be/sitemap.xml"], "url_pattern": "/nl/(pers|nieuws)/[a-z0-9-]+$", "kind": "news"},
++     "note": "Electrabel (ENGIE subsidiary) on Doel and Tihange. The press page lists no articles in its HTML (built in the browser), so the site's sitemap is read instead. The sitemap has no English articles, only Dutch and French copies of the same items, so the Dutch press and news pages are read."},
++    {"company": "ENGIE", "kind": "positions", "relation": "subsidiary", "publisher": "ENGIE Belgium",
++     "name": "ENGIE: our ambition (ENGIE Belgium)", "type": "custom", "schedule": "weekly",
++     "start_url": "https://corporate.engie.be/en/our-ambition",
++     "config": {"adapter": "document_list", "kind": "position", "documents": [
++       {"url": "https://corporate.engie.be/en/our-ambition", "title": "ENGIE Belgium: Our ambition, carbon neutrality by 2045", "kind": "position"}]},
++     "note": "Strategy page of ENGIE Belgium."},
++    {"company": "Luminus", "kind": "press", "relation": "own", "publisher": "Luminus",
++     "name": "Luminus: press releases", "type": "rss",
++     "start_url": "https://press.luminus.be/feed", "page_url": "https://press.luminus.be/",
++     "config": {"kind": "news", "title_selector": "h1.prezly-slate-heading"},
++     "note": "Luminus press room (EDF group); the page advertises this feed."},
++    {"company": "TotalEnergies", "kind": "news", "relation": "subsidiary", "publisher": "TotalEnergies Belgium",
++     "name": "TotalEnergies: news (TotalEnergies Belgium)", "type": "page_listing",
++     "start_url": "https://corporate.totalenergies.be/nl/nieuws",
++     "config": {"item_selector": "div.views-row", "link_selector": "a[href*='nieuws/']", "title_selector": "h2", "date_selector": "time", "kind": "news"},
++     "note": "Belgian subsidiary of TotalEnergies SE; not group-level statements."},
++    {"company": "Eneco Belgium", "kind": "press", "relation": "own", "publisher": "Eneco Belgium",
++     "name": "Eneco Belgium: press releases", "type": "rss",
++     "start_url": "https://news.eneco.be/feed", "page_url": "https://news.eneco.be/",
++     "config": {"kind": "news", "title_selector": "h1.prezly-slate-heading"},
++     "note": "Eneco Belgium press room; the page advertises this feed."},
++    {"company": "Fluvius", "kind": "press", "relation": "own", "publisher": "Fluvius",
++     "name": "Fluvius: press releases", "type": "rss",
++     "start_url": "https://pers.fluvius.be/feed", "page_url": "https://pers.fluvius.be/",
++     "config": {"kind": "news", "title_selector": "h1.prezly-slate-heading"},
++     "note": "Fluvius press room; the page advertises this feed."},
++    {"company": "Fluvius", "kind": "positions", "relation": "own", "publisher": "Fluvius",
++     "name": "Fluvius: memorandum 2024", "type": "custom", "schedule": "weekly",
++     "start_url": "https://over.fluvius.be/nl/over-ons/memorandum-2024",
++     "config": {"adapter": "document_list", "kind": "position", "documents": [
++       {"url": "https://over.fluvius.be/nl/over-ons/memorandum-2024", "title": "Fluvius: Memorandum 2024", "published_at": "2024-01-01", "kind": "position"}]},
++     "note": "Policy memorandum for the 2024 elections. published_at is the year only (the page gives no exact date)."},
++    {"company": "ORES", "kind": "press", "relation": "own", "publisher": "ORES",
++     "name": "ORES: news and press", "type": "page_listing",
++     "start_url": "https://www.ores.be/news-et-presse/",
++     "config": {"item_selector": "div.ncard--news", "link_selector": "a[href*='/news-et-presse/']", "title_selector": "h3.ncard__title", "kind": "news"},
++     "note": "ORES news and press page (French).",
++     "blocked_by": "review/collector-charset: www.ores.be sends text/html without a charset, so the current collector stores garbled accents. With the patch the preview passes (checked 2026-12-10); until it is merged the importer rejects this entry and writes nothing."},
++    {"company": "Sibelga", "kind": "news", "relation": "own", "publisher": "Sibelga",
++     "name": "Sibelga: news", "type": "rss",
++     "start_url": "https://www.sibelga.be/nl/rss/news", "page_url": "https://www.sibelga.be/nl/nieuws",
++     "config": {"kind": "news"},
++     "note": "Sibelga news feed (Dutch), on the page's own host www.sibelga.be. The page advertises https://sibelga.be/nl/rss/news, which is outside the www host fence."},
++    {"company": "Sibelga", "kind": "positions", "relation": "own", "publisher": "Sibelga",
++     "name": "Sibelga: memorandum 2024", "type": "custom", "schedule": "weekly",
++     "start_url": "https://www.sibelga.be/fr/nouvelles/2024/02/explorez-notre-memorandum-",
++     "config": {"adapter": "document_list", "kind": "position", "documents": [
++       {"url": "https://www.sibelga.be/fr/nouvelles/2024/02/explorez-notre-memorandum-", "title": "Sibelga: Explorez notre mémorandum", "published_at": "2024-02-23", "kind": "position"}]},
++     "note": "Article presenting Sibelga's 2024 memorandum (French)."},
++    {"company": "Sibelga", "kind": "positions", "relation": "own", "publisher": "Sibelga",
++     "name": "Sibelga: electrification and investments", "type": "custom", "schedule": "weekly",
++     "start_url": "https://www.sibelga.be/en/about-sibelga/projects-challenges/electrification-and-investments-sibelga-looks-ahead",
++     "config": {"adapter": "document_list", "kind": "position", "documents": [
++       {"url": "https://www.sibelga.be/en/about-sibelga/projects-challenges/electrification-and-investments-sibelga-looks-ahead", "title": "Sibelga: Electrification and investments, Sibelga looks ahead", "kind": "position"}]},
++     "note": "Sibelga's outlook on electrification and grid investment (English)."},
++    {"company": "Next Kraftwerke", "kind": "news", "relation": "own", "publisher": "Next Kraftwerke",
++     "name": "Next Kraftwerke: news (group)", "type": "sitemap",
++     "start_url": "https://www.next-kraftwerke.com/news",
++     "config": {"sitemap_urls": ["https://www.next-kraftwerke.com/sitemap.xml"], "url_pattern": "^https://www\\.next-kraftwerke\\.com/news/[a-z][a-z0-9-]+$", "kind": "news"},
++     "note": "Group news of Next Kraftwerke GmbH (Germany, Shell group), the tracked company itself; covers all countries, not only Belgium. The news list is built in the browser, so the sitemap is read."},
++    {"company": "Next Kraftwerke", "kind": "news", "relation": "subsidiary", "publisher": "Next Kraftwerke Belgium",
++     "name": "Next Kraftwerke: news (Next Kraftwerke Belgium)", "type": "sitemap",
++     "start_url": "https://www.next-kraftwerke.be/news",
++     "config": {"sitemap_urls": ["https://www.next-kraftwerke.be/sitemap.xml"], "url_pattern": "/news/[a-z][a-z0-9-]+$", "kind": "news"},
++     "note": "Belgian subsidiary's own news. Few recent items; the news list is built in the browser, so the sitemap is read."},
++    {"company": "Yuso", "kind": "press", "relation": "own", "publisher": "Yuso",
++     "name": "Yuso: press releases", "type": "sitemap",
++     "start_url": "https://yuso.com/en/press-releases",
++     "config": {"sitemap_urls": ["https://yuso.com/en/sitemap.xml"], "url_pattern": "/en/press-releases/.", "max_age_days": 730, "kind": "news"},
++     "note": "English press releases; the list is built in the browser, so the sitemap is read. Few releases a year, so 2 years back."},
++    {"company": "Yuso", "kind": "positions", "relation": "own", "publisher": "Yuso",
++     "name": "Yuso: insights", "type": "sitemap", "schedule": "weekly",
++     "start_url": "https://yuso.com/en/discover",
++     "config": {"sitemap_urls": ["https://yuso.com/en/sitemap.xml"], "url_pattern": "/en/discover/.", "max_age_days": 730, "kind": "news"},
++     "note": "Yuso's insight articles (market views); the page is a list built in the browser, so the sitemap is read."},
++    {"company": "Scholt Energy", "kind": "news", "relation": "own", "publisher": "Scholt Energy",
++     "name": "Scholt Energy: latest news (Belgium)", "type": "rss",
++     "start_url": "https://scholt.com/nl-be/insights/laatste-nieuws/rss.xml", "page_url": "https://scholt.com/nl-be/insights/laatste-nieuws",
++     "config": {"kind": "news"},
++     "note": "Belgian (nl-be) edition of Scholt Energy's news; the page advertises this feed."},
++    {"company": "Parkwind", "kind": "news", "relation": "parent", "publisher": "JERA Nex bp",
++     "name": "Parkwind: news (JERA Nex bp, parent)", "type": "sitemap",
++     "start_url": "https://www.jnbp.com/news/",
++     "config": {"sitemap_urls": ["https://www.jnbp.com/post-sitemap.xml"], "url_pattern": "^https://www\\.jnbp\\.com/(?!ja/|cy/)[a-z0-9-]+/?$", "kind": "news"},
++     "note": "Parkwind is part of JERA Nex bp; this is the PARENT's news (worldwide, incl. UK projects), not Parkwind's own statements. parkwind.eu/news redirects here. Japanese (/ja/) and Welsh (/cy/) copies are left out."},
++    {"company": "Otary", "kind": "news", "relation": "own", "publisher": "Otary",
++     "name": "Otary: news", "type": "rss",
++     "start_url": "https://www.otary.be/en/news/rss", "page_url": "https://www.otary.be/en/news",
++     "config": {"kind": "news"},
++     "note": "Otary news feed (English); the page advertises it. Newest item on 2026-12-10 was from 2024-07: low activity."},
++    {"company": "ArcelorMittal Belgium", "kind": "news", "relation": "own", "publisher": "ArcelorMittal Belgium",
++     "name": "ArcelorMittal Belgium: news", "type": "sitemap",
++     "start_url": "https://belgium.arcelormittal.com/en/news-publications/news",
++     "config": {"sitemap_urls": ["https://belgium.arcelormittal.com/sitemap.xml"], "url_pattern": "/nieuws-publicaties/nieuws/[a-z0-9-]+$", "kind": "news"},
++     "note": "The English news list is built in the browser; the site's sitemap lists the news under the Dutch path (/nieuws-publicaties/nieuws/), so those are read."},
++    {"company": "BASF Antwerpen", "kind": "news", "relation": "own", "publisher": "BASF Antwerpen",
++     "name": "BASF Antwerpen: news", "type": "sitemap",
++     "start_url": "https://www.basf.com/be/nl/who-we-are/Group-Companies/BASF-Antwerpen/News",
++     "config": {"sitemap_urls": ["https://www.basf.com/dam/sitemaps/basf/www/be/nl.xml"], "url_pattern": "/BASF-Antwerpen/News/\\d{8}$", "url_date": {"regex": "/News/(\\d{8})$", "format": "%Y%m%d"}, "kind": "news"},
++     "note": "BASF Antwerpen's own site news, hosted on the website of its parent BASF SE (www.basf.com). The list is built in the browser, so the Belgian sitemap is read."}
++  ],
++  "not_registered": [
++    {"company": "Flexcity", "url": "https://www.flexcity.energy/en/newsroom", "kind": "press", "relation": "own",
++     "reason": "HTTP 403 for the page and the home page (checked 2026-12-10). The workflow does not work around 403/401."},
++    {"company": "Flexcity", "url": "https://www.flexcity.veolia.com/en/newsroom", "kind": "press", "relation": "own",
++     "reason": "HTTP 403 for the page, the home page, sitemap.xml and even robots.txt (checked 2026-12-10): the whole host refuses the collector. Flexcity's own newsroom on its parent's (Veolia) domain."},
++    {"company": "Flexcity", "url": "https://www.veolia.be/fr/medias/actualites/filiale-veolia-flexcity-enspired-sassocient-optimiser-stockage-denergie", "kind": "press", "relation": "parent",
++     "reason": "HTTP 403 for the article, the home page and sitemap.xml (checked 2026-12-10). Would be a PARENT statement (Veolia Belgium about its subsidiary Flexcity), not Flexcity's own words. Next step: ask Flexcity or Veolia for a feed or permission; do not fetch around the 403."},
++    {"company": "Parkwind", "url": "https://parkwind.eu/news", "kind": "news", "relation": "own",
++     "reason": "Redirects (301) to https://www.jnbp.com/news, outside the parkwind.eu fence; that page is already registered as Parkwind's parent (JERA Nex bp) news, so adding it would be a duplicate."},
++    {"company": "ORES", "url": "https://www.ores.be/qui-sommes-nous/historique-des-consultations-publiques", "kind": "consultation", "relation": "own",
++     "reason": "Two blockers. (1) Character set: fixed by review/collector-charset (with the patch the page reads cleanly, 570 chars). (2) The page is only a short intro; the substance is 5 adaptation plans (PDF) on media.umbraco.io, a third-party CMS host outside www.ores.be. Proposing them needs an approver's decision to allow that domain; the onboarding agent never widens the fence itself."}
++  ]
++}

@@ -1,25 +1,1597 @@
 {
-  "about": "Reference list: who operates the main Belgian generation units named in outage messages (REMIT / Elia ods202 carry no owner). Compiled 2026-12-10 from public pages (links per row); not collected or verified by the pipeline, so answers label it 'reference list', never a measured fact. Units whose operator no source confirmed (e.g. Flemalle CCGT, T-Power, Rentel, Estor-Lux) are left out on purpose. Match = case-insensitive start of the outage's asset name.",
-  "groups": {
-    "ENGIE": {"names": ["ENGIE", "Electrabel", "ENGIE Electrabel", "Engie Belgium"], "url": "https://en.wikipedia.org/wiki/Electrabel"},
-    "Luminus": {"names": ["Luminus", "EDF Luminus", "EDF"], "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
-    "TotalEnergies": {"names": ["TotalEnergies", "Total", "Direct Energie"], "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
+ "about": "Reference list: who owns and who operates the main Belgian generation and storage units named in outage messages (REMIT, ENTSO-E and Elia outage data carry no owner). Primary source: the ministerial decree of 30 September 2026 (Belgian Official Journal 13 Oct 2026, numac 2026007488), whose annex lists each thermal unit with its owner as used in the CRM reference scenario; nuclear, storage, wind and joint ventures are checked against the operators' or partners' own pages. Checked 2026-12-10, with nuclear ownership from Commission Decision (EU) 2025/2370 and Luminus' parent from Implementing Decision (EU) 2025/477. 'ownership' gives shares where a source states them; a unit owned by more than one tracked company lists all of them in 'groups' and counts once per company, never with its full capacity for each. 'ownership' holds DIRECT holders only; a joint venture or project company is a holder whose shareholders are in 'holder_owned_by', so a tracked company's share through it is INDIRECT; 'economic_shares_pct' is the look-through result (e.g. Doel 4: Electrabel (ENGIE) 44.9035 indirect via BE-NUC, Belgian State 44.9035, Luminus 10.193 direct). 'operator' / 'operational_responsibility' say who runs the unit, which is not ownership. Not collected or verified by the pipeline, so answers label it 'reference list', never a measured fact. 'operator' runs the unit; 'owner' is the legal owner (the decree's owner column, unless a newer operator or partner source says otherwise); 'joint_venture' lists the partners; 'flags' mark unresolved, pending or historical points. Matching: case-, accent- and spacing-insensitive start of the outage's asset name ('match' or 'also_match'), not followed by a letter; the longest match wins. The outage names were NOT checked against live Elia or ENTSO-E data on 2026-12-10 (ENTSO-E token refused, Elia's robots.txt disallows the API for this collector); the decree's unit names are Elia's own.",
+ "version": 3,
+ "checked_on": "2026-12-10",
+ "primary_source": {
+  "title": "Ministerieel besluit van 30 september 2026 tot vaststelling van het referentiescenario voor de T-4, T-2 en T-1 veiling in 2027",
+  "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+  "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+  "published": "2026-10-13",
+  "numac": "2026007488"
+ },
+ "groups": {
+  "ENGIE": {
+   "names": [
+    "ENGIE",
+    "Electrabel",
+    "ENGIE Electrabel",
+    "Engie Belgium"
+   ],
+   "url": "https://corporate.engie.be/en/our-ambition"
   },
-  "units": [
-    {"match": "DOEL", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Doel_Nuclear_Power_Station"},
-    {"match": "TIHANGE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Tihange_Nuclear_Power_Station"},
-    {"match": "COO ", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Coo-Trois-Ponts_Hydroelectric_Power_Station"},
-    {"match": "AMERCOEUR", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "DROGENBOS", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "HERDERSBRUG", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "SAINT-GHISLAIN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "ZELZATE 2 KNIPPEGROEN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "VILVOORDE GT", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "ZANDVLIET POWER", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "RODENHUIZE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "RINGVAART", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
-    {"match": "SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
-    {"match": "EDF LUMINUS SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
-    {"match": "MARCINELLE ENERGIE", "operator": "TotalEnergies (formerly Direct Energie)", "group": "TotalEnergies", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
-  ]
+  "Luminus": {
+   "names": [
+    "Luminus",
+    "EDF Luminus"
+   ],
+   "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025"
+  },
+  "TotalEnergies": {
+   "names": [
+    "TotalEnergies",
+    "Direct Energie",
+    "TotalEnergies Belgium"
+   ],
+   "url": "https://corporate.totalenergies.be/nl/nieuws"
+  },
+  "Tessenderlo Group": {
+   "names": [
+    "Tessenderlo Group",
+    "T-Power"
+   ],
+   "url": "https://www.tessenderlo.com/our-business/t-power"
+  },
+  "Otary": {
+   "names": [
+    "Otary",
+    "Rentel"
+   ],
+   "url": "https://www.otary.be/en/projects/rentel"
+  },
+  "BASF Antwerpen": {
+   "names": [
+    "BASF Antwerpen",
+    "BASF Antwerp"
+   ],
+   "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site"
+  },
+  "EStor-Lux": {
+   "names": [
+    "EStor-Lux",
+    "Estor Lux"
+   ],
+   "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/"
+  }
+ },
+ "units": [
+  {
+   "match": "DOEL 4",
+   "unit": "DOEL 4",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE",
+    "Luminus"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "BE-NUC 89.807% (a joint venture owned 50% by Electrabel and 50% by the Belgian State) and Luminus 10.193%",
+   "parent": "ENGIE (via Electrabel) and the Belgian State, through BE-NUC; Luminus (EDF group) directly",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 1026,
+   "status": "operating",
+   "operational_responsibility": "Electrabel is the licensed nuclear operator (nucleaire uitbater)",
+   "confidence": "EU decision+operator+decree",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "BE-NUC, owned 50% by Electrabel and 50% by the Belgian State, owns 89.807% of the LTO units Doel 4 and Tihange 3; the remaining 10.193% stays with Luminus; Electrabel remains the nuclear operator",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    },
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/nieuws/closing-van-de-overeenkomst-tussen-engie-en-de-belgische-overheid",
+     "what": "ENGIE Electrabel: Doel 4 and Tihange 3 go into a joint venture owned equally by the Belgian State and ENGIE",
+     "date": "2025-03-14"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4 lists DOEL 4 with owner 'Engie - Electrabel', 1026 MW; recitals name BE-NUC BV and Luminus in the remuneration agreement of 13 Dec 2023",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/pers/de-belgische-staat-en-engie-groep-zijn-overeengekomen-om-de-beoogde-datum-voor-de-afsluiting",
+     "what": "talks on a possible takeover of the nuclear activities by the Belgian State; Heads of Terms date moved to 12 Dec 2026",
+     "date": "2026-11-04"
+    }
+   ],
+   "flags": [
+    "PENDING: possible takeover of ENGIE's nuclear activities by the Belgian State (Heads of Terms due 12 Dec 2026); ownership may change",
+    "the decree's table lists 'Engie - Electrabel' as owner (the CRM capacity holder), not the legal owners above",
+    "ENGIE holds NO direct stake: its 44.9035% is indirect (50% of BE-NUC's 89.807%); the Belgian State holds the other 44.9035%; Luminus 10.193% directly; Electrabel operates"
+   ],
+   "ownership": [
+    {
+     "holder": "BE-NUC",
+     "share_pct": 89.807,
+     "group": null,
+     "holder_owned_by": [
+      {
+       "party": "Electrabel (ENGIE)",
+       "share_pct": 50,
+       "group": "ENGIE"
+      },
+      {
+       "party": "Belgian State",
+       "share_pct": 50,
+       "group": null
+      }
+     ]
+    },
+    {
+     "holder": "Luminus",
+     "share_pct": 10.193,
+     "group": "Luminus"
+    }
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 44.9035,
+    "Belgian State": 44.9035,
+    "Luminus": 10.193
+   }
+  },
+  {
+   "match": "TIHANGE 3",
+   "unit": "TIHANGE 3",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE",
+    "Luminus"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "BE-NUC 89.807% (a joint venture owned 50% by Electrabel and 50% by the Belgian State) and Luminus 10.193%",
+   "parent": "ENGIE (via Electrabel) and the Belgian State, through BE-NUC; Luminus (EDF group) directly",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 1030,
+   "status": "operating",
+   "operational_responsibility": "Electrabel is the licensed nuclear operator (nucleaire uitbater)",
+   "confidence": "EU decision+operator+decree",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "BE-NUC, owned 50% by Electrabel and 50% by the Belgian State, owns 89.807% of the LTO units Doel 4 and Tihange 3; the remaining 10.193% stays with Luminus; Electrabel remains the nuclear operator",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    },
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/nieuws/closing-van-de-overeenkomst-tussen-engie-en-de-belgische-overheid",
+     "what": "ENGIE Electrabel: Doel 4 and Tihange 3 go into a joint venture owned equally by the Belgian State and ENGIE",
+     "date": "2025-03-14"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4 lists TIHANGE 3 with owner 'Engie - Electrabel', 1030 MW",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/pers/de-belgische-staat-en-engie-groep-zijn-overeengekomen-om-de-beoogde-datum-voor-de-afsluiting",
+     "what": "possible State takeover of the nuclear activities; Heads of Terms date moved to 12 Dec 2026",
+     "date": "2026-11-04"
+    }
+   ],
+   "flags": [
+    "PENDING: possible takeover of ENGIE's nuclear activities by the Belgian State (Heads of Terms due 12 Dec 2026); ownership may change",
+    "the decree's table lists 'Engie - Electrabel' as owner (the CRM capacity holder), not the legal owners above",
+    "ENGIE holds NO direct stake: its 44.9035% is indirect (50% of BE-NUC's 89.807%); the Belgian State holds the other 44.9035%; Luminus 10.193% directly; Electrabel operates"
+   ],
+   "ownership": [
+    {
+     "holder": "BE-NUC",
+     "share_pct": 89.807,
+     "group": null,
+     "holder_owned_by": [
+      {
+       "party": "Electrabel (ENGIE)",
+       "share_pct": 50,
+       "group": "ENGIE"
+      },
+      {
+       "party": "Belgian State",
+       "share_pct": 50,
+       "group": null
+      }
+     ]
+    },
+    {
+     "holder": "Luminus",
+     "share_pct": 10.193,
+     "group": "Luminus"
+    }
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 44.9035,
+    "Belgian State": 44.9035,
+    "Luminus": 10.193
+   }
+  },
+  {
+   "match": "TIHANGE 1",
+   "also_match": [
+    "TIHANGE 1N",
+    "TIHANGE 1S"
+   ],
+   "unit": "TIHANGE 1 (TIHANGE 1N / 1S in the decree)",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE"
+   ],
+   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+   "owner": "Electrabel (ENGIE) 50%, EDF Belgium 50% (EU decision 2025/2370)",
+   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 962,
+   "status": "closed",
+   "operational_responsibility": "Electrabel (nuclear operator, now in the definitive shutdown phase)",
+   "confidence": "operator",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "Tihange 1: Electrabel 50%, EDF Belgium 50%; revised deactivation 30 Sep 2025",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    },
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+     "what": "Tihange 1, 50% ENGIE and 50% EDF Belgium, permanently disconnected on 30 Sep 2025",
+     "date": "2025-10-01"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.6 (delivery period 2031-2032) lists TIHANGE 1N and TIHANGE 1S; recitals: 'possible availability of Tihange 1' for 2031-2032",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "HISTORICAL: shut down on 30 Sep 2025; the decree keeps a possible availability for 2031-2032 (scenario, not a decision)",
+    "EDF Belgium is not Luminus; the 50% EDF share is not attributed to any tracked company",
+    "EDF Belgium's 50% is direct, not through Luminus: Tihange 1 is NOT a Luminus unit"
+   ],
+   "ownership": [
+    {
+     "holder": "Electrabel (ENGIE)",
+     "share_pct": 50,
+     "group": "ENGIE"
+    },
+    {
+     "holder": "EDF Belgium",
+     "share_pct": 50,
+     "group": null
+    }
+   ],
+   "history": [
+    {
+     "date": "1969",
+     "fact": "built for SEMO (Société belgo-française d'Énergie Nucléaire Mosane), owned equally by EDF and Electrabel",
+     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1"
+    }
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 50,
+    "EDF Belgium": 50
+   }
+  },
+  {
+   "match": "DOEL 1",
+   "unit": "DOEL 1",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "Electrabel (ENGIE) 100% (as of the 2025 decision)",
+   "ownership": [
+    {
+     "holder": "Electrabel (ENGIE)",
+     "share_pct": 100,
+     "group": "ENGIE"
+    }
+   ],
+   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 445,
+   "status": "closed",
+   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
+   "confidence": "EU decision",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "table 'Ownership 2023': DOEL 1 Electrabel (ENGIE) (100%); revised deactivation 14 Feb 2025",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    }
+   ],
+   "flags": [
+    "HISTORICAL: closed (revised deactivation 14 Feb 2025 per the decision)",
+    "ownership is the 2023 table of the decision, kept for older outage records"
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 100
+   }
+  },
+  {
+   "match": "DOEL 2",
+   "unit": "DOEL 2",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "Electrabel (ENGIE) 100% (as of the 2025 decision)",
+   "ownership": [
+    {
+     "holder": "Electrabel (ENGIE)",
+     "share_pct": 100,
+     "group": "ENGIE"
+    }
+   ],
+   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 433,
+   "status": "closed",
+   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
+   "confidence": "EU decision",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "table 'Ownership 2023': DOEL 2 Electrabel (ENGIE) (100%); revised deactivation 30 Nov 2025",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    }
+   ],
+   "flags": [
+    "HISTORICAL: closed (revised deactivation 30 Nov 2025 per the decision; the closure itself is not in a fetched source)",
+    "ownership is the 2023 table of the decision, kept for older outage records"
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 100
+   }
+  },
+  {
+   "match": "DOEL 3",
+   "unit": "DOEL 3",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE",
+    "Luminus"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "Electrabel (ENGIE) 89.807% / Luminus 10.193% (as of the 2025 decision)",
+   "ownership": [
+    {
+     "holder": "Electrabel (ENGIE)",
+     "share_pct": 89.807,
+     "group": "ENGIE"
+    },
+    {
+     "holder": "Luminus",
+     "share_pct": 10.193,
+     "group": "Luminus"
+    }
+   ],
+   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": 1006,
+   "status": "closed",
+   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
+   "confidence": "EU decision",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "table 'Ownership 2023': DOEL 3 Electrabel (ENGIE) (89.807%), Luminus (10.193%); deactivated 23 Sep 2022",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    }
+   ],
+   "flags": [
+    "HISTORICAL: closed (deactivated 23 Sep 2022)",
+    "ownership is the 2023 table of the decision, kept for older outage records"
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 89.807,
+    "Luminus": 10.193
+   }
+  },
+  {
+   "match": "TIHANGE 2",
+   "unit": "TIHANGE 2",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE",
+    "Luminus"
+   ],
+   "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+   "owner": "Electrabel (ENGIE) 89.807% / Luminus 10.193% (as of the 2025 decision)",
+   "ownership": [
+    {
+     "holder": "Electrabel (ENGIE)",
+     "share_pct": 89.807,
+     "group": "ENGIE"
+    },
+    {
+     "holder": "Luminus",
+     "share_pct": 10.193,
+     "group": "Luminus"
+    }
+   ],
+   "parent": "ENGIE (Electrabel is a wholly-owned ENGIE company)",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "capacity_mw": null,
+   "status": "closed",
+   "operational_responsibility": "Electrabel (nuclear operator, decommissioning)",
+   "confidence": "EU decision",
+   "sources": [
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D2370",
+     "what": "table 'Ownership 2023': TIHANGE 2 Electrabel (ENGIE) (89.807%), Luminus (10.193%); closed",
+     "date": "2025-02-21 (OJ 16.12.2025)"
+    }
+   ],
+   "flags": [
+    "HISTORICAL: closed (closed before Tihange 1 (operator page))",
+    "ownership is the 2023 table of the decision, kept for older outage records"
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 89.807,
+    "Luminus": 10.193
+   }
+  },
+  {
+   "match": "DOEL",
+   "unit": "other Doel names (catch-all)",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+   "owner": null,
+   "parent": "ENGIE",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "status": "closed",
+   "confidence": "operator",
+   "sources": [
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+     "what": "Doel 1 and Doel 3 are permanently shut down (before Tihange 1, 30 Sep 2025)",
+     "date": "2025-10-01"
+    }
+   ],
+   "flags": [
+    "catch-all for names that are not a known unit; owner unknown on purpose (the units differ: see the DOEL n / TIHANGE n rows)"
+   ]
+  },
+  {
+   "match": "TIHANGE",
+   "unit": "other Tihange names (catch-all)",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+   "owner": null,
+   "parent": "ENGIE",
+   "technology": "NU",
+   "fuel": "nuclear",
+   "status": "closed",
+   "confidence": "operator",
+   "sources": [
+    {
+     "url": "https://nuclear.engie-electrabel.be/nl/kernenergie/de-stopzetting-van-onze-kerncentrales/definitieve-stopzetting-tihange-1",
+     "what": "Tihange 2 is permanently shut down (before Tihange 1, 30 Sep 2025)",
+     "date": "2025-10-01"
+    }
+   ],
+   "flags": [
+    "catch-all for names that are not a known unit; owner unknown on purpose (the units differ: see the DOEL n / TIHANGE n rows)"
+   ]
+  },
+  {
+   "match": "COO",
+   "also_match": [
+    "COO-TROIS-PONTS"
+   ],
+   "unit": "Coo 1-6 (pumped storage)",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://corporate.engie.be/en/energy/water-reservoir/coo-pumped-storage-power-station",
+   "owner": "ENGIE (Electrabel); ENGIE Belgium presents it as its own station",
+   "parent": "ENGIE",
+   "technology": "pumped storage",
+   "fuel": "water",
+   "capacity_mw": 1089,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://corporate.engie.be/en/energy/water-reservoir/coo-pumped-storage-power-station",
+     "what": "ENGIE Belgium: Coo pumped storage, 1,089 MW, in its energy mix since 1972",
+     "date": "2026-12-10"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.7: Coo 1-6, pumping capacity 1161 MW (no owner column for storage)",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "legal entity not named on the page; the decree's storage table has no owner column"
+   ]
+  },
+  {
+   "match": "AMERCOEUR",
+   "unit": "AMERCOEUR 1 GT / ST",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 451,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "DROGENBOS",
+   "unit": "DROGENBOS GT1 / GT2 / ST",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 460,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "HERDERSBRUG",
+   "unit": "HERDERSBRUG GT1 / GT2 / ST",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 480.3,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "SAINT-GHISLAIN",
+   "unit": "SAINT-GHISLAIN STEG",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 385,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "also_match": [
+    "SAINT GHISLAIN",
+    "ST-GHISLAIN",
+    "ST GHISLAIN"
+   ]
+  },
+  {
+   "match": "KNIPPEGROEN",
+   "unit": "KNIPPEGROEN STEG",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CL",
+   "fuel": "gas (steelworks gases)",
+   "capacity_mw": 305,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "also_match": [
+    "ZELZATE 2 KNIPPEGROEN"
+   ],
+   "flags": [
+    "on the ArcelorMittal Gent site; any ArcelorMittal role (gas supply, offtake) is not stated in a fetched source"
+   ]
+  },
+  {
+   "match": "VILVOORDE GT",
+   "unit": "VILVOORDE GT",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "GT",
+   "fuel": "gas",
+   "capacity_mw": 264,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "RODENHUIZE",
+   "unit": "RODENHUIZE 4",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CL",
+   "fuel": "biomass",
+   "capacity_mw": null,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "the decree gives no capacity ('-') for RODENHUIZE 4; operating status unclear"
+   ]
+  },
+  {
+   "match": "FLÉMALLE",
+   "unit": "Flémalle NEW",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 890,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: 'Flémalle NEW', owner Engie - Electrabel, CCGT, 890 MW",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://tractebel-engie.com/nl-be/nieuws/engie-inaugurates-belgiums-flemalle-power-plant-supported-by-tractebels-expertise/",
+     "what": "ENGIE inaugurated its new 875 MW CCGT in Flémalle; available to the grid since 31 Oct 2025 (Tractebel is an ENGIE company)",
+     "date": "2026-09-09"
+    }
+   ]
+  },
+  {
+   "match": "AALTER TJ",
+   "unit": "AALTER TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "BEERSE TJ",
+   "unit": "BEERSE TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 32,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "CIERREUX TJ",
+   "unit": "CIERREUX TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "NOORDSCHOTE TJ",
+   "unit": "NOORDSCHOTE TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "ZEDELGEM TJ",
+   "unit": "ZEDELGEM TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "ZEEBRUGGE TJ",
+   "unit": "ZEEBRUGGE TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "ZELZATE TJ",
+   "unit": "ZELZATE TJ",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "TJ",
+   "fuel": "oil",
+   "capacity_mw": 18,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "not in the decree's 2031-2032 list (expected to close)"
+   ]
+  },
+  {
+   "match": "MONSANTO LILLO",
+   "unit": "MONSANTO LILLO WKK EBL",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 43,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "OORDEREN BAYER",
+   "unit": "Oorderen Bayer",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 43,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "ZWIJNDRECHT LANXESS",
+   "unit": "Zwijndrecht Lanxess GT",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 43,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "not in the decree's 2031-2032 list (expected to close)"
+   ]
+  },
+  {
+   "match": "ISVAG",
+   "unit": "ISVAG",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Engie - Electrabel (as listed in the decree)",
+   "parent": "ENGIE",
+   "technology": "IS",
+   "fuel": "waste",
+   "capacity_mw": 12,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    }
+   ],
+   "flags": [
+    "owner as listed in the decree only; ISVAG is a waste incinerator, so the decree's owner may mean the generation contract holder: not cross-checked"
+   ]
+  },
+  {
+   "match": "ZANDVLIET POWER",
+   "unit": "ZANDVLIET POWER",
+   "operator": "Electrabel (ENGIE)",
+   "group": "ENGIE",
+   "groups": [
+    "ENGIE",
+    "BASF Antwerpen"
+   ],
+   "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site",
+   "owner": "Zandvliet Power NV",
+   "parent": "ENGIE / BASF",
+   "technology": "CHP (combined cycle)",
+   "fuel": "gas",
+   "capacity_mw": 419,
+   "status": "operating",
+   "operational_responsibility": "operated and maintained by Electrabel",
+   "confidence": "decree+partner",
+   "sources": [
+    {
+     "url": "https://www.basf.com/be/en/who-we-are/Group-Companies/BASF-Antwerpen/About-the-site/Partners-on-site",
+     "what": "BASF Antwerpen: Zandvliet Power NV (2002) is a 50/50 joint venture between Electrabel and BASF Antwerpen, operated and maintained by Electrabel",
+     "date": "2026-12-10"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: ZANDVLIET POWER, owner Zandvliet Power NV, CHP, 419 MW",
+     "date": "2026-09-30"
+    }
+   ],
+   "ownership": [
+    {
+     "holder": "Zandvliet Power NV",
+     "share_pct": 100,
+     "group": null,
+     "holder_owned_by": [
+      {
+       "party": "Electrabel (ENGIE)",
+       "share_pct": 50,
+       "group": "ENGIE"
+      },
+      {
+       "party": "BASF Antwerpen",
+       "share_pct": 50,
+       "group": "BASF Antwerpen"
+      }
+     ]
+    }
+   ],
+   "economic_shares_pct": {
+    "Electrabel (ENGIE)": 50.0,
+    "BASF Antwerpen": 50.0
+   }
+  },
+  {
+   "match": "RINGVAART",
+   "unit": "RINGVAART STEG",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 385,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ]
+  },
+  {
+   "match": "EDF LUMINUS SERAING",
+   "unit": "EDF LUMINUS SERAING NEW / TG1 / TG2",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "CCGT + GT",
+   "fuel": "gas",
+   "capacity_mw": 1185,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: EDF LUMINUS SERAING NEW (CCGT 885 MW), TG1 and TG2 (GT 150 MW each), owner Luminus",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/steg-seraing/",
+     "what": "Luminus builds a new CCGT next to its existing Seraing plant (in service since 1994)",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ]
+  },
+  {
+   "match": "ANGLEUR",
+   "unit": "ANGLEUR TG 31 / 32 / 41 / 42",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "GT",
+   "fuel": "gas",
+   "capacity_mw": 178,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ]
+  },
+  {
+   "match": "HAM 31",
+   "unit": "HAM 31",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "GT",
+   "fuel": "gas",
+   "capacity_mw": 58,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ],
+   "also_match": [
+    "GENT HAM 31"
+   ]
+  },
+  {
+   "match": "HAM 32",
+   "unit": "HAM 32",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "GT",
+   "fuel": "gas",
+   "capacity_mw": 58,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ],
+   "also_match": [
+    "GENT HAM 32"
+   ]
+  },
+  {
+   "match": "HAM GENT",
+   "unit": "HAM Gent-GT",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 39,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ],
+   "also_match": [
+    "GENT HAM"
+   ]
+  },
+  {
+   "match": "IZEGEM",
+   "unit": "IZEGEM",
+   "operator": "Luminus",
+   "group": "Luminus",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Luminus (as listed in the decree)",
+   "parent": "EDF Belgium 68.63% (EDF group), per Commission Implementing Decision (EU) 2025/477 of 6 Mar 2025",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 20,
+   "status": "operating",
+   "confidence": "decree+operator",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "CRM reference scenario 2027, annex table 1.4 (unit, owner, technology, fuel, net MW)",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.luminus.be/nl/corporate/energieproductie/thermische-energie/",
+     "what": "Luminus: its open-cycle (Angleur, Gent Ham, Izegem) and combined-cycle (Gent Ringvaart, Seraing) plants",
+     "date": "2026-07-07"
+    },
+    {
+     "url": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+     "readable_copy": "https://publications.europa.eu/resource/celex/32025D0477",
+     "what": "Luminus is 68.63% owned by EDF Belgium SA, a subsidiary of the EDF Group",
+     "date": "2025-03-06"
+    }
+   ]
+  },
+  {
+   "match": "MARCINELLE ENERGIE",
+   "unit": "MARCINELLE ENERGIE TGV",
+   "operator": "Marcinelle Energie (Direct Énergie, TotalEnergies group)",
+   "group": "TotalEnergies",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "Direct Energie (decree, 2026); the company Marcinelle Energie was a 100% TOTAL subsidiary in 2018",
+   "parent": "TotalEnergies (TOTAL S.A. acquired 100% of Direct Énergie in 2018)",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 413,
+   "status": "operating",
+   "confidence": "decree+parent(2018)",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: MARCINELLE ENERGIE TGV, owner Direct Energie, CCGT, 413 MW",
+     "date": "2026-09-30"
+    },
+    {
+     "url": "https://www.sec.gov/Archives/edgar/data/879764/000163462119000019/ex151.htm",
+     "what": "TOTAL 2018 Registration Document (SEC Form 20-F exhibit 15.1): 'Marcinelle Energie 100.00% Belgium' in the subsidiaries list; TOTAL S.A. acquired 100% of Direct Énergie SA in 2018",
+     "date": "2019"
+    },
+    {
+     "url": "https://opendata.elia.be/explore/dataset/ods202/",
+     "local_copy": "collector/collector/fixtures/elia_outages_sample.json (real Elia ods202 records, 2026-12-06, Elia Open Data Licence)",
+     "what": "Elia names the unit 'Marcinelle Energie (Carsid)', EIC 22WMARCIN150179H, technical Pmax 413 MW (read from the local copy, not fetched)",
+     "date": "2026-12-06"
+    }
+   ],
+   "flags": [
+    "CURRENT ownership inferred: the 2018 group structure plus the 2026 decree naming Direct Energie; no 2026 TotalEnergies source could be read (totalenergies.com answered 403)"
+   ],
+   "eic": "22WMARCIN150179H",
+   "also_match": [],
+   "elia_name": "Marcinelle Energie (Carsid)",
+   "ownership": [
+    {
+     "holder": "Marcinelle Energie (Direct Energie)",
+     "share_pct": 100,
+     "group": null,
+     "basis": "decree 2026 names Direct Energie; TOTAL's 2018 list gives Marcinelle Energie at 100%",
+     "holder_owned_by": [
+      {
+       "party": "TotalEnergies",
+       "share_pct": 100,
+       "group": "TotalEnergies",
+       "as_of": "2018 (inferred for today)"
+      }
+     ]
+    }
+   ],
+   "economic_shares_pct": {
+    "TotalEnergies": 100.0
+   }
+  },
+  {
+   "match": "WILMARSDONK TOTAL",
+   "unit": "WILMARSDONK TOTAL GT1 / GT2 / GT3",
+   "operator": "TotalEnergies",
+   "group": "TotalEnergies",
+   "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+   "owner": "TOTAL (as listed in the decree)",
+   "parent": "TotalEnergies",
+   "technology": "CHP",
+   "fuel": "gas",
+   "capacity_mw": 129,
+   "status": "operating",
+   "confidence": "decree",
+   "sources": [
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: WILMARSDONK TOTAL GT1-GT3, owner TOTAL, CHP, 43 MW each",
+     "date": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "match": "T-POWER",
+   "also_match": [
+    "T POWER",
+    "TPOWER"
+   ],
+   "unit": "T-POWER",
+   "operator": "T-Power NV",
+   "group": "Tessenderlo Group",
+   "url": "https://www.tessenderlo.com/our-business/t-power",
+   "owner": "T-Power NV",
+   "parent": "Tessenderlo Group (100% since October 2018)",
+   "technology": "CCGT",
+   "fuel": "gas",
+   "capacity_mw": 425,
+   "status": "operating",
+   "offtaker": "RWE (15-year gas-to-electricity tolling agreement)",
+   "confidence": "decree+parent",
+   "sources": [
+    {
+     "url": "https://www.tessenderlo.com/our-business/t-power",
+     "what": "Tessenderlo Group: owns 100% of T-Power since Oct 2018; 425 MW CCGT in Tessenderlo; tolling agreement with RWE",
+     "date": "2026-12-10"
+    },
+    {
+     "url": "https://www.ejustice.just.fgov.be/cgi/article_body.pl?language=nl&caller=summary&pub_date=26-10-13&numac=2026007488",
+     "readable_copy": "https://etaamb.openjustice.be/nl/2026007488.html",
+     "what": "annex 1.4: T-POWER, owner T-Power, CCGT, 425 MW",
+     "date": "2026-09-30"
+    }
+   ],
+   "ownership": [
+    {
+     "holder": "T-Power NV",
+     "share_pct": 100,
+     "group": null,
+     "holder_owned_by": [
+      {
+       "party": "Tessenderlo Group",
+       "share_pct": 100,
+       "group": "Tessenderlo Group"
+      }
+     ]
+    }
+   ],
+   "economic_shares_pct": {
+    "Tessenderlo Group": 100.0
+   }
+  },
+  {
+   "match": "RENTEL",
+   "unit": "Rentel offshore wind farm (42 turbines)",
+   "operator": "Otary (development and daily management)",
+   "group": "Otary",
+   "url": "https://www.otary.be/en/projects/rentel",
+   "owner": "Rentel NV, a consortium of eight Belgian shareholders including DEME, Otary Offshore Energy and Elicio",
+   "parent": null,
+   "technology": "offshore wind",
+   "fuel": "wind",
+   "capacity_mw": 309,
+   "status": "operating",
+   "confidence": "operator+partner",
+   "sources": [
+    {
+     "url": "https://www.otary.be/en/projects/rentel",
+     "what": "Otary developed Rentel and 'now takes care of its daily management'; fully operational since late 2018",
+     "date": "2026-12-10"
+    },
+    {
+     "url": "https://www.deme-group.com/projects/rentel-offshore-wind-farm",
+     "what": "DEME: Rentel, 309 MW, developed by Rentel NV, a consortium of eight Belgian shareholders including DEME, Otary Offshore Energy and Elicio (project 2016-2018)",
+     "date": "project page"
+    }
+   ],
+   "flags": [
+    "shareholder list is from the 2016-2018 project description: all eight holders and their shares are not stated, and later changes are not checked",
+    "not in the decree (renewables are not modelled per unit); Elia's outage name not checked"
+   ],
+   "ownership": [
+    {
+     "holder": "Rentel NV",
+     "share_pct": 100,
+     "group": null,
+     "holder_owned_by": [
+      {
+       "party": "DEME Group"
+      },
+      {
+       "party": "Otary Offshore Energy",
+       "group": "Otary"
+      },
+      {
+       "party": "Elicio NV"
+      },
+      {
+       "party": "five other Belgian shareholders (not named)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "match": "ESTOR-LUX",
+   "also_match": [
+    "ESTOR LUX",
+    "ESTORLUX"
+   ],
+   "unit": "EStor-Lux battery park, Bastogne (10 MW / 20 MWh)",
+   "operator": "EStor-Lux / BSTOR (operation vehicle); Centrica named as optimiser in 2020",
+   "group": "EStor-Lux",
+   "url": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
+   "owner": "EStor-Lux project: BSTOR 75% (March 2024); remaining 25% not named",
+   "parent": null,
+   "technology": "battery",
+   "fuel": "storage",
+   "capacity_mw": 10,
+   "status": "operating",
+   "confidence": "owner(2024)",
+   "sources": [
+    {
+     "url": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
+     "what": "BSTOR owns 75% of the ESTOR-LUX project in Bastogne (10 MW / 20 MWh); BSTOR is 40% Ackermans & van Haaren, 40% Wallonie Entreprendre, 20% BEWATT",
+     "date": "2024-03-15"
+    },
+    {
+     "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/",
+     "what": "HISTORICAL: 2020 shareholders and Centrica role",
+     "date": "2020"
+    },
+    {
+     "url": "https://www.socofe.be/participations/estor-lux/historique/",
+     "what": "Socofe ownership history: NOT READ (TLS certificate failed verification, not bypassed)",
+     "date": null
+    }
+   ],
+   "flags": [
+    "the remaining 25% holder is not named in the 2024 source",
+    "ownership is as of March 2024; Centrica's current role is not verified (2020 only)"
+   ],
+   "ownership": [
+    {
+     "holder": "BSTOR",
+     "share_pct": 75,
+     "group": null,
+     "as_of": "2024-03-15",
+     "holder_owned_by": [
+      {
+       "party": "Ackermans & van Haaren",
+       "share_pct": 40
+      },
+      {
+       "party": "Wallonie Entreprendre",
+       "share_pct": 40
+      },
+      {
+       "party": "BEWATT",
+       "share_pct": 20
+      }
+     ]
+    },
+    {
+     "holder": "not named",
+     "share_pct": 25,
+     "group": null
+    }
+   ],
+   "history": [
+    {
+     "date": "2020",
+     "fact": "joint venture of Rent-a-Port, Idelux, Socofe and SRIW; Centrica Business Solutions to operate and optimise",
+     "url": "https://www.centrica.com/media-centre/news/2020/belgium-s-biggest-battery-park-set-to-open-in-2021/"
+    }
+   ],
+   "economic_shares_pct": {
+    "Ackermans & van Haaren": 30.0,
+    "Wallonie Entreprendre": 30.0,
+    "BEWATT": 15.0,
+    "not named": 25
+   }
+  }
+ ],
+ "unresolved": [
+  {
+   "item": "Live outage names",
+   "note": "Not checked against Elia ods202 or ENTSO-E A80 on 2026-12-10: the ENTSO-E token answered 401 and Elia's robots.txt disallows /api/ for this collector. Re-check when Grid Intel's ENTSO-E token works."
+  },
+  {
+   "item": "Nuclear ownership",
+   "note": "Possible Belgian State takeover of ENGIE's nuclear activities; Heads of Terms due 12 Dec 2026. Re-check DOEL 4 / TIHANGE 3 after that date."
+  },
+  {
+   "item": "Platte Taille 1-4 (pumped storage, 144 MW)",
+   "note": "In the decree's storage table without an owner; no operator source fetched. Left out."
+  },
+  {
+   "item": "Short name 'SERAING'",
+   "note": "The old catch-all row 'SERAING' -> Luminus was removed: other assets in Seraing could match it. Luminus' units match on their decree names (EDF LUMINUS SERAING ...)."
+  },
+  {
+   "item": "Other decree owners",
+   "note": "Units of owners that are not tracked companies (Indaver, INEOS, Inovyn, Borealis, ExxonMobil, Stora, ...) are not listed."
+  },
+  {
+   "item": "Marcinelle current owner",
+   "note": "2018 TOTAL subsidiary list + 2026 decree (Direct Energie); no 2026 TotalEnergies source readable (403)."
+  },
+  {
+   "item": "EStor-Lux remaining 25%",
+   "note": "BSTOR holds 75% (March 2024); the other holder is not named."
+  },
+  {
+   "item": "Rentel shareholders",
+   "note": "Rentel NV: eight Belgian shareholders incl. DEME, Otary Offshore Energy, Elicio (2016-2018 project page); full list and shares not stated."
+  },
+  {
+   "item": "Doel 2 closure",
+   "note": "Revised deactivation 30 Nov 2025 per EU 2025/2370; the closure itself is not in a fetched source."
+  }
+ ],
+ "sources_round_2": {
+  "eu_2025_2370": "https://eur-lex.europa.eu/eli/dec/2025/2370/oj/eng",
+  "eu_2025_477": "https://eur-lex.europa.eu/eli/dec_impl/2025/477/oj/eng",
+  "total_2018": "https://www.sec.gov/Archives/edgar/data/879764/000163462119000019/ex151.htm",
+  "bstor_2024": "https://bstor.be/news/daniel-dobbeni-appointed-as-an-independent-board-member-of-bstor/",
+  "deme_rentel": "https://www.deme-group.com/projects/rentel-offshore-wind-farm",
+  "not_read": {
+   "news.belgium.be": "HTTP 403",
+   "totalenergies.com": "HTTP 403",
+   "eur-lex.europa.eu": "bot challenge (HTTP 202, empty); read through CELLAR instead",
+   "socofe.be": "TLS certificate failed"
+  }
+ }
 }
