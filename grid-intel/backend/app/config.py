@@ -41,6 +41,10 @@ SOLAR_FORECAST_MISS = float(_env("ANOMALY_SOLAR_FORECAST_MISS", "1500"))  # MW v
 LOAD_FORECAST_MISS = float(_env("ANOMALY_LOAD_FORECAST_MISS", "1000"))  # MW vs day-ahead forecast
 FCR_PRICE_FACTOR = float(_env("ANOMALY_FCR_PRICE_FACTOR", "2.5"))
 FORCED_OUTAGE_MW = float(_env("ANOMALY_FORCED_OUTAGE_MW", "400"))  # MW unavailable in Belgium through unplanned outages  # x trailing 30-day median
+# Balancing calculations (app/balancing.py): reserves left after the projected need (%), and "unusual for this
+# weekday and time" (score = (value - typical median) / typical p10-p90 width).
+RESERVE_LOW_PCT = float(_env("ANOMALY_RESERVE_LOW_PCT", "30"))
+TYPICAL_SCORE = float(_env("ANOMALY_TYPICAL_SCORE", "1.5"))
 
 # ---------------------------------------------------------------- AI layer
 # Writer + chat LLM. "auto": Gemini if GEMINI_API_KEY is set, else Claude if ANTHROPIC_API_KEY is set, else none.

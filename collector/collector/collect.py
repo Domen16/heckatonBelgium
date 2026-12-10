@@ -30,11 +30,11 @@ def _finish_run(conn, run_id: int, status: str, new: int, unchanged: int, error:
                      (status, new, unchanged, error, run_id))
 
 
-def _documents(conn, src: dict) -> tuple[int, int]:
+def _documents(conn, src: dict, reader=None) -> tuple[int, int]:
     from common import embeddings
 
     new = unchanged = 0
-    for doc in docs.TYPES[src["type"]](src):
+    for doc in (reader or docs.TYPES[src["type"]])(src):
         h = store.sha256(doc.text)
         if store.known_hash(conn, h):
             unchanged += 1
@@ -110,7 +110,11 @@ def _consultations(conn, src: dict) -> tuple[int, int]:
     return consultations.collect(conn, src)
 
 
-CUSTOM = {"elia_ods134": _elia_ods134, "dataset_table": _dataset_table, "ted_search": _ted_search,
+def _document_list(conn, src: dict) -> tuple[int, int]:
+    return _documents(conn, src, docs.document_list)
+
+
+CUSTOM = {"document_list": _document_list, "elia_ods134": _elia_ods134, "dataset_table": _dataset_table, "ted_search": _ted_search,
           "elia_outages": _elia_outages, "grid_intel": _grid_intel, "grid_intel_agents": _grid_intel_agents,
           "json_series": _json_series, "consultations": _consultations, "entsoe": _entsoe}
 

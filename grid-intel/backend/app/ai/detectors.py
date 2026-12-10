@@ -67,6 +67,7 @@ SPREADS = [("be.price.da", "nl.price.da", "the Netherlands"), ("be.price.da", "f
            ("be.price.da", "de-lu.price.da", "Germany")]
 # Copies of a graph from a second source, kept as a cross-check: watching them too would send every change twice.
 NOT_WATCHED = {"be.price.da_entsoe"}
+NOT_WATCHED_PREFIXES = ("be.calc.",)   # derived from watched series (app/balancing.py): their own rules raise the alerts
 DECOUPLE_CATEGORIES = {"Prices", "Imbalance"}   # pairs elsewhere are mostly one quantity from two sources
 SERIES_DETECTORS = ("shift", "volatility", "trend", "shape", "record")
 
@@ -252,7 +253,8 @@ def signals(now: datetime) -> list[Signal]:
     rows = _rows("""SELECT s.id, s.name, s.unit, s.category, x.first, x.last FROM series s
                     JOIN LATERAL (SELECT min(ts) AS first, max(ts) AS last FROM observations o WHERE o.series_id = s.id) x ON true""")
     ok = {r["id"]: r for r in rows if r["last"] and r["last"] > now - STALE and r["first"] < now - timedelta(days=60)
-          and not r["id"].endswith(".capacity") and r["id"] not in NOT_WATCHED}
+          and not r["id"].endswith(".capacity") and r["id"] not in NOT_WATCHED
+          and not r["id"].startswith(NOT_WATCHED_PREFIXES)}
     out: list[Signal] = []
     for sid, r in ok.items():
         forecast = ".forecast" in sid

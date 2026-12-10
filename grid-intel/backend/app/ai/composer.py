@@ -163,6 +163,7 @@ def auto() -> tuple[int, list[str]]:
         ids = [r[0] for r in conn.execute(
             """SELECT e.id FROM events e
                WHERE e.severity IN ('serious', 'critical') AND e.ts_start > now() - interval '48 hours'
+                 AND left(e.rule, 3) <> 'dq_'   -- data quality (app/quality.py): an operations issue, not market news
                  AND NOT EXISTS (SELECT 1 FROM briefings b WHERE b.event_id = e.id
                                  AND (b.created_at >= e.updated_at OR b.created_at > now() - interval '1 hour'))
                ORDER BY e.ts_start DESC LIMIT %s""", (budget,)).fetchall()]

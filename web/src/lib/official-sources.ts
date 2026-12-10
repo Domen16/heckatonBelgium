@@ -5,7 +5,7 @@
  */
 import { BookOpenText, Building2, Landmark, Scale, UtilityPole, type LucideIcon } from "lucide-react";
 
-export type OfficialGroupKey = "newsletters" | "regulators" | "dsos" | "tsos" | "other";
+export type OfficialGroupKey = "newsletters" | "regulators" | "dsos" | "tsos" | "rulebooks" | "other";
 
 export interface OfficialPublisher {
   name: string;
@@ -92,6 +92,25 @@ export const OFFICIAL_GROUPS: OfficialGroup[] = [
       { name: "Amprion", url: "https://www.amprion.net/Presse/", registry: [], blocked: REFUSES },
       { name: "TransnetBW", url: "https://www.transnetbw.com/en/newsroom", registry: [], blocked: REFUSES },
       { name: "Terna", url: "https://www.terna.it/en/media/press-releases", registry: [], blocked: BROWSER_ONLY },
+    ],
+  },
+  {
+    key: "rulebooks",
+    label: "Rulebooks",
+    blurb: "The rules behind balancing and emergency operation, as full text Ask can cite article by article.",
+    icon: Scale,
+    publishers: [
+      {
+        name: "EU network codes: EB GL, SO GL, NC ER (Publications Office)",
+        url: "https://eur-lex.europa.eu/eli/reg/2017/2195/oj",
+        registry: [103],
+      },
+      {
+        name: "Elia Balancing Rules, T&C BSP and T&C BRP",
+        url: "https://www.elia.be/en/electricity-market-and-system/document-library",
+        registry: [],
+        blocked: REFUSES,
+      },
     ],
   },
   {

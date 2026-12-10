@@ -54,7 +54,9 @@ def check_domain(url: str, allowed_domains: list[str]) -> None:
 
 
 def get(url: str, *, allowed_domains: list[str], min_interval: float = 1.5,
-        params: dict | None = None, check_robots: bool = True) -> requests.Response:
+        params: dict | None = None, check_robots: bool = True, headers: dict | None = None,
+        timeout: float = 30) -> requests.Response:
+    """headers: extra request headers (e.g. Accept for content negotiation); the User-Agent is never replaced."""
     check_domain(url, allowed_domains)                    # 1. the fence
     if check_robots and not _robots_exempt and not _robots_ok(url):   # 2. the site's wishes
         raise Disallowed(f"robots.txt disallows {url}")
@@ -62,7 +64,8 @@ def get(url: str, *, allowed_domains: list[str], min_interval: float = 1.5,
     wait = float(min_interval) - (time.monotonic() - _last.get(host, 0))
     if wait > 0:
         time.sleep(wait)
-    r = _session.get(url, params=params, timeout=30)
+    extra = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
+    r = _session.get(url, params=params, timeout=timeout, headers=extra or None)
     _last[host] = time.monotonic()
     r.raise_for_status()
     check_domain(r.url, allowed_domains)                  # a redirect may not leave the fence

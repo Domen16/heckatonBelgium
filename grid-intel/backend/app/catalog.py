@@ -35,6 +35,10 @@ class SeriesDef:
 CATEGORIES = [
     "Imbalance",
     "Balancing (1 min)",
+    "Reserves offered",
+    "Balancing calculations",
+    "Forecast error",
+    "Typical day",
     "Prices",
     "Load",
     "Wind",
@@ -136,6 +140,74 @@ _add(_s("fcr.be.price", "FCR settlement capacity price, Belgium", "€/MW", "FCR
         "Price per MW for the 4-hour product block."))
 _add(_s("fcr.be.demand", "FCR demand, Belgium", "MW", "FCR capacity", FCR_SRC, FCR_URL, REGELLEISTUNG_LICENCE, "PT4H"))
 _add(_s("fcr.cb.price", "FCR cross-border settlement price", "€/MW", "FCR capacity", FCR_SRC, FCR_URL, REGELLEISTUNG_LICENCE, "PT4H"))
+
+# Offered balancing energy (ENTSO-E A24: aggregated balancing energy bids, Belgian control area)
+BIDS_SRC = "ENTSO-E Transparency Platform, aggregated balancing energy bids (A24), Belgian control area"
+for _p, _pt in (("afrr", "A51"), ("mfrr", "A47")):
+    for _d, _label in (("up", "upward"), ("down", "downward")):
+        _add(_s(f"be.reserve.{_p}_offered_{_d}", f"{_p[0]}{_p[1:].upper()} energy bids offered, {_label}", "MW",
+                "Reserves offered", f"{BIDS_SRC}, processType {_pt}", "https://transparency.entsoe.eu/",
+                ENTSOE_LICENCE, "PT15M",
+                "Balancing energy that BSPs offer to Elia for the quarter-hour, as published by Elia on the ENTSO-E "
+                "Transparency Platform (EB GL art. 12.3.e). Offered, not activated."))
+
+# Balancing calculations. Derived by app/balancing.py from the series above; each description says what is measured
+# (Elia's own numbers) and what is an estimate. Sign convention as Elia: SI and ACE negative = system short.
+CALC_SRC = "Calculated by Grid Intel (app/balancing.py) from Elia Open Data and ENTSO-E"
+CALC_URL = "https://opendata.elia.be/explore/dataset/ods169/"
+_CALC = [
+    ("be.calc.nrv_partial_1m", "Net regulation volume, aFRR + IGCC (1 min)", "MW", "Balancing calculations", "PT1M",
+     "aFRR up − aFRR down + IGCC up − IGCC down, from Elia's 1-minute data. Positive = upward regulation. Partial: mFRR "
+     "and other activations are not published per minute."),
+    ("be.calc.nrv_other_1m", "Regulation not explained by aFRR + IGCC (1 min)", "MW", "Balancing calculations", "PT1M",
+     "(ACE − SI) − partial NRV. Elia defines SI = ACE − NRV, so ACE − SI is the full net regulation volume; what aFRR "
+     "and IGCC do not explain is mostly mFRR (an inference, not a published value)."),
+    ("be.calc.si_proj15_1m", "System imbalance, projected 15 min ahead (1 min)", "MW", "Balancing calculations", "PT1M",
+     "Estimate of SI in 15 minutes (the time mFRR needs to deliver): the mean of the last 15 minutes of Elia's 1-minute "
+     "system imbalance. In a backtest (7-10 Dec 2026) this was closer than the last value or an extended trend: mean "
+     "error 127 MW. Negative = short."),
+    ("be.calc.afrr_use_up_pct_1m", "aFRR upward in use (% of offered)", "%", "Balancing calculations", "PT1M",
+     "Activated aFRR up (Elia, 1 min) as a share of the aFRR up energy offered for the quarter-hour (ENTSO-E A24)."),
+    ("be.calc.afrr_use_down_pct_1m", "aFRR downward in use (% of offered)", "%", "Balancing calculations", "PT1M",
+     "Activated aFRR down (Elia, 1 min) as a share of the aFRR down energy offered for the quarter-hour (ENTSO-E A24)."),
+    ("be.calc.reserve_margin_up_1m", "Upward reserve margin after projected need", "MW", "Balancing calculations", "PT1M",
+     "aFRR + mFRR up offered for the quarter-hour minus the projected upward need (−SI in 15 min, when short). "
+     "Negative = the offered reserves would not cover it. Estimate."),
+    ("be.calc.reserve_margin_down_1m", "Downward reserve margin after projected need", "MW", "Balancing calculations", "PT1M",
+     "aFRR + mFRR down offered for the quarter-hour minus the projected downward need (SI in 15 min, when long). "
+     "Negative = the offered reserves would not cover it. Estimate."),
+    ("be.calc.reserve_left_up_pct_1m", "Upward reserves left after projected need", "%", "Balancing calculations", "PT1M",
+     "Upward reserve margin as a share of the upward reserves offered. Below 30%: low; below 0%: cannot cover. Estimate."),
+    ("be.calc.reserve_left_down_pct_1m", "Downward reserves left after projected need", "%", "Balancing calculations", "PT1M",
+     "Downward reserve margin as a share of the downward reserves offered. Below 30%: low; below 0%: cannot cover. Estimate."),
+    ("be.calc.mfrr_advice_1m", "mFRR advisory (+1 up, −1 down, 0 none)", "flag","Balancing calculations", "PT1M",
+     "Advisory, not an instruction: +1 / −1 when the projected need in 15 minutes exceeds 1.25× the aFRR offered in "
+     "that direction, so aFRR alone would run short; mFRR needs about 15 minutes to deliver. Backtest 7-10 Dec 2026: "
+     "when it said 'up', regulation beyond aFRR + IGCC (mostly mFRR) followed 74% of the time."),
+    ("be.calc.imb_price_est", "Imbalance price, estimate during the quarter-hour", "€/MWh", "Balancing calculations", "PT15M",
+     "Estimate made with what is known during the quarter-hour: direction from Elia's 1-minute SI (else the 15-minute SI), "
+     "MIP / MDP of the previous quarter-hour, and α as the median Elia applied at similar imbalances over the past year. "
+     "Elia's rule (checked exactly on all quarter-hours since 2025): price = MIP + α when short, MDP − α when long."),
+]
+for _k, _label in (("load", "Load"), ("wind", "Wind"), ("solar", "Solar")):
+    _CALC += [
+        (f"be.calc.fc_err.{_k}.mae_24h", f"{_label} forecast error, mean absolute, last 24 h", "MW", "Forecast error", "PT15M",
+         f"Mean of |measured − day-ahead forecast| over the 24 hours up to each quarter-hour (Elia data)."),
+        (f"be.calc.fc_err.{_k}.bias_24h", f"{_label} forecast bias, last 24 h", "MW", "Forecast error", "PT15M",
+         f"Mean of (measured − day-ahead forecast) over the last 24 hours. Positive = more than forecast."),
+        (f"be.calc.fc_err.{_k}.mae_7d", f"{_label} forecast error, mean absolute, last 7 days", "MW", "Forecast error", "PT15M",
+         f"Mean of |measured − day-ahead forecast| over the 7 days up to each quarter-hour: the trend behind the 24-hour value."),
+    ]
+for _k, _label, _u in (("si", "System imbalance", "MW"), ("price", "Imbalance price", "€/MWh")):
+    for _q in ("p10", "p50", "p90"):
+        _CALC.append((f"be.calc.typical.{_k}.{_q}", f"{_label}, typical {_q} for this weekday and time", _u, "Typical day",
+                      "PT15M", f"{_q} of Elia's values on the same weekday, same quarter-hour ± 15 min (Brussels time), "
+                      "over the previous 8 weeks."))
+    _CALC.append((f"be.calc.typical.{_k}.score", f"{_label} vs typical for this weekday and time", "×", "Typical day", "PT15M",
+                  "(value − typical median) / (typical p90 − p10). Beyond ±1.5: unusual for this weekday and time."))
+for _sid, _name, _unit, _cat, _res, _desc in _CALC:
+    _add(_s(_sid, _name, _unit, _cat, CALC_SRC, CALC_URL, ELIA_LICENCE + " (derived); ENTSO-E terms for offered bids",
+            _res, _desc))
 
 STATIC: dict[str, SeriesDef] = {d.id: d for d in _STATIC}
 

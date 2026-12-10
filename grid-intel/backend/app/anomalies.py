@@ -105,6 +105,28 @@ def rules() -> list[Rule]:
              flag=lambda v: v >= config.FORCED_OUTAGE_MW,
              severity=lambda v: _tier(v, config.FORCED_OUTAGE_MW * 2, config.FORCED_OUTAGE_MW * 3.5),
              title=lambda v: f"Unplanned outages in Belgium: {_mw(v)} unavailable", gap=timedelta(hours=6)),
+        # Balancing calculations (app/balancing.py; estimates from public data, see catalog descriptions)
+        *[Rule(f"reserve_low_{d}", f"be.calc.reserve_left_{d}_pct_1m",
+               f"{word.capitalize()} reserves left after the projected imbalance below threshold", config.RESERVE_LOW_PCT, "%",
+               flag=lambda v: v < config.RESERVE_LOW_PCT,
+               severity=lambda v: "critical" if v < 0 else "serious" if v < config.RESERVE_LOW_PCT / 2 else "warning",
+               title=lambda v, word=word: (f"{word.capitalize()} reserves cannot cover the projected imbalance ({v:.0f}%)"
+                                           if v < 0 else f"{word.capitalize()} reserves low: {v:.0f}% left after the "
+                                           "projected imbalance"),
+               gap=timedelta(minutes=15))
+          for d, word in (("up", "upward"), ("down", "downward"))],
+        Rule("mfrr_advice", "be.calc.mfrr_advice_1m", "mFRR advisable: projected need beyond 1.25× the aFRR offered", 1,
+             "flag", flag=lambda v: v != 0, severity=lambda v: "serious",
+             title=lambda v: f"mFRR advisable ({'upward' if v > 0 else 'downward'}): aFRR projected to run short "
+                             "within 15 min", gap=timedelta(minutes=15)),
+        *[Rule(f"{k}_unusual_for_time", f"be.calc.typical.{k}.score", f"{label} unusual for this weekday and time",
+               config.TYPICAL_SCORE, "× typical range",
+               flag=lambda v: abs(v) >= config.TYPICAL_SCORE,
+               severity=lambda v: _tier(v, config.TYPICAL_SCORE * 2, config.TYPICAL_SCORE * 4),
+               title=lambda v, label=label: f"{label} unusual for this weekday and time: "
+                                            f"{abs(v):.1f}× the usual range {'above' if v > 0 else 'below'} the median",
+               gap=timedelta(minutes=45))
+          for k, label in (("si", "System imbalance"), ("price", "Imbalance price"))],
     ]
 
 

@@ -133,6 +133,87 @@ def backfill(stop: threading.Event) -> tuple[int, list[str]]:
     return total, errors
 
 
+# ---------------------------------------------------------------- offered balancing energy (A24)
+
+BID_PROCESS = {"A51": "afrr", "A47": "mfrr"}      # processType -> product
+BID_DIRECTION = {"A01": "up", "A02": "down"}      # flowDirection.direction
+_bids_backfilled = False
+
+
+def parse_bids(xml: bytes, product: str) -> list[tuple]:
+    """Aggregated balancing energy bids (A24) -> rows for be.reserve.<product>_offered_<up|down>, MW per quarter-hour.
+    Several TimeSeries per direction (standard and specific products) are summed. Curve type A03 leaves out points
+    equal to the previous one, so values are carried forward to the end of each Period."""
+    root = ET.fromstring(xml)
+    if _local(root.tag) == "Acknowledgement_MarketDocument":
+        return []
+    total: dict[tuple[str, datetime], float] = {}
+    for ts_el in root.iter():
+        if _local(ts_el.tag) != "TimeSeries":
+            continue
+        direction = next((BID_DIRECTION.get(e.text) for e in ts_el.iter() if _local(e.tag) == "flowDirection.direction"), None)
+        if direction is None:
+            continue
+        for period in ts_el.iter():
+            if _local(period.tag) != "Period":
+                continue
+            start = end = None
+            res = 15
+            points: dict[int, float] = {}
+            for el in period.iter():
+                name = _local(el.tag)
+                if name == "start" and start is None:
+                    start = datetime.fromisoformat(el.text.replace("Z", "+00:00"))
+                elif name == "end" and end is None:
+                    end = datetime.fromisoformat(el.text.replace("Z", "+00:00"))
+                elif name == "resolution":
+                    res = _minutes(el.text)
+                elif name == "Point":
+                    pos = qty = None
+                    for c in el:
+                        if _local(c.tag) == "position":
+                            pos = int(c.text)
+                        elif _local(c.tag) == "quantity":
+                            qty = float(c.text)
+                    if pos is not None and qty is not None:
+                        points[pos] = qty
+            if start is None or not points:
+                continue
+            n = int((end - start).total_seconds() // (res * 60)) if end else max(points)
+            value = None
+            for pos in range(1, max(n, max(points)) + 1):
+                value = points.get(pos, value)
+                if value is None:
+                    continue
+                ts = start + timedelta(minutes=res * (pos - 1))
+                total[(direction, ts)] = total.get((direction, ts), 0.0) + value
+    return [(f"be.reserve.{product}_offered_{d}", ts, v, None) for (d, ts), v in sorted(total.items(), key=lambda x: x[0][1])]
+
+
+def sync_bids() -> tuple[int, list[str]]:
+    """aFRR and mFRR energy offered in Belgium, past days to tomorrow. The first run reads 14 days back."""
+    global _bids_backfilled
+    if not enabled():
+        return 0, []
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today - timedelta(days=1 if _bids_backfilled else 14)
+    total, errors = 0, []
+    for process, product in BID_PROCESS.items():
+        a = start
+        while a < today + timedelta(days=2):
+            b = min(a + timedelta(days=7), today + timedelta(days=2))
+            try:
+                content = _get(documentType="A24", processType=process, area_Domain=BE,
+                               periodStart=_fmt(a), periodEnd=_fmt(b))
+                total += db.upsert_observations(parse_bids(content, product))
+            except Exception as e:
+                errors.append(f"A24/{process} {a:%Y-%m-%d}: {e}")
+            a = b
+    if not errors:
+        _bids_backfilled = True
+    return total, errors
+
+
 # ---------------------------------------------------------------- shared
 
 ZONES = {"BE": "10YBE----------2", "FR": "10YFR-RTE------C", "NL": "10YNL----------L", "DE-LU": "10Y1001A1001A82H"}

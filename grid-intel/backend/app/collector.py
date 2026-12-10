@@ -13,7 +13,7 @@ from typing import Callable
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import anomalies, config, db
+from . import anomalies, balancing, config, db, quality
 from .ai import agents, classifier, composer, detectors, embed, investigate, links, news_laya, notify
 from .sources import elia, energycharts, entsoe, news, regelleistung
 
@@ -74,6 +74,11 @@ def main() -> None:
         add("prices.entsoe", entsoe.sync_recent, hours=1, first=20)
         add("outages.entsoe", entsoe.sync_outages, minutes=15, first=25)        # REMIT unavailability, BE and neighbours
         add("generation.entsoe", entsoe.sync_generation, minutes=30, first=35)  # neighbours' generation per fuel
+        add("reserves.entsoe", entsoe.sync_bids, minutes=15, first=28)          # aFRR / mFRR energy offered in Belgium
+    # Balancing calculations (NRV, reserves, mFRR advisory, price estimate, forecast error, typical day) and data quality
+    add("balancing.minute", balancing.run_minute, minutes=1, first=40)
+    add("balancing.quarter", balancing.run_quarter, minutes=5, first=70)
+    add("quality", quality.run, minutes=5, first=85)
     # Anomaly rules: a quick pass over the last days and a full pass over all history
     add("anomalies.recent", lambda: anomalies.run(full=False), minutes=5, first=90)
     add("anomalies.full", lambda: anomalies.run(full=True), hours=1, first=600)

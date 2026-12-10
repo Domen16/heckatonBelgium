@@ -266,4 +266,36 @@ def sitemap(src: dict):
                   stated, cfg.get("kind", "news"), _clean(body))
 
 
+def document_list(src: dict):
+    """A fixed list of documents (registry type 'custom', adapter 'document_list'): legal texts and rulebooks that are
+    one stable URL each, such as EU regulations from the Publications Office's CELLAR open-data API.
+
+    config: documents [{url, title, published_at (YYYY-MM-DD), kind?, accept?, language?}], kind (default
+    "regulation"), max_chars (default 400000). accept / language become the Accept / Accept-Language headers (CELLAR
+    returns the XHTML text for "application/xhtml+xml" and "eng"). Same domain fence, robots.txt and pacing as every
+    fetch; one that fails is skipped. The stored URL is the one in the config (stable), not the redirect target.
+    """
+    cfg = src["config"]
+    for item in cfg.get("documents", []):
+        headers = {k: v for k, v in (("Accept", item.get("accept")), ("Accept-Language", item.get("language"))) if v}
+        try:
+            r = web.get(item["url"], allowed_domains=src["allowed_domains"], min_interval=src["min_interval_s"],
+                        headers=headers, timeout=120)
+        except Exception as e:
+            print(f"    skip {item['url']}: {type(e).__name__}: {e}")
+            continue
+        if r.content.startswith(b"%PDF"):
+            text = _pdf_text(src, item["url"]) or ""
+        else:
+            page = BeautifulSoup(r.text, "html.parser")
+            text = _clean(page.body or page)
+        if not text.strip():
+            print(f"    skip {item['url']}: no text")
+            continue
+        published = dt.datetime.fromisoformat(item["published_at"]).replace(tzinfo=dt.timezone.utc) \
+            if item.get("published_at") else None
+        yield Doc(item["url"], item["title"], src["publisher"], published,
+                  item.get("kind", cfg.get("kind", "regulation")), text[: int(cfg.get("max_chars", 400000))])
+
+
 TYPES = {"rss": rss, "page_listing": page_listing, "sitemap": sitemap}
