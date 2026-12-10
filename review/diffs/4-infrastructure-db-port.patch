@@ -1,0 +1,13 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 4c8cd29..a6b907a 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -12,7 +12,7 @@ services:
+       POSTGRES_USER: ${POSTGRES_USER}
+       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+     ports:
+-      - "${POSTGRES_PORT:-5433}:5432"   # host:container (5432 on this PC is already used)
++      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"   # host:container, this machine only (5432 on this PC is already used)
+     volumes:
+       - pgdata:/var/lib/postgresql/data
+       - ./db/init:/docker-entrypoint-initdb.d:ro

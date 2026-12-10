@@ -37,7 +37,8 @@ def run() -> None:
     # reference list
     assert b.unit_of("COO 1 T")["group"] == "ENGIE" and b.unit_of("DOEL 2")["group"] == "ENGIE"
     assert b.unit_of("EDF Luminus Seraing GT1")["group"] == "Luminus"
-    assert b.unit_of("Flémalle CCGT") is None, "units without a confirmed operator are left out"
+    assert b.unit_of("PLATTE TAILLE 1") is None, "units without a confirmed operator are left out"
+    assert b.unit_of("Flémalle NEW")["group"] == "ENGIE", "Flémalle: confirmed by the 30 Sep 2026 decree and ENGIE"
     assert all(u.get("url", "").startswith("https://") for u in b.owners()["units"]), "every row has its source"
     h = b.headings("meeting", "ENGIE")
     assert h["ask"] == "Questions to ask ENGIE" and "{company}" not in "".join(h.values())
