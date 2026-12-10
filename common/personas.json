@@ -50,6 +50,11 @@
     "flow_gb":           {"label": "Physical flow BE-GB", "unit": "MW", "series": "gi_be_flow_united_kingdom", "availability": "published", "source": "Grid Intel <- Energy-Charts", "products": []},
     "fcr_price":         {"label": "FCR capacity price, BE", "unit": "EUR/MW", "series": "gi_fcr_be_price", "availability": "published", "source": "Grid Intel <- regelleistung.net", "products": ["FCR"]},
     "fcr_demand":        {"label": "FCR demand, BE", "unit": "MW", "series": "gi_fcr_be_demand", "availability": "published", "source": "Grid Intel <- regelleistung.net", "products": ["FCR"]},
+    "afrr_cap_price_up": {"label": "aFRR capacity price up (avg awarded), BE", "unit": "EUR/MW/h", "series": "elia_be_afrr_cap_up_price_avg", "availability": "published", "source": "Elia Open Data (ods207, ods206)", "products": ["aFRR"]},
+    "mfrr_cap_price_up": {"label": "mFRR capacity price up (avg awarded), BE", "unit": "EUR/MW/h", "series": "elia_be_mfrr_cap_up_price_avg", "availability": "published", "source": "Elia Open Data (ods207, ods206)", "products": ["mFRR"]},
+    "afrr_cap_cost_up": {"label": "aFRR capacity cost up, latest 4-h block", "unit": "EUR", "series": "elia_be_afrr_cap_up_cost", "availability": "published", "source": "Elia Open Data (ods207, ods206)", "products": ["aFRR"]},
+    "mfrr_cap_cost_up": {"label": "mFRR capacity cost up, latest 4-h block", "unit": "EUR", "series": "elia_be_mfrr_cap_up_cost", "availability": "published", "source": "Elia Open Data (ods207, ods206)", "products": ["mFRR"]},
+    "frr_joint_saving_est": {"label": "Joint aFRR+mFRR auction saving (estimate, upper bound), latest block", "unit": "EUR", "series": "elia_be_frr_cap_up_saving_joint_est", "availability": "published", "source": "Elia Open Data (ods207, ods206), what-if estimate", "products": ["aFRR", "mFRR"]},
     "outage_total":      {"label": "Unavailable capacity, BE (all units)", "unit": "MW", "series": "gi_be_outage_total", "availability": "published", "source": "Grid Intel <- ENTSO-E", "products": []},
     "outage_forced":     {"label": "Unavailable capacity, BE (unplanned)", "unit": "MW", "series": "gi_be_outage_forced", "availability": "published", "source": "Grid Intel <- ENTSO-E", "products": []},
 
@@ -77,6 +82,9 @@
     "stakeholders":  {"title": "Stakeholder positions", "description": "Verified positions of organisations per topic (consultation matrix)."},
     "companies":     {"title": "Followed companies", "description": "The companies you follow, with their wiki page and a meeting briefing."},
     "meeting_briefs": {"title": "Meeting briefings", "description": "Your latest pre-meeting briefings."},
+    "meetings": {"title": "My meetings", "description": "Upcoming and past client meetings, with their brief and open follow-ups."},
+    "capacity": {"title": "Capacity auctions: aFRR vs mFRR", "description": "Upward capacity cost per day for each product, average awarded prices, and the what-if estimate of one joint auction."},
+    "assessments": {"title": "My impact assessments", "description": "Your saved Ask answers that assess a product or market-design change."},
     "strategy":      {"title": "Strategic impact", "description": "Risks and opportunities from the Strategic Impact agent (labelled facts and inferences)."},
     "consultations": {"title": "Open consultations", "description": "Regulator consultations that are open, nearest deadline first."},
     "technology":    {"title": "Technology developments", "description": "Verified technology signals (storage, hydrogen, offshore and HVDC, solar, grid tech)."},
@@ -252,11 +260,11 @@
       "default_metrics": ["imbalance_price", "afrr_price_up", "mfrr_price", "fcr_price"],
       "unavailable_metrics": ["bsp_activation"],
       "widgets": [
+        {"type": "meetings", "params": {"limit": 8}},
         {"type": "companies"},
         {"type": "stakeholders", "params": {"limit": 12}},
         {"type": "intel", "params": {"limit": 8}},
         {"type": "consultations", "params": {"limit": 6}},
-        {"type": "meeting_briefs", "params": {"limit": 5}},
         {"type": "strategy", "params": {"limit": 5}},
         {"type": "alerts", "params": {"limit": 5}},
         {"type": "metrics", "title": "Numbers clients ask about", "params": {"metrics": ["imbalance_price", "afrr_price_up", "mfrr_price", "fcr_price"]}},
@@ -264,12 +272,14 @@
         {"type": "briefing"}
       ],
       "suggested_questions": [
+        "What were the consequences of the big electricity event on Monday? I have a meeting with ENGIE, how should I prepare?",
         "What has Fluxys said publicly about hydrogen in the last six months?",
         "Which organisations oppose or support the latest CREG balancing proposals?",
         "What should I know before meeting a BSP about this week's imbalance prices?",
         "How are Elia and 50Hertz connected in the knowledge graph?",
         "Which stakeholders changed their position on network codes recently?"
       ],
+      "ask": {"brief": "meeting", "role": "a Key Account and Stakeholder Manager at Elia who prepares meetings with market parties such as producers, suppliers and BSPs"},
       "alerts": {"template": "comms", "min_severity": "notable", "channel": "feed", "timing": "daily",
                  "rules": ["company_statement", "consultation_open", "consultation_deadline", "graph_fact", "financial_fact"]},
       "briefings": [
@@ -301,10 +311,12 @@
       "technologies": ["storage"],
       "data_sources": ["ENTSO-E Transparency (balancing)", "Elia Open Data", "regelleistung.net (FCR)", "CREG / ACER documents", "Stakeholder matrix"],
       "intel_categories": {"market": 0.9, "regulatory": 0.9, "companies": 0.7, "technology": 0.4, "news": 0.4, "geopolitics": 0.2, "outages": 0.3, "gridmix": 0.3, "financial": 0.1, "infrastructure": 0.1},
-      "default_metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "fcr_price", "fcr_demand"],
+      "default_metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "fcr_price", "fcr_demand", "afrr_cap_price_up", "mfrr_cap_price_up"],
       "unavailable_metrics": ["bsp_activation", "afrr_activation_1m"],
       "widgets": [
-        {"type": "metrics", "title": "Product metrics", "params": {"metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_offered_up", "afrr_offered_down", "mfrr_offered_up", "fcr_price", "fcr_demand"]}},
+        {"type": "metrics", "title": "Product metrics", "params": {"metrics": ["afrr_price_up", "afrr_price_down", "mfrr_price", "afrr_cap_price_up", "mfrr_cap_price_up", "frr_joint_saving_est", "afrr_offered_up", "mfrr_offered_up", "fcr_price"]}},
+        {"type": "capacity", "params": {"days": 30}},
+        {"type": "assessments", "params": {"limit": 6}},
         {"type": "compare", "title": "European benchmarking", "params": {"markets": ["afrr_up", "afrr_down", "mfrr"]}},
         {"type": "anomalies", "title": "Reserve market evolution", "params": {"series": ["entsoe_be_afrr_price_up", "entsoe_be_afrr_price_down", "entsoe_be_mfrr_price", "gi_fcr_be_price"], "days": 60, "limit": 6}},
         {"type": "stakeholders", "title": "Stakeholder positions on my products", "params": {"limit": 10}},
@@ -315,11 +327,13 @@
         {"type": "unavailable"}
       ],
       "suggested_questions": [
+        "I am considering combining the aFRR and mFRR capacity auctions. What would be the impact on electricity prices?",
         "How did Belgian aFRR energy prices compare with neighbouring countries this month?",
         "Which documents concern aFRR product design?",
         "What do stakeholders say about the mFRR product in consultations?",
         "How did FCR capacity prices evolve over the last 30 days?"
       ],
+      "ask": {"brief": "impact", "role": "a Market Product Manager at Elia who owns the aFRR and mFRR products and weighs product and market-design changes"},
       "alerts": {"template": "afrr-po", "min_severity": "notable", "channel": "feed", "timing": "daily",
                  "rules": ["price_spike", "new_document", "document_version", "consultation_open", "company_statement"]},
       "briefings": [

@@ -81,7 +81,7 @@ export default async function AgentPage({ params }: PageProps<"/agents/[key]">) 
   const downs = downstream(key);
 
   return (
-    <div data-wide>
+    <div data-full>
       <BackLink href="/agents">All agents</BackLink>
       <header className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start">
         <AgentIcon agent={key} className="size-11 rounded-lg [&_svg]:size-5" />

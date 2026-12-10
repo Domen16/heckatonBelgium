@@ -103,6 +103,10 @@
   --chart-3: oklch(0.58 0.13 70);
   --chart-4: oklch(0.53 0.19 27);
   --chart-5: oklch(0.5 0.13 150);
+  /* Visualizer series (validated for colour-blind separation, light surface): teal, orange, green */
+  --viz-1: #009690;
+  --viz-2: #ec6f00;
+  --viz-3: #137738;
   --kind-event: #f47230;
   --kind-regulator: #f2a600;
   --kind-tso: #00b894;
@@ -160,6 +164,10 @@
   --chart-3: oklch(0.8 0.13 80);
   --chart-4: oklch(0.72 0.16 25);
   --chart-5: oklch(0.75 0.14 150);
+  /* the same hues re-stepped for the dark surface */
+  --viz-1: #18a7a1;
+  --viz-2: #e37725;
+  --viz-3: #187c49;
   --kind-event: #e76624;
   --kind-regulator: #d28e05;
   --kind-tso: #00a888;

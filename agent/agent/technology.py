@@ -40,7 +40,7 @@ from decimal import Decimal
 
 import litellm
 
-from . import citations, llm, topics, verify
+from . import checks, citations, llm, topics, verify
 
 PARENT = "technology"
 EXCLUDE_PUBLISHERS = ("TED",)
@@ -66,11 +66,7 @@ REGIONS = {
 _REGION_PATS = {k: re.compile(rf"(?<![\w-])(?:{v})(?![\w-])", re.I) for k, v in REGIONS.items()}
 NEIGHBOURS = {"NL", "FR", "DE", "LU", "GB", "EU"}
 
-UNITS = {"mw": ("mw", "megawatt"), "gw": ("gw", "gigawatt"), "kw": ("kw", "kilowatt"), "mwh": ("mwh",),
-         "gwh": ("gwh",), "kwh": ("kwh",), "twh": ("twh",), "%": ("%", "percent", "per cent", "prozent", "pour cent"),
-         "eur": ("€", "eur", "euro"), "eur million": ("€", "eur", "euro"), "eur billion": ("€", "eur", "euro"),
-         "eur/mwh": ("€", "eur", "euro"), "eur/kw": ("€", "eur", "euro"), "eur/kwh": ("€", "eur", "euro"),
-         "usd": ("$", "usd", "dollar"), "gbp": ("£", "gbp", "pound"), "gbp million": ("£", "gbp", "pound"), "km": ("km", "kilomet"), "units": ()}
+UNITS = checks.UNITS                    # moved to checks.py (shared code checks)
 
 # A signal matters to a TSO only if it touches the power system. Checked by code on the quote and the signal's title
 # (EN/FR/DE/NL); a car model, an app feature or a company's sales figures do not pass.
@@ -210,74 +206,16 @@ def regions_of(*texts: str) -> list[str]:
     return [k for k, p in _REGION_PATS.items() if p.search(hay)]
 
 
-def _numbers(text: str) -> list[str]:
-    return citations.NUM.findall(text or "")
-
-
-def number_in(value, text: str) -> bool:
-    """Is this number written in the text? 1.5 = '1.5' or '1,5'; 1038.25 = '1.038,25'; 2000 = '2,000' or '2 000'."""
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return False
-    toks = _numbers(text) + [m.replace(" ", "").replace(" ", "") for m in
-                             re.findall(r"\d{1,3}(?:[  ]\d{3})+", text or "")]
-    for t in toks:
-        for cand in (t, t.replace(".", "").replace(",", "."), t.replace(",", "")):
-            try:
-                if abs(float(cand) - v) < 1e-9:
-                    return True
-            except ValueError:
-                pass
-    return False
-
-
-def tok_in(tok: str, text: str) -> bool:
-    """A number token as written in a title ('1,5', '1.038,25', '2,000', '2030') is also written in the text."""
-    for cand in (tok, tok.replace(".", "").replace(",", "."), tok.replace(",", "")):
-        try:
-            if number_in(float(cand), text):
-                return True
-        except ValueError:
-            pass
-    return False
-
-
-def unit_in(unit: str | None, text: str) -> bool:
-    if not unit or unit.lower() in ("null", "units"):
-        return True
-    words = UNITS.get(unit.lower().strip())
-    if words is None:                    # a unit outside the list counts only when the word itself is in the text
-        return unit.lower().strip() in (text or "").lower()
-    low = (text or "").lower()
-    return not words or any(w in low for w in words)
-
-
-def parse_date(s) -> tuple[dt.date | None, str | None]:
-    s = str(s or "").strip()
-    try:
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-            return dt.date.fromisoformat(s), "day"
-        if re.fullmatch(r"\d{4}-\d{2}", s):
-            return dt.date(int(s[:4]), int(s[5:7]), 1), "month"
-        if re.fullmatch(r"\d{4}", s):
-            return dt.date(int(s), 1, 1), "year"
-    except ValueError:
-        pass
-    return None, None
+# The code checks live in checks.py (shared by every agent); these names stay for the callers that use them.
+_numbers = checks.numbers
+number_in = checks.number_in
+tok_in = checks.tok_in
+unit_in = checks.unit_in
+parse_date = checks.parse_date
 
 
 def date_in_quote(day: dt.date, precision: str, quote: str) -> bool:
-    if precision == "day":
-        return topics.date_in_quote(day, quote)
-    if not re.search(rf"(?<!\d){day.year}(?!\d)", quote):
-        return False
-    if precision == "year":
-        return True
-    q = quote.lower()
-    return (any(re.search(rf"\b{re.escape(m)}\b", q) for m in topics.MONTHS[day.month].split())
-            or f"{day.month:02d}/{day.year}" in q or f"{day.month:02d}.{day.year}" in q
-            or f"{day.year}-{day.month:02d}" in q)
+    return checks.date_in_quote(day, quote, precision)
 
 
 def named(pats, key: str, *texts: str) -> bool:

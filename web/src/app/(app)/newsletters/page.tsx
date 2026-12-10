@@ -19,7 +19,7 @@ export default async function NewslettersPage() {
   const list = r.data;
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Newsletters"
         description="Build your own newsletter from prompts: each section says what you want to hear about. The agent writes every issue from the knowledge base, with every sentence cited and checked, and emails it to you."
@@ -67,6 +67,6 @@ export default async function NewslettersPage() {
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }

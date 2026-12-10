@@ -88,6 +88,9 @@ def validate(reg: dict) -> list[str]:
                 errs.append(f"persona {k}: unavailable metric {mid} is not in the metric catalogue")
             elif metrics[mid]["availability"] == "published":
                 errs.append(f"persona {k}: {mid} is published, so it is not 'unavailable'")
+        ask = p.get("ask")                  # optional: how Ask shapes Outlook-mode answers (agent/agent/briefs.py)
+        if ask is not None and (ask.get("brief") not in ("outlook", "impact", "meeting") or not ask.get("role")):
+            errs.append(f"persona {k}: ask needs brief (outlook | impact | meeting) and role")
         if not p["widgets"]:
             errs.append(f"persona {k}: needs at least one widget")
         for i, w in enumerate(p["widgets"]):

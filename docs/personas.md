@@ -102,8 +102,10 @@ Freshness thresholds (fresh / late, hours): quarter-hour 3 / 30, hour 6 / 48, fo
   changes `app_users.role`, and `/me` shows the same role and permissions after any profile change (tested).
 * Uses the existing login and `require("read")`; profiles are written only for the logged-in user; `market_api` has no
   DELETE on profiles; every change is logged by a database trigger into an append-only table.
-* Public data from approved sources only, plus **synthetic demo profiles** (`is_demo = true`, shown as "Demo profile")
-  for mia (ME), sven (SE), cleo (C2RT) and existing demo users chloe (MA), bram (SM), ana (PM), rita (RE).
+* Public data from approved sources only. One persona account each: mia (ME), chloe (MA), bram (SM), ana (PM),
+  rita (RE), sven (SE), cleo (C2RT). Seeded as demo profiles in migration 53; since migration 54 they are regular
+  profiles (`is_demo = false`, no "Demo profile" badge) listed first in the login picker (`app_users.list_order`).
+  Login still has no SSO, so `app_users.is_demo` stays true for every account until Entra ID is connected.
 * No access to, or claim of access to, Elia's EMS, SCADA, SharePoint or operational systems. Read-only: nothing here
   writes to or controls any grid system.
 

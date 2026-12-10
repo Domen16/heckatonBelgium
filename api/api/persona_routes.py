@@ -360,6 +360,43 @@ def metric_values(conn, ids: list[str], now: dt.datetime | None = None) -> list[
     return out
 
 
+# aFRR / mFRR capacity auctions (collector/collector/capacity.py, source 105): per Brussels day, the upward capacity
+# cost of each product, the average awarded price, and the what-if estimate of one joint merit order
+CAPACITY = {"afrr_cost": "elia_be_afrr_cap_up_cost", "mfrr_cost": "elia_be_mfrr_cap_up_cost",
+            "afrr_price": "elia_be_afrr_cap_up_price_avg", "mfrr_price": "elia_be_mfrr_cap_up_price_avg",
+            "separate_est": "elia_be_frr_cap_up_cost_separate_est", "joint_est": "elia_be_frr_cap_up_cost_joint_est"}
+
+
+@app.get("/workspace/capacity", tags=["personas"],
+         summary="Upward aFRR and mFRR capacity per Brussels day: cost and average awarded price per product, and "
+                 "the what-if estimate of one joint auction (labelled an estimate, an upper bound on the saving)")
+def workspace_capacity(days: int = Query(30, ge=7, le=120), user=Depends(require("read")), conn=Depends(db)):
+    keys = list(CAPACITY.values())
+    rows = conn.execute("""
+        SELECT (c.happened_at AT TIME ZONE 'Europe/Brussels')::date AS day, m.key,
+               sum(c.value_num) AS total, avg(c.value_num) AS mean, count(*) AS blocks, max(c.source_id) AS source_id
+        FROM market_series m JOIN approved_claims c ON c.predicate = m.predicate AND c.value_num IS NOT NULL
+        WHERE m.key = ANY(%s) AND c.happened_at >= now() - make_interval(days => %s)
+        GROUP BY 1, 2 ORDER BY 1""", (keys, days)).fetchall()
+    by_day: dict = {}
+    for r in rows:
+        d = by_day.setdefault(r["day"], {"day": r["day"], "blocks": 0, "source_id": None})
+        name = next(k for k, v in CAPACITY.items() if v == r["key"])
+        # costs add up over the day's 4-hour blocks; prices are the mean of the blocks' averages
+        d[name] = round(float(r["mean"] if name.endswith("price") else r["total"]), 2)
+        d["blocks"] = max(d["blocks"], r["blocks"])
+        d["source_id"] = d["source_id"] or r["source_id"]
+    out = [d for d in by_day.values() if d["blocks"] == 6]          # whole days only (6 blocks of 4 hours)
+    tot = {k: round(sum(d.get(k) or 0 for d in out), 2) for k in ("afrr_cost", "mfrr_cost", "separate_est", "joint_est")}
+    saving = tot["separate_est"] - tot["joint_est"]
+    return {"days": out, "totals": {**tot, "saving_est": round(saving, 2),
+                                    "saving_pct": round(100 * saving / tot["separate_est"], 2) if tot["separate_est"] else None},
+            "note": "Costs are awarded bids at their own prices (pay-as-bid), upward direction. The joint auction is a "
+                    "what-if estimate: one merit order in which aFRR bids may also cover mFRR needs; an upper bound, "
+                    "because the anonymous bids cannot show the same MW offered in both auctions.",
+            "source": "Elia Open Data ods207 (aFRR) and ods206 (mFRR) capacity bids"}
+
+
 @app.get("/workspace/metrics", tags=["personas"],
          summary="Latest published value, the latest UTC day's statistics, freshness and completeness for catalogue "
                  "metric ids (comma-separated). Deterministic: values are copied from approved claims, never estimated")

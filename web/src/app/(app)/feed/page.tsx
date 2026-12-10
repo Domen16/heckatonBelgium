@@ -9,6 +9,9 @@ import { ErrorPanel } from "@/components/error-panel";
 import { MarkAllReadButton } from "./feed-buttons";
 import { FeedCard } from "./feed-card";
 import { FeedFilters, SEVERITIES, parseFeedFilter } from "./feed-filters";
+import { FeedSummary } from "./feed-summary";
+import { ruleLabel } from "@/lib/domain/rules";
+import { SeverityBadge } from "@/components/severity-badge";
 
 export const metadata: Metadata = { title: "Feed" };
 
@@ -25,8 +28,16 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   const unread = items.filter((i) => !i.read_at).length;
   const shown = filter.severity ? items.filter((i) => i.severity === filter.severity) : items;
 
+  // one section per kind of alert, the most severe kind first, so the feed reads as divided blocks, not one list
+  const RANK: Record<Severity, number> = { major: 0, notable: 1, info: 2 };
+  const groups = new Map<string, FeedItem[]>();
+  for (const i of shown) groups.set(i.rule, [...(groups.get(i.rule) ?? []), i]);
+  const sections = [...groups.entries()].sort(
+    (a, b) => Math.min(...a[1].map((i) => RANK[i.severity])) - Math.min(...b[1].map((i) => RANK[i.severity])) || b[1].length - a[1].length,
+  );
+
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Feed"
         description={
@@ -38,6 +49,9 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
         actions={<MarkAllReadButton disabled={unread === 0} />}
       />
       <FeedFilters filter={filter} total={items.length} counts={counts} unread={unread} />
+      <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <FeedSummary items={items} counts={counts} unread={unread} />
+        <div className="min-w-0">
       {shown.length === 0 ? (
         <EmptyState icon={filter.unread ? BellOff : Eye} title={filter.unread ? "You're all caught up" : "No alerts yet"}>
           {filter.unread
@@ -45,14 +59,33 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
             : "Alerts appear here when the change detector finds something your watches follow."}
         </EmptyState>
       ) : (
-        <ul className="space-y-3">
-          {shown.map((item) => (
-            <li key={item.id}>
-              <FeedCard item={item} />
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-4">
+          {sections.map(([rule, list]) => {
+            const worst = list.reduce((w, i) => (RANK[i.severity] < RANK[w] ? i.severity : w), "info" as Severity);
+            const fresh = list.filter((i) => !i.read_at).length;
+            return (
+              <section key={rule} className="rounded-lg border bg-surface p-3">
+                <header className="mb-3 flex items-center gap-2">
+                  <h2 className="text-sm font-semibold">{ruleLabel(rule)}</h2>
+                  <SeverityBadge severity={worst} />
+                  <span className="text-xs text-muted-foreground">
+                    {list.length} alert{list.length === 1 ? "" : "s"}{fresh ? ` · ${fresh} unread` : ""}
+                  </span>
+                </header>
+                <ul className="grid gap-3 xl:grid-cols-2">
+                  {list.map((item) => (
+                    <li key={item.id} className="min-w-0">
+                      <FeedCard item={item} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
       )}
-    </>
+        </div>
+      </div>
+    </div>
   );
 }

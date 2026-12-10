@@ -45,12 +45,21 @@ INTENTS = {
     "geopolitics": (["geopolitical_signals", "search_documents"],
                     "geopolitics reaching energy: gas supply and LNG, Russia, sanctions, tariffs, export controls, "
                     "critical raw materials, China, sabotage, cyber attacks, wars, EU security of supply"),
+    "outlook": (["outages_upcoming", "market_stats", "generation_mix"],
+                "looking ahead: risks, forecasts, scenarios, what could happen in the coming days or weeks, how to "
+                "prepare, whether there is enough generation / renewables / flexibility, what is being missed"),
 }
 FALLBACK = "search_documents"
 MAX_INTENTS = 3
 
 W = lambda *ws: re.compile(r"(?<![\w-])(?:" + "|".join(ws) + r")(?![\w-])", re.I)
 RULES = [   # (intent, pattern); order = priority when more than MAX_INTENTS match
+    ("outlook", W(r"forecast\w*", r"outlook", r"risks?", r"risk table", r"scenarios?", r"prepare\w*", r"preparation",
+                  r"be ready", r"next (?:\d+ |few |two |three |couple of )?(?:days?|weeks?|months?)",
+                  r"coming (?:days|weeks|months)", r"(?:this|next) winter", r"(?:could|might|may|can) (?:possibly )?"
+                  r"happen", r"what (?:can|could|might) (?:possibly )?happen", r"what am I missing",
+                  r"what (?:are|am) (?:we|I) missing", r"blind spots?", r"enough (?:renewables?|generation|capacity|"
+                  r"wind|solar|flexibility|reserves?)", r"adequacy", r"expect\w*", r"predict\w*")),
     ("rules", W(r"network codes?", r"guidelines? on", r"EB ?GL", r"SO ?GL", r"NC ?ER", r"E&R", r"2017/2195",
                 r"2017/2196", r"2017/1485", r"emergency (?:state|and restoration)", r"alert state", r"normal state",
                 r"blackout state", r"restoration (?:state|plan)", r"system defen[cs]e plan", r"system states?",
@@ -176,6 +185,9 @@ def by_rules(question: str, company_names: list[str], topic_words: list[str] = (
         hits.pop("extreme", None)
         if DATA_WORDS.search(question) and "analysis" not in hits:   # "why did BE day-ahead prices jump": the agents
             hits["analysis"] = [DATA_WORDS.search(question).group(0)]  # may already have explained that change
+    if "outlook" in hits:               # "will prices spike next week": a look ahead, not past peaks or one value
+        for k in ("extreme", "value_at", "average", "stats", "chart", "documents", "why"):
+            hits.pop(k, None)
     intents = sorted(hits, key=order.index)
     return intents, hits
 

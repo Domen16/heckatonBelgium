@@ -45,7 +45,7 @@ export default async function TechnologyArea({ searchParams }: PageProps<"/areas
   const chosen = list.find((t) => t.key === tech);
 
   return (
-    <>
+    <div data-full>
       <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={chosen ? `What are the latest ${chosen.name.toLowerCase()} developments relevant to Belgium?` : undefined} />
       <StatTiles
         stats={[
@@ -92,7 +92,7 @@ export default async function TechnologyArea({ searchParams }: PageProps<"/areas
           {!sig.ok ? (
             <ErrorPanel message={sig.message} />
           ) : sig.data.signals.length ? (
-            <ul className="space-y-3">
+            <ul className="grid items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3">
               {sig.data.signals.map((s) => (
                 <li key={s.id} className="rounded-lg border bg-card p-3 text-sm shadow-xs">
                   <div className="flex flex-wrap items-center gap-2">
@@ -121,6 +121,6 @@ export default async function TechnologyArea({ searchParams }: PageProps<"/areas
           )}
         </Panel>
       </div>
-    </>
+    </div>
   );
 }

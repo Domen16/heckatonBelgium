@@ -15,9 +15,11 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote_plus
 
+from . import checks
+
 CITE = re.compile(r"(claim|source|doc)\s*:\s*(\d+)", re.I)
 SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
-NUM = re.compile(r"-?\d[\d,.]*\d|\d")
+NUM = checks.NUM                        # shared with every agent (checks.py)
 DATES = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]*)?|\b\d{1,2}:\d{2}(?::\d{2})?\b")
 BAD_CITE = re.compile(r"\[\s*(?:claim|source|doc)\s*:(?!\s*\d+\s*\])", re.I)  # e.g. [doc:ACER-1]
 QUOTE = re.compile(r'["“”]([^"“”]{8,}?)["“”]')
@@ -49,9 +51,7 @@ def sentences(answer: str) -> list[str]:
     return out
 
 
-def _norm(t: str) -> str:
-    t = t.replace("’", "'").replace("‘", "'").lower()
-    return re.sub(r"\s+", " ", re.sub(r"[^\w' ]+", " ", t)).strip()
+_norm = checks.norm                      # shared with every agent (checks.py)
 
 
 def _lookups(conn, seen):

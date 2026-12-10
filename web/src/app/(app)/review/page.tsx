@@ -24,7 +24,7 @@ export default async function ReviewPage() {
   const pairs = q.ok ? q.data : [];
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Review queue"
         description={
@@ -38,7 +38,7 @@ export default async function ReviewPage() {
           New sources and possible duplicates in the knowledge graph show up here.
         </EmptyState>
       ) : (
-        <div className="space-y-4">
+        <div className="grid items-start gap-4 lg:grid-cols-[24rem_minmax(0,1fr)]">
           <Panel title={`Sources waiting for approval (${waiting.length})`} icon={Database} hint="A different person than the proposer must approve (four-eyes).">
             {!s.ok ? (
               <ErrorPanel title="Could not load sources" message={s.message} />
@@ -81,13 +81,15 @@ export default async function ReviewPage() {
             ) : pairs.length === 0 ? (
               <p className="text-sm text-muted-foreground">None.</p>
             ) : (
-              <ul className="divide-y">
+              <ul className="grid gap-2 md:grid-cols-2 2xl:grid-cols-3">
                 {pairs.map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
-                    <span className="font-medium">{p.merge_this.name}</span>
-                    <span className="text-muted-foreground">→</span>
-                    <span className="font-medium">{p.into_this.name}</span>
-                    <span className="text-xs text-muted-foreground">
+                  <li key={p.id} className="rounded-md border bg-surface px-3 py-2 text-sm">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate font-medium" title={p.merge_this.name}>{p.merge_this.name}</span>
+                      <span className="shrink-0 text-muted-foreground">→</span>
+                      <span className="truncate font-medium" title={p.into_this.name}>{p.into_this.name}</span>
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
                       {p.merge_this.kind} · score {p.score.toFixed(2)}
                       {p.llm_suggestion && ` · AI says ${p.llm_suggestion}`}
                     </span>
@@ -98,6 +100,6 @@ export default async function ReviewPage() {
           </Panel>
         </div>
       )}
-    </>
+    </div>
   );
 }

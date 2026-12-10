@@ -20,7 +20,7 @@ export default async function WorkspacePage() {
   const p = ws.data.persona;
   const workspace = ws.data as Workspace & { profile: Profile };
   return (
-    <>
+    <div data-full>
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
@@ -70,6 +70,6 @@ export default async function WorkspacePage() {
         and how it is ranked, never what you may do: permissions come from your access role ({me.role}). No access to Elia&apos;s EMS, SCADA,
         SharePoint or other operational systems.
       </p>
-    </>
+    </div>
   );
 }

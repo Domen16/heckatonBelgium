@@ -256,12 +256,15 @@ def scope(p: dict) -> tuple[bool, str]:
 
 def score(conn, verbose: bool = False) -> dict:
     """Write a scope decision (rule SCOPE_RULE) for every stored notice that has none yet. Append-only."""
-    rows = conn.execute("""SELECT p.notice_id, p.buyer, p.cpv_codes, p.raw FROM procurement_notices p
-                           WHERE NOT EXISTS (SELECT 1 FROM procurement_scope s
-                                             WHERE s.notice_id = p.notice_id AND s.rule = %s)""",
-                        (SCOPE_RULE,)).fetchall()
     out = {"in": 0, "out": 0, "dropped": []}
+    # The SELECT must be inside the transaction block: on a non-autocommit connection a bare SELECT opens an
+    # implicit transaction that nobody commits, the block below becomes a mere savepoint, and every later write of
+    # the collect run (other sources' runs and documents) sits uncommitted until one error rolls it all back.
     with conn.transaction():
+        rows = conn.execute("""SELECT p.notice_id, p.buyer, p.cpv_codes, p.raw FROM procurement_notices p
+                               WHERE NOT EXISTS (SELECT 1 FROM procurement_scope s
+                                                 WHERE s.notice_id = p.notice_id AND s.rule = %s)""",
+                            (SCOPE_RULE,)).fetchall()
         for nid, buyer, cpv, raw in rows:
             ok, why = scope({"buyer": buyer, "cpv_codes": cpv, "raw": raw})
             conn.execute("INSERT INTO procurement_scope (notice_id, rule, in_scope, reason) VALUES (%s,%s,%s,%s) "

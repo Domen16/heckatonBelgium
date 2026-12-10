@@ -63,8 +63,9 @@ def fetch(src: dict, params: dict) -> list[bytes]:
     import requests
     from . import web
     try:
+        # ENTSO-E's API often needs more than the default 30 s for a multi-day query (timed out 3 times on 9-10 Dec)
         r = web.get(API, params=dict(params, securityToken=_token()), allowed_domains=src["allowed_domains"],
-                    min_interval=src["min_interval_s"])
+                    min_interval=src["min_interval_s"], timeout=120)
     except requests.HTTPError as e:   # never show the request URL: it holds the token
         body = e.response.text if e.response is not None else ""
         raise RuntimeError(f"ENTSO-E {e.response.status_code if e.response is not None else '?'}: "

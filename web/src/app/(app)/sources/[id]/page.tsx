@@ -29,7 +29,7 @@ export default async function SourcePage({ params }: PageProps<"/sources/[id]">)
   const s = r.data;
 
   return (
-    <>
+    <div data-full>
       <BackLink href="/sources">Sources</BackLink>
       <header className="mb-5">
         <div className="flex flex-wrap items-center gap-2">
@@ -51,7 +51,7 @@ export default async function SourcePage({ params }: PageProps<"/sources/[id]">)
         </div>
       </header>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-4">
           {s.onboarding_report && <OnboardingReport report={s.onboarding_report} />}
           <ApprovalHistory history={s.history} />
@@ -61,6 +61,6 @@ export default async function SourcePage({ params }: PageProps<"/sources/[id]">)
           <SourceSettings source={s} />
         </aside>
       </div>
-    </>
+    </div>
   );
 }

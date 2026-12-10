@@ -39,7 +39,7 @@ export default async function StrategyItemPage({ params }: PageProps<"/strategy/
   const order = it.evidence.map((e) => e.id);
   const L = it.labels;
   return (
-    <article className="space-y-4">
+    <article data-full className="space-y-4">
       <BackLink href="/strategy">Strategic impact</BackLink>
       <header>
         <div className="flex flex-wrap items-center gap-1.5">

@@ -3,7 +3,7 @@
  * generation and the metrics this role uses that are NOT available here.
  */
 import Link from "next/link";
-import { Building2, CircleHelp, FileStack, Lock, MessageSquareText, Newspaper } from "lucide-react";
+import { Building2, CalendarPlus, CircleHelp, FileStack, Lock, MessageSquareText, Newspaper } from "lucide-react";
 import { api, toResult, unwrap } from "@/lib/api/server";
 import type { CompanyRow, MeetingBriefRow } from "@/lib/api/models";
 import type { MyIntel } from "@/lib/api/persona-models";
@@ -13,11 +13,11 @@ import { fmtDate } from "@/lib/format";
 import { AVAILABILITY, numberParam } from "@/lib/domain/personas";
 import { wikiHref } from "@/lib/wiki-links";
 import { BriefingPanel } from "./briefing-panel";
-import { MeetingBriefButton, OpenBriefButton } from "./meeting-brief-button";
+import { OpenBriefButton } from "./meeting-brief-button";
 import { WidgetEmpty, WidgetError, WidgetFrame, type WidgetProps } from "./widget-shell";
 
 /** The companies I follow: their wiki page, how many recent items mention them, and a meeting briefing. */
-export async function CompaniesWidget({ widget, workspace, canAsk }: WidgetProps) {
+export async function CompaniesWidget({ widget, workspace }: WidgetProps) {
   const ids = workspace.profile.companies;
   const [companies, intel] = await Promise.all([
     toResult(() => unwrap<CompanyRow[]>(api().GET("/companies"))),
@@ -29,7 +29,6 @@ export async function CompaniesWidget({ widget, workspace, canAsk }: WidgetProps
   for (const c of intel.ok ? intel.data.cards : []) {
     for (const id of c.tags.companies) mentions.set(Number(id), (mentions.get(Number(id)) ?? 0) + 1);
   }
-  const topic = workspace.profile.topics[0];
   return (
     <WidgetFrame widget={widget} icon={Building2} actions={<Link href="/settings/profile" className="text-xs text-primary hover:underline">Change</Link>}>
       {!ids.length ? (
@@ -48,7 +47,9 @@ export async function CompaniesWidget({ widget, workspace, canAsk }: WidgetProps
                 </Link>
                 {c && <span className="text-xs text-muted-foreground">{c.kind}</span>}
                 <span className="w-20 text-right text-xs text-muted-foreground tabular-nums">{n ? `${n} recent item${n === 1 ? "" : "s"}` : "quiet"}</span>
-                {canAsk && <MeetingBriefButton companyId={id} company={c?.name ?? `Company ${id}`} defaultTopic={topic} />}
+                <Link href={`/meetings?company=${id}`} className="inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent" aria-label={`Plan a meeting with ${c?.name ?? `company ${id}`}`}>
+                  <CalendarPlus className="size-3" aria-hidden /> Meeting
+                </Link>
               </li>
             );
           })}

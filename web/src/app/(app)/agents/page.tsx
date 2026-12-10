@@ -11,7 +11,9 @@ import { Panel } from "@/components/panel";
 import { HandoffMap } from "@/components/agents/handoff-map";
 import { Workflow } from "lucide-react";
 import { ActivityHeatmap } from "./activity-heatmap";
-import { AgentRoster } from "./agent-roster";
+import { StageBoard } from "./stage-board";
+import { AttentionPanel } from "./attention-panel";
+import { SpendBars } from "./spend-bars";
 import { ActivityLog } from "./activity-log";
 import { AgentFilter } from "./agent-filter";
 
@@ -71,20 +73,34 @@ export default async function AgentsPage({ searchParams }: PageProps<"/agents">)
 
       <KpiTiles o={o.data} windowLabel={`last ${windowLabel}`} />
 
-      <div className="space-y-4">
-        <Panel
-          title="How the agents work together"
-          icon={Workflow}
-          hint="Each arrow is a hand-off; dashed arrows are checks. Point at an agent to see what it gets and passes on, click it to open its page and run it."
-          className="hidden lg:block"
-        >
-          <HandoffMap agents={o.data.agents} focus={agent} />
-        </Panel>
-        <div className="lg:hidden">
-          <PipelineMap agents={o.data.agents} hrefs={hrefs} selected={agent} />
+      {/* A dashboard: what needs a look and how the agents connect side by side, then spend next to when they acted,
+          then every agent in its pipeline stage, then the full activity log. Phones get the same blocks stacked. */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* two columns that stack on their own, so a short card never stretches to a tall neighbour */}
+        <div className="flex flex-col gap-4 lg:col-span-4">
+          <AttentionPanel agents={o.data.agents} hrefs={hrefs} now={now} />
+          <SpendBars agents={o.data.agents} windowLabel={`last ${windowLabel}`} />
         </div>
-        <ActivityHeatmap heat={o.data.heat} order={AGENT_KEYS} hrefs={hrefs} />
-        <AgentRoster agents={o.data.agents} hrefs={hrefs} selected={agent} now={now} />
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-8">
+          <Panel
+            title="How the agents work together"
+            icon={Workflow}
+            hint="Each arrow is a hand-off; dashed arrows are checks. Point at an agent to see what it gets and passes on, click it to open its page and run it."
+            className="hidden lg:block"
+          >
+            <HandoffMap agents={o.data.agents} focus={agent} />
+          </Panel>
+          <div className="lg:hidden">
+            <PipelineMap agents={o.data.agents} hrefs={hrefs} selected={agent} />
+          </div>
+          <ActivityHeatmap heat={o.data.heat} order={AGENT_KEYS} hrefs={hrefs} />
+        </div>
+
+        <div className="lg:col-span-12">
+          <StageBoard agents={o.data.agents} hrefs={hrefs} selected={agent} now={now} />
+        </div>
+
+        <div className="lg:col-span-12">
         <ActivityLog
           activity={act.data}
           agent={agent}
@@ -103,6 +119,7 @@ export default async function AgentsPage({ searchParams }: PageProps<"/agents">)
             </>
           }
         />
+        </div>
       </div>
     </div>
   );

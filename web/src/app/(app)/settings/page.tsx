@@ -27,9 +27,9 @@ export default async function SettingsPage() {
     toResult(() => unwrap<MyProfile>(api().GET("/me/profile"))),
   ]);
   return (
-    <>
+    <div data-full>
       <PageHeader title="Settings" description="Your account, your channels and how the app looks." />
-      <div className="space-y-4">
+      <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         <Panel title="Account" icon={UserRound}>
           <DefinitionList
             items={[
@@ -38,7 +38,7 @@ export default async function SettingsPage() {
               ["Job", me.job_title],
               ["Products", me.products.join(", ")],
               ["Regions", me.regions.join(", ")],
-              ["Sign-in", me.is_demo ? "Demo account (Microsoft Entra ID comes later)" : "Microsoft Entra ID"],
+              ["Sign-in", me.is_demo ? "Demo account (Microsoft Entra ID comes later)" : "Company account"],
             ]}
           />
         </Panel>
@@ -93,6 +93,6 @@ export default async function SettingsPage() {
           <ThemePicker />
         </Panel>
       </div>
-    </>
+    </div>
   );
 }

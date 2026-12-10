@@ -9,7 +9,7 @@ export type BriefingFrequency = "shift" | "daily" | "weekly" | "off";
 export type WidgetType =
   | "metrics" | "data_quality" | "anomalies" | "compare" | "intel" | "alerts" | "topic_docs" | "outages" | "gridmix"
   | "stakeholders" | "companies" | "meeting_briefs" | "strategy" | "consultations" | "technology" | "questions"
-  | "briefing" | "unavailable";
+  | "briefing" | "unavailable" | "meetings" | "capacity" | "assessments";
 
 export interface Option { key: string; label: string }
 export interface MarketOption extends Option { products: string[]; topics: string[] }

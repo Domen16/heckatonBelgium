@@ -1,6 +1,9 @@
 import { Clock, Coins, ShieldAlert, ShieldCheck } from "lucide-react";
 import { VerifiedSentence } from "@/components/evidence/verified-sentence";
 import { RemovedAudit } from "@/components/evidence/removed-audit";
+import { OutlookView } from "./outlook-view";
+import { AskChart } from "@/components/charts/ask-chart";
+import type { ChartBlock } from "@/lib/api/live-models";
 import { fmtUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { AskResult } from "@/lib/api/models";
@@ -15,9 +18,15 @@ function verifierStatus(verified: string): { ok: boolean; text: string } {
 /** A checked answer: its sentences with evidence, what the checks removed, and what it cost. */
 export function AnswerView({ r }: { r: AskResult }) {
   const v = verifierStatus(r.verified);
+  const charts = (r.blocks ?? []).filter((b): b is ChartBlock => b.type === "chart");
   return (
     <div className="space-y-3">
-      {r.sentences.length ? (
+      {charts.map((c) => (
+        <AskChart key={c.id} block={c} />
+      ))}
+      {r.mode === "outlook" && r.sentences.length ? (
+        <OutlookView sentences={r.sentences} headings={r.headings} brief={r.brief} eventDay={r.event_day} />
+      ) : r.sentences.length ? (
         <div className="space-y-2 text-[0.95rem]">
           {r.sentences.map((s, i) => (
             <VerifiedSentence key={i} sentence={s} />

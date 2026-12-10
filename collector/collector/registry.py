@@ -66,6 +66,18 @@ def propose(args) -> int:
 def set_status(new_status: str):
     def run(args) -> int:
         with store.connect() as conn:
+            if new_status == "approved":            # only a config its collector can run may be approved
+                from psycopg.rows import dict_row
+                from . import validate
+                with conn.cursor(row_factory=dict_row) as cur:
+                    src = cur.execute("SELECT * FROM source_registry WHERE id = %s", (args.id,)).fetchone()
+                conn.rollback()
+                bad = validate.problems(src) if src else []
+                if bad:
+                    print(f"source {args.id} NOT approved: its config is invalid")
+                    for line in bad:
+                        print(f"  - {line}")
+                    return 1
             with conn.transaction():
                 _as(conn, args.by, args.reason)
                 cur = conn.execute("UPDATE source_registry SET status = %s WHERE id = %s RETURNING name",

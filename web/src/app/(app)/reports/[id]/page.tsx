@@ -29,7 +29,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
   const inEdition = new Set(r.content.recommendations.map((x) => x.id));
   const later = newest && reg.ok ? reg.data.recommendations.filter((x) => !inEdition.has(x.id)) : [];
   return (
-    <>
+    <div data-full>
       <PageHeader
         title={r.title}
         description={
@@ -55,6 +55,6 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
         />
       )}
       <ReportView report={r} canEdit={can(me, "read")} later={later} />
-    </>
+    </div>
   );
 }

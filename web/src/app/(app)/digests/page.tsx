@@ -24,7 +24,7 @@ export default async function DigestsPage() {
   const canWrite = can(me, "ask");
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Digests"
         description={
@@ -57,6 +57,6 @@ export default async function DigestsPage() {
           </ul>
         </section>
       )}
-    </>
+    </div>
   );
 }

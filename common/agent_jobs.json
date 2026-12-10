@@ -1,7 +1,13 @@
 {
   "_comment": "The ONLY agent jobs an admin can start from the web app. Read by the API (to queue a job by key) and by scripts/agent_runner.ps1 (to run it). The command never comes from the database or the browser: only the key does. Same commands as scripts/run_daily.ps1. paid = may call a language model (stops by itself at LLM_DAILY_BUDGET_USD).",
   "jobs": [
+    {"key": "collect-due",        "agent": "collector",   "label": "Collect sources that are due (schedule)",   "service": "collector", "cmd": "collect due",                      "paid": false},
+    {"key": "collect-market",     "agent": "collector",   "label": "Collect market data now",                   "service": "collector", "cmd": "collect market --force",           "paid": false},
+    {"key": "collect-regulation", "agent": "collector",   "label": "Collect regulators and public bodies now",  "service": "collector", "cmd": "collect regulation --force",       "paid": false},
+    {"key": "collect-companies",  "agent": "collector",   "label": "Collect company and TSO sources now",       "service": "collector", "cmd": "collect companies --force",        "paid": false},
+    {"key": "collect-news",       "agent": "collector",   "label": "Collect news feeds now",                    "service": "collector", "cmd": "collect news --force",             "paid": false},
     {"key": "collect-all",        "agent": "collector",   "label": "Collect all approved sources",              "service": "collector", "cmd": "collect all",                      "paid": false},
+    {"key": "validate-sources",   "agent": "collector",   "label": "Check source configs (no web)",             "service": "collector", "cmd": "validate --quiet",                 "paid": false},
     {"key": "sources-check",      "agent": "collector",   "label": "Check source health and robots.txt",        "service": "collector", "cmd": "health --probe",                   "paid": false},
     {"key": "detect",             "agent": "detector",    "label": "Find changes and deliver them to watches",  "service": "collector", "cmd": "detect --quiet",                   "paid": false},
     {"key": "graph-build",        "agent": "graph",       "label": "Read new documents into the graph",         "service": "agent",     "cmd": "graph build",                      "paid": true},

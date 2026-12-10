@@ -2037,6 +2037,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Upward aFRR and mFRR capacity per Brussels day: cost and average awarded price per product, and the what-if estimate of one joint auction (labelled an estimate, an upper bound on the saving) */
+        get: operations["workspace_capacity_workspace_capacity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/metrics": {
         parameters: {
             query?: never;
@@ -2103,6 +2120,144 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/live/catalogue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Panels and series of the live Visualizer (Grid Intel, read-only) */
+        get: operations["live_catalogue_live_catalogue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent live values for chosen panels, latest values and balancing alerts */
+        get: operations["live_live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My meetings: upcoming first (soonest first), then past (newest first) */
+        get: operations["meetings_list_meetings_get"];
+        put?: never;
+        /** Plan a meeting with a tracked company */
+        post: operations["meeting_add_meetings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meetings/{mid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One meeting: briefs (the newest in full) and notes */
+        get: operations["meeting_get_meetings__mid__get"];
+        put?: never;
+        post?: never;
+        /** Remove a meeting that has no brief yet */
+        delete: operations["meeting_delete_meetings__mid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meetings/{mid}/briefs/{bid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An older brief of this meeting, in full */
+        get: operations["meeting_brief_get_meetings__mid__briefs__bid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meetings/{mid}/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the meeting brief with Ask (LLM about $0.015; facts code-written, the rest checked) and keep it */
+        post: operations["meeting_brief_meetings__mid__brief_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meetings/{mid}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a note or a follow-up */
+        post: operations["meeting_note_add_meetings__mid__notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/meeting-notes/{nid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Tick a follow-up off, or on again */
+        patch: operations["meeting_note_done_meeting_notes__nid__patch"];
         trace?: never;
     };
 }
@@ -2274,6 +2429,29 @@ export interface components {
              */
             topic?: string | null;
         };
+        /** MeetingIn */
+        MeetingIn: {
+            /**
+             * Company Id
+             * @description a tracked company (GET /companies)
+             */
+            company_id: number;
+            /**
+             * Meeting On
+             * Format: date
+             */
+            meeting_on: string;
+            /**
+             * Topic
+             * @description e.g. Monday's price spike, aFRR, tariffs
+             */
+            topic?: string | null;
+            /**
+             * Event Day
+             * @description the grid day to discuss; default: yesterday
+             */
+            event_day?: string | null;
+        };
         /** NewsletterIn */
         NewsletterIn: {
             /**
@@ -2332,6 +2510,22 @@ export interface components {
              * @example Tell me about new CREG decisions and consultations on tariffs
              */
             prompt: string;
+        };
+        /** NoteIn */
+        NoteIn: {
+            /**
+             * Kind
+             * @default note
+             * @enum {string}
+             */
+            kind: "note" | "follow_up";
+            /** Text */
+            text: string;
+        };
+        /** NotePatch */
+        NotePatch: {
+            /** Done */
+            done: boolean;
         };
         /** OnboardIn */
         OnboardIn: {
@@ -3495,6 +3689,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description only chats with an answer of this kind (impact = the product manager's impact assessments) */
+                brief?: ("outlook" | "impact" | "meeting") | null;
             };
             header?: {
                 /** @description Bearer <token from POST /login> */
@@ -7083,6 +7279,40 @@ export interface operations {
             };
         };
     };
+    workspace_capacity_workspace_capacity_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     workspace_metrics_workspace_metrics_get: {
         parameters: {
             query: {
@@ -7202,6 +7432,354 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BriefingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    live_catalogue_live_catalogue_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    live_live_get: {
+        parameters: {
+            query?: {
+                /** @description comma-separated panel keys */
+                panels?: string;
+                /** @description window, up to 2 days */
+                minutes?: number;
+            };
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meetings_list_meetings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_add_meetings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_get_meetings__mid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                mid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_delete_meetings__mid__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                mid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_brief_get_meetings__mid__briefs__bid__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                mid: number;
+                bid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_brief_meetings__mid__brief_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                mid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_note_add_meetings__mid__notes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                mid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meeting_note_done_meeting_notes__nid__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer <token from POST /login> */
+                authorization?: string;
+            };
+            path: {
+                nid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotePatch"];
             };
         };
         responses: {

@@ -38,7 +38,7 @@ export default async function WikiHome({ searchParams }: PageProps<"/wiki">) {
   const type = (Object.keys(TYPE_LABEL) as SearchType[]).find((t) => t === sp.type);
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Wiki"
         description="A page for every entity, topic, market, document, alert and source, linked to each other. Every fact quotes an approved source."
@@ -70,6 +70,6 @@ export default async function WikiHome({ searchParams }: PageProps<"/wiki">) {
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }

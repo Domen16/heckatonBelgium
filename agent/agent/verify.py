@@ -102,6 +102,16 @@ Special cases:
   watch next. Hedged interpretation and advice ("could affect", "may need", "consider", "review", "watch whether")
   is supported when the facts it rests on are in the evidence. Mark it partly or not_supported only if it states
   a NEW fact as true: a value, event, cause, decision or forecast that the evidence does not contain.
+- (section: interpretation: risk) is a hedged possibility: "<what could happen>; <likelihood>; <why>; <what to
+  watch>". The likelihood is a judgement, not a fact. Supported when the facts in its "why" are in its evidence and
+  it says "could" / "may"; not_supported if it states the event as certain or misstates the evidence.
+- (section: interpretation: advice) is an action to take or monitor; supported unless it states a new fact.
+- (section: interpretation: question) is an open question the reader may put to someone (a client, BSPs, the
+  regulator). Asking needs no evidence: supported unless the question itself asserts a new fact as true or
+  misstates the evidence it mentions.
+- (section: interpretation: data gap) says what the assistant's data does not include; it is a statement about the
+  assistant's own data, supported unless it states a market fact.
+- (section: fact) is a fact: judge it strictly, as above.
 
 Answer with JSON only: {"verdicts":[{"n":1,"verdict":"supported|partly|not_supported","reason":"max 20 words"}]}
 One verdict per sentence, same numbers."""
@@ -170,7 +180,8 @@ def judge(conn, sentences: list[str], seen=None, *, kind: str, ref: str = "", qu
         for n, s in enumerate(sentences, 1):
             cs = _cites(s)
             lines = [f"  [{k}:{i}] {ev.get(f'{k}:{i}', '(no such item)')}" for k, i in cs]
-            blocks.append(f"SENTENCE {n}: {s}\nEVIDENCE: "
+            section = f" (section: {labels[n - 1]})" if labels else ""
+            blocks.append(f"SENTENCE {n}{section}: {s}\nEVIDENCE: "
                           + ("\n" + "\n".join(lines) if lines else "none"))
         if context:
             # A period superlative ("the largest surplus of the week") cites one item but is only true
@@ -242,7 +253,7 @@ def judge(conn, sentences: list[str], seen=None, *, kind: str, ref: str = "", qu
         result["verdicts"].append({"n": n, "sentence": s, "verdict": verdict, "reason": reason})
         # Facts (answers, headlines): partly is removed too. Interpretation (digest Why / Watch next):
         # only not_supported is removed, so hedged advice that leans on a true fact stays (Domen, 2026-12-05).
-        lenient = bool(labels) and labels[n - 1] == "interpretation"
+        lenient = bool(labels) and labels[n - 1].startswith("interpretation")
         if verdict == "not_supported" or (verdict == "partly" and not lenient):
             removed.append((s, f"verifier: {verdict.replace('_', ' ')}: {reason}"))
         else:

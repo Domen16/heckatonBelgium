@@ -38,6 +38,26 @@ Authentication decision (Domen, 2026-12-05):
 - Production: the company's Active Directory / SSO (Microsoft Entra ID). Users and roles (viewer, proposer, approver, admin) come from AD groups.
 - Demo: one admin token in `.env`. Role checks sit in one place in the code, so Entra ID can replace the token later without touching the endpoints.
 
+### Collecting and checking, fast (2026-12-10)
+
+Collection is split into four groups (`source_registry.collect_group`, migration 55): **market**, **regulation**, **companies**, **news**.
+
+```powershell
+docker compose run --rm collector collect due              # what the daily pipeline runs: sources whose schedule is due
+docker compose run --rm collector collect news --force     # one group now, due or not (also: market, regulation, companies)
+docker compose run --rm collector collect 7 57             # these sources
+docker compose run --rm collector collect due --force --full   # everything, re-reading stored pages (weekly safety net)
+powershell -ExecutionPolicy Bypass -File scripts\validate.ps1  # all checks, $0: source configs, source health, agent code checks
+powershell -ExecutionPolicy Bypass -File scripts\validate.ps1 -Paid   # + the verifier trap set (~$0.02)
+```
+
+- Up to 6 websites are collected at once. Each site still gets one request at a time, spaced as before, and each source's log lines stay together.
+- Pages a source already stored are not downloaded again. A news feed went from 30-45 s to 1 s.
+- Manual sources run only when asked for, and weekly ones once a week.
+- `collector validate` (`collector/validate.py`) checks that a source's config has what its collector needs. It runs at approval (the API and `registry approve` refuse an invalid config), before each collect, and in the Sources agent's health check.
+- The agents' shared code checks (numbers, units, dates, quotes) live in `agent/agent/checks.py`; `agent.selftest_all` runs every agent's self-test.
+- The verifier (`agent/agent/verify.py`) is the paid step after those checks.
+
 Windows blocks running .ps1 files by default, so the script commands below use `-ExecutionPolicy Bypass`, which applies to that one command only.
 
 ## Block 1: memory (Postgres + pgvector)

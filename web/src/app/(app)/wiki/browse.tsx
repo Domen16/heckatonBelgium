@@ -31,7 +31,7 @@ function Card({ href, title, note, children }: { href: string; title: React.Reac
   );
 }
 
-const Grid = ({ children }: { children: React.ReactNode }) => <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{children}</ul>;
+const Grid = ({ children }: { children: React.ReactNode }) => <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{children}</ul>;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export async function BrowseEntities({ kind }: { kind?: string }) {
@@ -161,7 +161,7 @@ export async function BrowseDocuments() {
   return (
     <>
       <p className="mb-3 text-xs text-muted-foreground">The newest {r.data.length}. Search finds any document by the words in its text.</p>
-      <ul className="divide-y rounded-lg border bg-card shadow-xs">
+      <ul className="grid rounded-lg border bg-card shadow-xs xl:grid-cols-2 [&>li]:border-b">
         {r.data.map((d) => (
           <li key={d.id}>
             <Link href={wikiHref.document(d.id)} className="flex items-baseline gap-3 px-3 py-2 text-sm hover:bg-accent">
@@ -190,7 +190,7 @@ export async function BrowseAlerts() {
   const r = await toResult(() => unwrap<ChangeRow[]>(api().GET("/changes", { params: { query: { limit: 150 } } })));
   if (!r.ok) return <ErrorPanel title="Could not load alerts" message={r.message} />;
   return (
-    <ul className="divide-y rounded-lg border bg-card shadow-xs">
+    <ul className="grid rounded-lg border bg-card shadow-xs xl:grid-cols-2 [&>li]:border-b">
       {r.data.map((c) => (
         <li key={c.id}>
           <Link href={wikiHref.alert(c.id)} className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-accent">
@@ -237,7 +237,7 @@ export async function SearchResults({ q, type }: { q: string; type?: SearchType 
           Every word is matched as the start of a word, so try fewer or shorter words.
         </EmptyState>
       )}
-      <div className="space-y-6">
+      <div className="grid items-start gap-6 xl:grid-cols-2">
         {r.data.groups.map((g) => (
           <section key={g.type} aria-labelledby={`res-${g.type}`}>
             <h2 id={`res-${g.type}`} className="mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -292,7 +292,7 @@ export async function BrowseConsultations() {
           <h2 id={`cons-${g.key}`} className="mb-2 text-sm font-semibold">
             {g.label} <span className="font-normal text-muted-foreground">{g.items.length}</span>
           </h2>
-          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {g.items.map((c) => (
               <li key={c.id}>
                 <a
@@ -480,6 +480,7 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
       </div>
       <section aria-labelledby="pos-list" className="space-y-3">
         <h2 id="pos-list" className="text-sm font-semibold">The positions behind the matrix</h2>
+        <div className="grid items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {d.cells.map((c) => (
           <div key={cellId(c)} id={cellId(c)} className="scroll-mt-24 rounded-lg border bg-card p-3">
             <p className="mb-2 text-sm font-medium">{c.company} · <span className="text-muted-foreground">{c.topic}</span></p>
@@ -499,11 +500,13 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
             </ul>
           </div>
         ))}
+        </div>
         <p className="text-xs text-muted-foreground">{d.note}</p>
       </section>
       {!!responses.length && (
         <section aria-labelledby="resp-list" className="space-y-3">
           <h2 id="resp-list" className="text-sm font-semibold">Who answered public consultations</h2>
+          <div className="grid items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3">
           {responses.map((c) => (
             <div key={respId(c)} id={respId(c)} className="scroll-mt-24 rounded-lg border border-dashed bg-card p-3">
               <p className="mb-2 text-sm font-medium">{c.company} · <span className="text-muted-foreground">{c.topic}</span></p>
@@ -519,6 +522,7 @@ export async function BrowseStakeholders({ neutral }: { neutral?: boolean }) {
               </ul>
             </div>
           ))}
+          </div>
         </section>
       )}
     </div>

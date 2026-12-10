@@ -17,7 +17,7 @@ export default async function OfficialSourcesPage() {
   const recent = data.recent30;
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Official sources"
         description="The newsletters and press releases our Challenge 1 mentors named: European bodies, regulators, DSOs, TSOs and Fluxys. Newest first; each item opens its page with the facts checked against the text."
@@ -61,7 +61,7 @@ export default async function OfficialSourcesPage() {
                 <g.icon className="size-5 text-primary" aria-hidden /> {g.label}
               </h2>
               <p className="mb-3 text-sm text-muted-foreground">{g.blurb}</p>
-              <ul className="grid gap-3 md:grid-cols-2">
+              <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
                 {g.publishers.map((p) => (
                   <PublisherCard
                     key={p.name}
@@ -88,6 +88,6 @@ export default async function OfficialSourcesPage() {
           )}
         </Panel>
       </div>
-    </>
+    </div>
   );
 }

@@ -3,9 +3,12 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_daily.ps1
 #   ... -SkipCollect       use what is already in the database (no web fetches)
 #   ... -ForceDigests      build digests even for watches that already got one today
+#   ... -FullCollect       collect every approved source and re-read pages already stored (weekly safety net)
 #
 # Steps (free = no LLM, $0):
-#   1 collect   fetch approved sources (Elia data, CREG/ACER pages)                     free
+#   1 collect   fetch the approved sources that are DUE by their schedule (hourly / daily / weekly; manual ones only
+#               on request), up to 6 websites in parallel, pages already stored are not downloaded again
+#               (-FullCollect: every approved source, re-reading stored pages too)                         free
 #   1b sources  Sources agent self-check: fresh for its schedule? failing? feed/listing empty (drift)?
 #               robots.txt (and on Mondays the terms links) still allow it? alerts the approvers   free
 #   1c topics   Topics agent: topics for new documents (rules first), dated events (deadlines, decisions)
@@ -45,7 +48,7 @@
 # Paid steps stop by themselves at the daily cap (LLM_DAILY_BUDGET_USD); when one does (exit 3),
 # the pipeline still runs the free steps and skips the paid ones. Nothing is lost: the next run
 # picks up where this one stopped (done document parts are never read or paid for twice).
-param([switch]$SkipCollect, [switch]$ForceDigests)
+param([switch]$SkipCollect, [switch]$ForceDigests, [switch]$FullCollect)
 
 $ErrorActionPreference = "Continue"
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -91,7 +94,7 @@ if ($SkipCollect) {
     Write-Log "== 1 collect : SKIPPED (-SkipCollect)"
     $results += [pscustomobject]@{Step = "1 collect"; Result = "skipped"; Seconds = 0}
 } else {
-    Invoke-Step "1 collect" "collector" "collect all" $false
+    Invoke-Step "1 collect" "collector" $(if ($FullCollect) { "collect due --force --full" } else { "collect due" }) $false
 }
 Invoke-Step "1b sources check" "collector" ("health --probe" + $(if ((Get-Date).DayOfWeek -eq 'Monday') { " --weekly" } else { "" })) $false
 Invoke-Step "1c topics" "agent"     ("topics run" + $(if ($capped) { " --no-llm" } else { "" })) $false

@@ -59,7 +59,7 @@ export default async function RegulationArea({ searchParams }: PageProps<"/areas
   const roots = topics.ok ? topics.data.filter((t) => !t.parent && t.key !== "other") : [];
 
   return (
-    <>
+    <div data-full>
       <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={open[0] ? `What does ${fixMojibake(open[0].title)} change for Elia, and should we answer it?` : undefined} />
       <StatTiles
         stats={[
@@ -142,6 +142,6 @@ export default async function RegulationArea({ searchParams }: PageProps<"/areas
           </Panel>
         </div>
       </div>
-    </>
+    </div>
   );
 }

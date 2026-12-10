@@ -108,7 +108,8 @@ export type Verdict = "supported" | "partly" | "not_supported";
 
 export interface Sentence {
   text: string;
-  section: "headline" | "interpretation" | null;
+  /** Digests: headline / interpretation. Ask in Outlook mode: answer / fact / risk / prepare / gap. */
+  section: "headline" | "interpretation" | "answer" | "fact" | "risk" | "prepare" | "gap" | "ask" | "reference" | null;
   citations: Citation[];
   code_check: { ok: boolean; reason?: string } | null;
   verification: { verdict: Verdict; reason: string; model: string } | null;
@@ -122,6 +123,16 @@ export interface RemovedSentence {
 
 export interface AskResult {
   question: string;
+  /** "outlook": a look-ahead answer in sections (facts, risks, how to prepare, data gaps) */
+  mode?: "outlook";
+  /** Outlook mode's shape, picked from the question and the asker's persona: look-ahead, impact assessment of a
+   *  change being considered (product manager), or a meeting brief about a company (key account manager) */
+  brief?: "outlook" | "impact" | "meeting";
+  /** section headings for this brief (answer, fact, risk, risk_col, prepare, ask, reference, gap) */
+  headings?: Record<string, string>;
+  /** meeting brief: the day the question is about (e.g. "Monday" resolved to a date) and the company */
+  event_day?: string | null;
+  company?: string | null;
   run_id: string;
   answer: string;
   answer_markdown: string;
@@ -141,6 +152,8 @@ export interface AskResult {
   model: string;
   /** the standalone question the agent answered (a follow-up rewritten with the conversation's earlier turns) */
   asked_as?: string;
+  /** charts the agent drew (make_chart), the checked text, and a table per chart */
+  blocks?: import("./live-models").AskBlock[];
   /** set when the turn was saved */
   conversation_id?: number;
   turn_id?: number;
@@ -235,6 +248,8 @@ export interface SourceRow {
   schedule: "hourly" | "daily" | "weekly" | "manual";
   owner: string | null;
   updated_at: string;
+  /** market | regulation | companies | news (migration 55); absent from an older API */
+  collect_group?: "market" | "regulation" | "companies" | "news";
 }
 
 export interface OnboardingReport {

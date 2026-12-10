@@ -299,6 +299,19 @@ def outages_active(cur, a: dict):
     return cur
 
 
+def outages_upcoming(cur, a: dict):
+    """Outages (latest version of each message) that START in the next N days in a zone, largest first."""
+    cur.execute("""
+      SELECT id AS outage_id, asset_name, asset_type, asset_detail, fuel, bidding_zone, border, installed_mw,
+             unavailable_mw, starts_at, ends_at, planned, reason, version, publisher, url, published_at, source_id
+      FROM current_outages
+      WHERE state <> 'cancelled' AND bidding_zone = upper(coalesce(%(z)s, 'BE'))
+        AND starts_at > now() AND starts_at < now() + make_interval(days => %(n)s)
+      ORDER BY unavailable_mw DESC NULLS LAST, starts_at LIMIT 20""",
+                {"z": a.get("zone"), "n": max(1, min(int(a.get("days") or 14), 60))})
+    return cur
+
+
 def news_stories(cur, a: dict):
     """The week's top news stories for Elia with their verified one-line brief (stories without one are left out)."""
     cur.execute("""
@@ -452,7 +465,8 @@ RUNNERS = {"latest_values": latest_values, "daily_stats": daily_stats,
            "top_values": top_values, "get_sources": get_sources,
            "search_documents": search_documents, "value_at": value_at, "graph_lookup": graph_lookup,
            "topic_timeline": topic_timeline, "company_positions": company_positions, "market_stats": market_stats,
-           "outages_active": outages_active, "technology_signals": technology_signals,
+           "outages_active": outages_active, "outages_upcoming": outages_upcoming,
+           "technology_signals": technology_signals,
            "geopolitical_signals": geopolitical_signals,
            "consultations": consultations, "company_financials": company_financials,
            "generation_mix": generation_mix, "news_stories": news_stories,
@@ -547,6 +561,15 @@ SCHEMAS = [
             "unplanned_only": {"type": "boolean", "description": "only forced (unplanned) outages"},
             "asset": {"type": "string", "description": "part of a unit or grid element name, when the question "
                                                       "names one (e.g. 'Marcinelle', 'Doel')"}}}}},
+    {"type": "function", "function": {
+        "name": "outages_upcoming",
+        "description": ("Outages of generation units and grid elements that START in the next N days (default 14) "
+                        "in a bidding zone, largest unavailable MW first, from the publisher's own outage messages "
+                        "(latest version): planned or forced, start, end, reason if stated. Each row has a ready "
+                        "[source:ID] citation. Use for 'what outages are coming', 'planned maintenance next week'."),
+        "parameters": {"type": "object", "properties": {
+            "zone": {"type": "string", "description": "BE (default), FR, NL, DE"},
+            "days": {"type": "integer", "description": "look-ahead in days, default 14"}}}}},
     {"type": "function", "function": {
         "name": "market_stats",
         "description": ("Per UTC day for one market series: min, max, mean, spread (stddev), percentiles p05/p25/"
@@ -804,7 +827,7 @@ def _meaning(name: str, args: dict, r: dict) -> list[tuple[str, str]]:
                                          f"{r['company']} {r['kind']} on {r['topic']} ({r['stance']}"
                                          f"{'' if r['own_source'] else ', as reported by ' + r['publisher']}): "
                                          f"{r['statement']}. Quote: {r['quote']}")]
-    if name == "outages_active":
+    if name in ("outages_active", "outages_upcoming"):
         mw = f"{r['unavailable_mw']} MW unavailable of {r['installed_mw']} MW" if r.get("unavailable_mw") is not None \
             else (r.get("asset_detail") or "grid element")
         return [(f"source:{r['source_id']}", f"{r['publisher']} outage message (version {r['version']}, updated "

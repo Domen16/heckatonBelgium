@@ -37,7 +37,7 @@ export default async function MarketsArea({ searchParams }: PageProps<"/areas/ma
   const imb = tickers.find((t) => t.key === "imbalance_price");
 
   return (
-    <>
+    <div data-full>
       <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} ask={major[0] ? `Why was there a ${major[0].title.toLowerCase()} on ${fmtShortDate(major[0].happened_at)}?` : undefined} />
       <StatTiles
         stats={[
@@ -109,6 +109,6 @@ export default async function MarketsArea({ searchParams }: PageProps<"/areas/ma
           </Panel>
         </div>
       </div>
-    </>
+    </div>
   );
 }

@@ -16,11 +16,11 @@ export default async function ReportsPage() {
   const latest = r.data.reports[0];
   if (latest) redirect(`/reports/${latest.id}`);
   return (
-    <>
+    <div data-full>
       <PageHeader title="Reports" description="Numbered weekly intelligence reports, built by the Reporting agent from verified cards." />
       <EmptyState icon={FileText} title="No report yet">
         {r.data.note ?? "The daily pipeline builds one edition a week."}
       </EmptyState>
-    </>
+    </div>
   );
 }

@@ -1,0 +1,25 @@
+{
+  "about": "Reference list: who operates the main Belgian generation units named in outage messages (REMIT / Elia ods202 carry no owner). Compiled 2026-12-10 from public pages (links per row); not collected or verified by the pipeline, so answers label it 'reference list', never a measured fact. Units whose operator no source confirmed (e.g. Flemalle CCGT, T-Power, Rentel, Estor-Lux) are left out on purpose. Match = case-insensitive start of the outage's asset name.",
+  "groups": {
+    "ENGIE": {"names": ["ENGIE", "Electrabel", "ENGIE Electrabel", "Engie Belgium"], "url": "https://en.wikipedia.org/wiki/Electrabel"},
+    "Luminus": {"names": ["Luminus", "EDF Luminus", "EDF"], "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+    "TotalEnergies": {"names": ["TotalEnergies", "Total", "Direct Energie"], "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
+  },
+  "units": [
+    {"match": "DOEL", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Doel_Nuclear_Power_Station"},
+    {"match": "TIHANGE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Tihange_Nuclear_Power_Station"},
+    {"match": "COO ", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/Coo-Trois-Ponts_Hydroelectric_Power_Station"},
+    {"match": "AMERCOEUR", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "DROGENBOS", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "HERDERSBRUG", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "SAINT-GHISLAIN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "ZELZATE 2 KNIPPEGROEN", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "VILVOORDE GT", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "ZANDVLIET POWER", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "RODENHUIZE", "operator": "Electrabel (ENGIE)", "group": "ENGIE", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "RINGVAART", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"},
+    {"match": "SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+    {"match": "EDF LUMINUS SERAING", "operator": "Luminus (EDF)", "group": "Luminus", "url": "https://en.wikipedia.org/wiki/EDF_Luminus"},
+    {"match": "MARCINELLE ENERGIE", "operator": "TotalEnergies (formerly Direct Energie)", "group": "TotalEnergies", "url": "https://en.wikipedia.org/wiki/List_of_power_stations_in_Belgium"}
+  ]
+}

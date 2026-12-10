@@ -112,7 +112,7 @@ class Refused(Exception):
 
 
 def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = None,
-           history: list[dict] | None = None) -> dict:
+           history: list[dict] | None = None, persona: str | None = None) -> dict:
     """Runs the agent loop once. Returns the checked answer as data (used by the CLI and the API).
 
     Two checks after the model answers: citations.check (code: numbers belong to their citations),
@@ -136,6 +136,13 @@ def answer(conn, question: str, verbose: bool = False, verify_on: bool | None = 
             print(f"  follow-up asked as: {question}")
     # Routing: the answer model only sees the 2-3 tools this question needs (plus search_documents).
     rt = router.route(conn, question, log, run_id)
+    from . import briefs
+    if "outlook" in rt["intents"] or briefs.by_question(question, conn):
+        # Looking ahead (risks, how to prepare, what is missing), a change being considered (impact brief) or a
+        # client meeting to prepare (meeting brief): facts + labelled interpretation (outlook.py, briefs.py),
+        # shaped for the asker's persona.
+        from . import outlook
+        return outlook.answer(conn, question, typed, run_id, rt, rewrite, t0, verbose, verify_on, persona)
     schemas = [sc for sc in tools.SCHEMAS + [charts.SCHEMA] if sc["function"]["name"] in rt["tools"]]
     system = (SYSTEM + f" Today is {dt.date.today():%Y-%m-%d} (UTC).\n" + tools.METRICS_TEXT
               + "".join(f"\nNOTE: {n}" for n in rt["notes"])

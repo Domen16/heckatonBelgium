@@ -53,7 +53,7 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
   const cur = { view: view === "active" ? undefined : view, type, mine: mine ? "1" : undefined };
 
   return (
-    <>
+    <div data-full>
       <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} />
       <StatTiles
         stats={[
@@ -104,8 +104,8 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
                 { href: hrefWith("/areas/grid", cur, { type: "transmission" }), label: "Grid elements", active: type === "transmission" },
               ]}
             />
-            <OutageList rows={rows.slice(0, 80)} />
-            {rows.length > 80 && <p className="mt-2 text-xs text-muted-foreground">First 80 of {rows.length}, largest or soonest first.</p>}
+            <OutageList rows={rows.slice(0, 150)} />
+            {rows.length > 150 && <p className="mt-2 text-xs text-muted-foreground">First 150 of {rows.length}, largest or soonest first.</p>}
           </Panel>
         </div>
 
@@ -125,7 +125,7 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
             </ul>
           </Panel>
           <CardsError message={changes.error} />
-          <WhatChanged toolbar={<MineToggle path="/areas/grid" params={cur} mine={mine} filter={changes.filter} />} cards={changes.cards} canAsk={canAsk} title="Tenders and grid works" hint="Procurement notices (TED) for substations, lines and cables, open tenders first." max={5} />
+          <WhatChanged toolbar={<MineToggle path="/areas/grid" params={cur} mine={mine} filter={changes.filter} />} cards={changes.cards} canAsk={canAsk} columns={1} title="Tenders and grid works" hint="Procurement notices (TED) for substations, lines and cables, open tenders first." max={5} />
           {waiting.length > 0 && (
             <Panel title="Coverage" icon={Zap}>
               <p className="text-xs text-muted-foreground">
@@ -135,53 +135,80 @@ export default async function GridArea({ searchParams }: PageProps<"/areas/grid"
           )}
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
 function OutageList({ rows }: { rows: Outage[] }) {
   if (!rows.length) return <p className="text-sm text-muted-foreground">No outage in this view.</p>;
   return (
-    <ul className="divide-y rounded-md border">
-      {rows.map((o) => {
-        const href = safeHttpUrl(o.url);
-        const share = o.installed_mw ? Math.min(1, mw(o) / Number(o.installed_mw)) : null;
-        return (
-          <li key={o.id} className="px-3 py-2.5 text-sm">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-medium">{o.asset_name}</span>
-              <ToneBadge tone={o.planned ? "neutral" : "danger"}>{o.planned ? "planned" : "forced"}</ToneBadge>
-              {o.state === "cancelled" && <ToneBadge tone="neutral">cancelled</ToneBadge>}
-              <span className="text-xs text-muted-foreground">
-                {[o.fuel, o.asset_type === "transmission" ? "grid element" : null, o.reason].filter(Boolean).join(" · ")}
-              </span>
-              <span className="ml-auto font-semibold tabular-nums">{mwLabel(o)}</span>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                {fmtDateTime(o.starts_at)} → {o.ends_at ? fmtDateTime(o.ends_at) : "open end"}
-              </span>
-              {share != null && (
-                <span className="inline-flex items-center gap-1.5" title={`${Math.round(share * 100)}% of ${MW(Number(o.installed_mw))} installed`}>
-                  <span className="inline-block h-1.5 w-16 overflow-hidden rounded-full bg-muted">
-                    <span className="block h-full rounded-full bg-foreground/60" style={{ width: `${share * 100}%` }} />
+    <div className="max-h-[42rem] overflow-auto rounded-md border">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 z-10 bg-card text-xs text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
+          <tr>
+            <th scope="col" className="px-3 py-2 text-left font-medium">Asset</th>
+            <th scope="col" className="px-2 py-2 text-left font-medium">Kind</th>
+            <th scope="col" className="px-2 py-2 text-left font-medium">Fuel · reason</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium">Unavailable</th>
+            <th scope="col" className="px-2 py-2 text-left font-medium">Of installed</th>
+            <th scope="col" className="px-2 py-2 text-left font-medium">From</th>
+            <th scope="col" className="px-2 py-2 text-left font-medium">Until</th>
+            <th scope="col" className="px-3 py-2 text-left font-medium">Message</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {rows.map((o) => {
+            const href = safeHttpUrl(o.url);
+            const share = o.installed_mw ? Math.min(1, mw(o) / Number(o.installed_mw)) : null;
+            return (
+              <tr key={o.id} className="align-top hover:bg-accent/50">
+                <td className="px-3 py-2 font-medium">{o.asset_name}</td>
+                <td className="px-2 py-2 whitespace-nowrap">
+                  <ToneBadge tone={o.planned ? "neutral" : "danger"}>{o.planned ? "planned" : "forced"}</ToneBadge>
+                  {o.state === "cancelled" && (
+                    <>
+                      {" "}
+                      <ToneBadge tone="neutral">cancelled</ToneBadge>
+                    </>
+                  )}
+                </td>
+                <td className="max-w-80 px-2 py-2 text-xs text-muted-foreground">
+                  <span className="line-clamp-2" title={o.reason ?? undefined}>
+                    {[o.fuel, o.asset_type === "transmission" ? "grid element" : null, o.reason].filter(Boolean).join(" · ")}
                   </span>
-                  {Math.round(share * 100)}% of {MW(Number(o.installed_mw))}
-                </span>
-              )}
-              <span>
-                version {o.version}
-                {o.published_at && <> · published {fmtDate(o.published_at)}</>}
-              </span>
-              {href && (
-                <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-primary">
-                  Elia message <ExternalLink className="size-3" aria-hidden />
-                </a>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                </td>
+                <td className="px-2 py-2 text-right font-semibold whitespace-nowrap tabular-nums">{mwLabel(o)}</td>
+                <td className="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                  {share != null ? (
+                    <span className="inline-flex items-center gap-1.5" title={`${Math.round(share * 100)}% of ${MW(Number(o.installed_mw))} installed`}>
+                      <span className="inline-block h-1.5 w-14 overflow-hidden rounded-full bg-muted">
+                        <span className="block h-full rounded-full bg-foreground/60" style={{ width: `${share * 100}%` }} />
+                      </span>
+                      {Math.round(share * 100)}% of {MW(Number(o.installed_mw))}
+                    </span>
+                  ) : (
+                    "–"
+                  )}
+                </td>
+                <td className="px-2 py-2 text-xs whitespace-nowrap tabular-nums">{fmtDateTime(o.starts_at)}</td>
+                <td className="px-2 py-2 text-xs whitespace-nowrap tabular-nums">{o.ends_at ? fmtDateTime(o.ends_at) : "open end"}</td>
+                <td className="px-3 py-2 text-xs whitespace-nowrap text-muted-foreground">
+                  v{o.version}
+                  {o.published_at && <> · {fmtDate(o.published_at)}</>}
+                  {href && (
+                    <>
+                      {" · "}
+                      <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-primary">
+                        Elia <ExternalLink className="size-3" aria-hidden />
+                      </a>
+                    </>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

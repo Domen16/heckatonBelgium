@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { BellRing, CalendarRange, Compass, Gauge, History as HistoryIcon, Hammer, Library, ListTree, MessageSquareQuote, Network, Newspaper, Quote, Share2, ShieldAlert, Sparkles, Target } from "lucide-react";
+import { BellRing, CalendarPlus, CalendarRange, Compass, Gauge, History as HistoryIcon, Hammer, Library, ListTree, MessageSquareQuote, Network, Newspaper, Quote, Share2, ShieldAlert, Sparkles, Target } from "lucide-react";
 import { api, toResult, unwrap } from "@/lib/api/server";
 import type { CompanyProfile, CompanyTimelineItem, EntityDetail, PositionGroup } from "@/lib/api/models";
 import { buildArticle, mayBeCompany } from "@/lib/domain/wiki";
@@ -15,6 +15,7 @@ import { groupStyle, type GroupKey } from "@/components/graph/kinds";
 import { fmtDate } from "@/lib/format";
 import { safeHttpUrl } from "@/lib/url";
 import { FactList, References, RelatedList, Timeline } from "./article-parts";
+import { Section, SectionGrid } from "@/components/wiki/article";
 import type { KgPage } from "@/lib/api/kg-models";
 import { isUnavailable } from "@/lib/api/kg-models";
 import { Connected, History, MaybeRows, Metrics, Projects, RecentEvents, Relevance } from "./kg-sections";
@@ -90,7 +91,7 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
   ].filter((x): x is { id: string; label: string } => !!x);
 
   return (
-    <article>
+    <article data-full>
       <BackLink href="/wiki">Wiki</BackLink>
       <header className="mb-4 flex items-start gap-3 border-b pb-4">
         <span className="grid size-12 shrink-0 place-items-center rounded-lg" style={{ background: `color-mix(in oklab, var(--kind-${kind}) 16%, var(--card))` }}>
@@ -104,10 +105,15 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
             {aliases.length > 0 && <> · also known as {aliases.join(", ")}</>}
           </p>
         </div>
+        {co && (
+          <Link href={`/meetings?company=${d.id}`} className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-accent">
+            <CalendarPlus className="size-4" aria-hidden /> Plan a meeting
+          </Link>
+        )}
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <aside className="order-first space-y-4 lg:order-last" aria-label="Infobox">
+      <div className="grid items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <aside className="space-y-4 lg:sticky lg:top-20" aria-label="Infobox">
           <div className="rounded-lg border bg-card p-4 shadow-xs">
             <h2 className="mb-3 text-sm font-semibold">{d.name}</h2>
             <DefinitionList
@@ -169,7 +175,7 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
           )}
         </aside>
 
-        <div className="min-w-0 space-y-7">
+        <SectionGrid>
           <p className="text-[0.95rem] leading-relaxed">{a.lead}</p>
           {kg?.flagged && (
             <p className="rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
@@ -243,7 +249,7 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
           )}
 
           {a.sections.map((s) => (
-            <Section key={s.key} id={s.key} title={s.title} icon={Quote}>
+            <Section key={s.key} id={s.key} count={s.facts.length} title={s.title} icon={Quote}>
               <FactList facts={s.facts} d={d} />
             </Section>
           ))}
@@ -291,7 +297,7 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
           )}
 
           {a.timeline.length > 0 && (
-            <Section id="timeline" title="Timeline" icon={CalendarRange}>
+            <Section wide id="timeline" title="Timeline" icon={CalendarRange}>
               <Timeline items={a.timeline} />
             </Section>
           )}
@@ -303,7 +309,7 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
           )}
 
           {a.refs.length > 0 && (
-            <Section id="references" title="References" icon={Library} hint="Each source once, with the exact words quoted from it.">
+            <Section wide id="references" title="References" icon={Library} hint="Each source once, with the exact words quoted from it.">
               <References refs={a.refs} />
             </Section>
           )}
@@ -312,33 +318,8 @@ export default async function WikiArticle({ params }: PageProps<"/wiki/[id]">) {
               <History page={kg} />
             </Section>
           )}
-        </div>
+        </SectionGrid>
       </div>
     </article>
   );
 }
-
-function Section({
-  id,
-  title,
-  icon: Icon,
-  hint,
-  children,
-}: {
-  id: string;
-  title: string;
-  icon: React.ComponentType<{ className?: string }>;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-20">
-      <h2 id={`${id}-h`} className="mb-2 flex items-center gap-2 border-b pb-1.5 text-lg font-semibold">
-        <Icon className="size-4 text-primary" aria-hidden /> {title}
-      </h2>
-      {hint && <p className="-mt-1 mb-2 text-xs text-muted-foreground">{hint}</p>}
-      {children}
-    </section>
-  );
-}
-

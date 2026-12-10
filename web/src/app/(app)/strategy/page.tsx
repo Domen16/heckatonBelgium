@@ -30,7 +30,7 @@ export default async function StrategyPage({ searchParams }: PageProps<"/strateg
   const view = sp.view === "briefing" ? "briefing" : "dashboard";
   const me = await getMe();
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Strategic impact"
         description={
@@ -53,7 +53,7 @@ export default async function StrategyPage({ searchParams }: PageProps<"/strateg
         ]}
       />
       {view === "briefing" ? <Briefing /> : <Dashboard sp={sp} />}
-    </>
+    </div>
   );
 }
 
@@ -124,7 +124,7 @@ async function Dashboard({ sp }: { sp: Record<string, string | string[] | undefi
             </p>
           )}
           {items.data.items.length ? (
-            <ul className="space-y-3">
+            <ul className="grid items-start gap-3 xl:grid-cols-2">
               {items.data.items.map((i) => <StrategyCard key={i.id} item={i} />)}
             </ul>
           ) : (

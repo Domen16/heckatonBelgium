@@ -59,12 +59,14 @@ def _iso(v):
 
 
 def _points(cur, pred: str, start: dt.date, end: dt.date) -> list[dict]:
+    # Elia's own claims (imbalance_price ...) have subject 'BE imbalance'; Grid Intel's gi_* claims carry the series
+    # name as subject, and their predicate alone identifies the series.
     cur.execute("""
         SELECT DISTINCT ON (happened_at) id, source_id, value_num, unit, happened_at, published_at, learned_at
         FROM approved_claims
-        WHERE predicate = %s AND subject = 'BE imbalance'
+        WHERE predicate = %s AND (subject = 'BE imbalance' OR %s LIKE 'gi\\_%%')
           AND happened_at >= %s::date AND happened_at < %s::date + 1
-        ORDER BY happened_at, learned_at DESC, id DESC""", (pred, start, end))
+        ORDER BY happened_at, learned_at DESC, id DESC""", (pred, pred, start, end))
     return [{"t": h.isoformat(), "value": _f(v), "unit": u, "claim_id": i, "source_id": s,
              "published_at": _iso(p), "learned_at": _iso(l)} for i, s, v, u, h, p, l in cur.fetchall()]
 
@@ -175,8 +177,7 @@ def build(conn, a: dict) -> dict:
         else:
             data[s] = ps
     if not summary:
-        raise LookupError(f"no approved data for {series} between {start} and {end} "
-                          "(the collected data covers 30 Nov - 4 Dec 2026)")
+        raise LookupError(f"no approved data for {series} between {start} and {end}")
     units = sorted({v["unit"] for v in summary.values()})
     spec = {"chart_type": ctype, "series": series, "labels": {s: LABEL[s] for s in series},
             "start": start.isoformat(), "end": end.isoformat(), "aggregation": agg,

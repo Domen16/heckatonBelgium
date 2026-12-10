@@ -10,7 +10,12 @@ Using the wrong (or no) prefix quietly makes search worse.
 from __future__ import annotations
 
 import os
+import threading
 from functools import lru_cache
+
+# The collector runs sources in parallel threads: one lock so the 2.2 GB model is loaded once and one batch is
+# embedded at a time (the ONNX runtime already uses every CPU core for a batch).
+_LOCK = threading.RLock()
 
 MODEL_NAME = os.environ.get("EMBED_MODEL", "intfloat/multilingual-e5-large")
 DIM = 1024
@@ -23,11 +28,13 @@ def _model():
 
 
 def embed_passages(texts: list[str], batch_size: int = 8) -> list[list[float]]:
-    return [v.tolist() for v in _model().embed([f"passage: {t}" for t in texts], batch_size=batch_size)]
+    with _LOCK:
+        return [v.tolist() for v in _model().embed([f"passage: {t}" for t in texts], batch_size=batch_size)]
 
 
 def embed_query(text: str) -> list[float]:
-    return next(iter(_model().embed([f"query: {text}"]))).tolist()
+    with _LOCK:
+        return next(iter(_model().embed([f"query: {text}"]))).tolist()
 
 
 def to_pgvector(vec: list[float]) -> str:

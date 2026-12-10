@@ -1,6 +1,6 @@
 import {
-  Bell, BookOpenText, Bot, Building2, ChartColumnBig, Cpu, Database, Eye, FileText, Globe2, Inbox, LayoutGrid, LayoutDashboard, Library, Mail,
-  Network, Newspaper, Scale, Settings, Sparkles, Target, UserRoundCog, UtilityPole, type LucideIcon,
+  Bell, BookOpenText, Bot, Building2, CalendarDays, ChartColumnBig, Cpu, Database, Eye, FileText, Globe2, Inbox, LayoutGrid, LayoutDashboard, Library, Mail,
+  Network, Newspaper, ChartSpline, Scale, Settings, Sparkles, Target, UserRoundCog, UtilityPole, type LucideIcon,
 } from "lucide-react";
 
 /** Screens grouped by what the user is doing: today's attention, one subject, research, running the system. */
@@ -34,6 +34,8 @@ export const NAV: NavItem[] = [
   { href: "/overview", label: "Overview", short: "Today", icon: LayoutGrid, group: "Today", permission: "read" },
   { href: "/feed", label: "Feed", short: "Feed", icon: Bell, group: "Today", permission: "read", badge: "unread" },
   { href: "/official", label: "Official sources", short: "Official", icon: Newspaper, group: "Today", permission: "read" },
+  // client and stakeholder meetings: plan, a checked brief, notes and follow-ups (migration 56)
+  { href: "/meetings", label: "Meetings", short: "Meetings", icon: CalendarDays, group: "Today", permission: "read" },
   { href: "/strategy", label: "Strategic impact", short: "Strategy", icon: Target, group: "Today", permission: "read" },
   { href: "/areas", label: "All areas", short: "Areas", icon: LayoutDashboard, group: "Areas", permission: "read", phone: true, phoneOnly: true },
   { href: "/areas/markets", label: "Markets", short: "Markets", icon: ChartColumnBig, group: "Areas", permission: "read" },
@@ -43,6 +45,8 @@ export const NAV: NavItem[] = [
   { href: "/areas/technology", label: "Technology", short: "Tech", icon: Cpu, group: "Areas", permission: "read" },
   { href: "/areas/geopolitics", label: "Geopolitics", short: "Geo", icon: Globe2, group: "Areas", permission: "read" },
   { href: "/ask", label: "Ask", short: "Ask", icon: Sparkles, group: "Research", permission: "ask", phone: true },
+  // live balancing charts (GET /live) and charts the Ask agent draws on request
+  { href: "/visualizer", label: "Visualizer", short: "Charts", icon: ChartSpline, group: "Research", permission: "read" },
   { href: "/reports", label: "Reports", short: "Reports", icon: FileText, group: "Research", permission: "read" },
   { href: "/newsletters", label: "Newsletters", short: "Letters", icon: Mail, group: "Research", permission: "read" },
   { href: "/digests", label: "Digests", short: "Digests", icon: BookOpenText, group: "Research", permission: "read" },

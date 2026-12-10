@@ -186,7 +186,7 @@ export default async function DocumentPage({ params }: PageProps<"/wiki/doc/[id]
           </Section>
         )}
 
-        <Section id="text" title="Text" icon={FileText} hint={d.chunks.length ? "As collected, in the parts the search and the agents read." : undefined}>
+        <Section wide id="text" title="Text" icon={FileText} hint={d.chunks.length ? "As collected, in the parts the search and the agents read." : undefined}>
           {d.chunks.length ? (
             <div className="space-y-3 text-sm leading-relaxed whitespace-pre-line">
               {d.chunks.map((c) => (

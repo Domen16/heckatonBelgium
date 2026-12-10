@@ -125,42 +125,63 @@ export async function AnomaliesWidget({ widget, canAsk }: WidgetProps) {
       {!rows.length ? (
         <WidgetEmpty>No notable or major flags in this period.</WidgetEmpty>
       ) : (
-        <ul className="divide-y">
-          {rows.map((a) => {
-            const what = `${a.name} was ${FLAG_WORDS[a.flag] ?? a.flag} on ${fmtDate(a.day)}`;
-            const prev = a.similar[0];
-            const q = `Why was the ${a.name.toLowerCase()} ${FLAG_WORDS[a.flag] ?? a.flag} on ${fmtDate(a.day)}?${prev ? ` Compare it with ${fmtDate(prev.day)}.` : ""} Show the evidence.`;
-            return (
-              <li key={a.id} className="py-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <SeverityBadge severity={a.severity} />
-                  <Link href={wikiHref.series(a.series)} className="text-sm font-medium hover:text-primary hover:underline">{what}</Link>
-                  {a.value !== null && <span className="ml-auto text-sm font-semibold tabular-nums">{fmtValue(a.value)} {a.unit}</span>}
-                </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">{a.reason}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <span className="text-muted-foreground">Most similar before:</span>
-                  {a.similar.length ? (
-                    a.similar.map((s) => (
-                      <span key={s.id} className="tabular-nums" title={s.reason}>
-                        {fmtShortDate(s.day)} ({fmtValue(s.value)}{s.value_gap_pct !== null ? `, ${fmtValue(s.value_gap_pct)}% apart` : ""})
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-muted-foreground">none in the history kept</span>
-                  )}
-                  {canAsk && (
-                    <Link href={askHref(q)} className="ml-auto inline-flex items-center gap-1 text-primary hover:underline">
-                      <Sparkles className="size-3" aria-hidden /> Investigate
-                    </Link>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="border-b text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="py-1.5 pr-2 text-left font-medium">Day</th>
+                <th scope="col" className="px-2 py-1.5 text-left font-medium">Flag</th>
+                <th scope="col" className="px-2 py-1.5 text-left font-medium">Series</th>
+                <th scope="col" className="px-2 py-1.5 text-right font-medium">Value</th>
+                <th scope="col" className="px-2 py-1.5 text-left font-medium">Most similar before</th>
+                <th scope="col" className="py-1.5 pl-2" />
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {rows.map((a) => {
+                const flag = FLAG_WORDS[a.flag] ?? a.flag;
+                const prev = a.similar[0];
+                const q = `Why was the ${a.name.toLowerCase()} ${flag} on ${fmtDate(a.day)}?${prev ? ` Compare it with ${fmtDate(prev.day)}.` : ""} Show the evidence.`;
+                return (
+                  <tr key={a.id} className="align-top">
+                    <td className="py-2 pr-2 text-xs whitespace-nowrap tabular-nums">{fmtShortDate(a.day)}</td>
+                    <td className="px-2 py-2">
+                      <SeverityBadge severity={a.severity} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <Link href={wikiHref.series(a.series)} className="font-medium hover:text-primary hover:underline" title={`${a.name}: ${a.reason}`}>
+                        {a.name.replace(/\s*\([^)]*\)\s*$/, "")}
+                      </Link>{" "}
+                      <span className="text-xs text-muted-foreground">{flag}</span>
+                    </td>
+                    <td className="px-2 py-2 text-right font-semibold whitespace-nowrap tabular-nums">
+                      {a.value !== null ? `${fmtValue(a.value)} ${a.unit ?? ""}` : "–"}
+                    </td>
+                    <td className="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                      {prev ? (
+                        <span title={prev.reason}>
+                          {fmtShortDate(prev.day)} ({fmtValue(prev.value)}
+                          {prev.value_gap_pct !== null ? `, ${fmtValue(prev.value_gap_pct)}% apart` : ""})
+                        </span>
+                      ) : (
+                        "none kept"
+                      )}
+                    </td>
+                    <td className="py-2 pl-2 text-right text-xs whitespace-nowrap">
+                      {canAsk && (
+                        <Link href={askHref(q)} className="inline-flex items-center gap-1 text-primary hover:underline">
+                          <Sparkles className="size-3" aria-hidden /> Investigate
+                        </Link>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">{r.data.note}</p>
+      <p className="mt-2 text-xs text-muted-foreground">Hover a series for the rule that flagged it. {r.data.note}</p>
     </WidgetFrame>
   );
 }

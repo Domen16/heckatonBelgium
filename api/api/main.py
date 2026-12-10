@@ -139,7 +139,7 @@ def me(user=Depends(current_user), conn=Depends(db)):
 @app.get("/users", tags=["auth"], summary="Demo users (for a login picker)")
 def users(conn=Depends(db)):
     return conn.execute("""SELECT username, display_name, role, job_title FROM app_users
-                           WHERE active ORDER BY username""").fetchall()
+                           WHERE active ORDER BY list_order NULLS LAST, username""").fetchall()
 
 
 # ------------------------------------------------------------------ registry
@@ -170,7 +170,7 @@ class OnboardIn(BaseModel):
 @app.get("/sources", tags=["registry"], summary="All registry sources and their status")
 def sources(user=Depends(require("read")), conn=Depends(db)):
     return conn.execute("""SELECT id, name, publisher, type, status, start_url, allowed_domains, schedule, owner,
-                                  updated_at FROM source_registry ORDER BY id""").fetchall()
+                                  updated_at, collect_group FROM source_registry ORDER BY id""").fetchall()
 
 
 @app.get("/sources/health", tags=["sources agent"],
@@ -264,6 +264,14 @@ STATUS = {"approve": "approved", "reject": "rejected", "disable": "disabled", "r
           summary="approve | reject | disable | reopen. Roles and four-eyes are enforced by the database")
 def set_status(sid: int, action: Literal["approve", "reject", "disable", "reopen"], body: ReasonIn,
                user=Depends(current_user), conn=Depends(db)):
+    if action == "approve":                       # validate.py: the same rule as the collector and `registry approve`
+        from collector import validate
+        src = conn.execute("SELECT * FROM source_registry WHERE id = %s", (sid,)).fetchone()
+        conn.rollback()
+        bad = validate.problems(dict(src)) if src else []
+        if bad:
+            raise HTTPException(422, {"message": "This source's config is incomplete, so it cannot be approved.",
+                                      "problems": bad})
     with conn.transaction():
         _actor(conn, user["username"], body.reason)
         row = conn.execute("UPDATE source_registry SET status = %s WHERE id = %s RETURNING id, name, status",
@@ -469,6 +477,9 @@ def feed(unread: bool = False, limit: int = 50, user=Depends(require("read")), c
                c.old_value, c.new_value, c.unit, c.claim_ids, c.source_ids, c.publisher, c.title, c.supersedes, c.correction_reason
         FROM notifications n JOIN watches w ON w.id = n.watch_id JOIN approved_changes c ON c.id = n.change_id
         WHERE n.owner = %s {'AND n.read_at IS NULL' if unread else ''}
+          -- Grid Intel series are refined on purpose; their old "revision" alerts (before the detector
+          -- stopped raising them, 2026-12-10) stay stored and on the wiki, but are not listed here
+          AND NOT (c.rule = 'revision' AND c.predicate ~ '^(gi_|gridintel_)')
         ORDER BY array_position(ARRAY['major','notable','info'], c.severity), c.happened_from DESC
         LIMIT %s""", (user["username"], min(limit, 500))).fetchall()
     ids = sorted({s for r in rows for s in r["source_ids"]})
@@ -541,8 +552,11 @@ def make_digest(body: DigestIn, user=Depends(require("ask"))):
 
 
 @app.post("/ask", tags=["agent"], summary="Ask the Q&A agent (LLM, about $0.0002; every sentence citation-checked)")
-def ask(body: AskIn, user=Depends(require("ask"))):
+def ask(body: AskIn, user=Depends(require("ask")), dbc=Depends(db)):
     from agent.__main__ import Refused, answer
+    # the asker's persona shapes Outlook-mode answers (impact assessment, meeting brief); never their permissions
+    prof = dbc.execute("SELECT persona FROM user_profiles WHERE username = %s", (user["username"],)).fetchone()
+    persona = prof["persona"] if prof else None
     with _llm_conn() as conn:
         history = None
         if body.conversation_id is not None:
@@ -551,7 +565,7 @@ def ask(body: AskIn, user=Depends(require("ask"))):
                                    ORDER BY id DESC LIMIT 4""", (body.conversation_id,)).fetchall()
             history = [{"question": q, "answer": a or ""} for q, a in reversed(rows)]
         try:
-            r = answer(conn, body.question, history=history)
+            r = answer(conn, body.question, history=history, persona=persona)
         except Refused as e:
             raise HTTPException(429 if e.code == 3 else 400, str(e))
         if not body.save:
@@ -584,12 +598,17 @@ class ConversationPatch(BaseModel):
 
 
 @app.get("/ask/conversations", tags=["agent"], summary="My saved Ask conversations (pinned first, then newest)")
-def ask_conversations(limit: int = 100, user=Depends(require("ask")), conn=Depends(db)):
+def ask_conversations(limit: int = 100, brief: Literal["outlook", "impact", "meeting"] | None = Query(
+                           default=None, description="only chats with an answer of this kind (impact = the "
+                                                     "product manager's impact assessments)"),
+                       user=Depends(require("ask")), conn=Depends(db)):
     return conn.execute("""SELECT c.id, c.title, c.pinned, c.created_at, c.updated_at,
                                   (SELECT count(*) FROM ask_turns t WHERE t.conversation_id = c.id) AS turns
                            FROM ask_conversations c WHERE c.owner = %s
+                             AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM ask_turns t WHERE t.conversation_id = c.id
+                                                               AND t.result->>'brief' = %s))
                            ORDER BY c.pinned DESC, c.updated_at DESC LIMIT %s""",
-                        (user["username"], min(max(limit, 1), 500))).fetchall()
+                        (user["username"], brief, brief, min(max(limit, 1), 500))).fetchall()
 
 
 @app.get("/ask/conversations/{cid}", tags=["agent"], summary="One saved conversation with every question and answer")
@@ -1435,10 +1454,15 @@ def graph_entities(search: str | None = None, kind: str | None = None, include_e
                    limit: int = 50, user=Depends(require("read")), conn=Depends(db)):
     """Current bubbles only (merged ones are shown as the bubble they went into). By default only bubbles
     with at least one verified line; include_empty=true also lists names from rejected lines."""
-    return conn.execute(f"""
+    # Lines are counted ONCE for all entities (graph_lines is a view that resolves merges per row): counting
+    # per entity re-ran it 1,000+ times and took ~40 s, so the wiki's Entities tab timed out.
+    return conn.execute("""
+        WITH n AS (SELECT cid, count(*) AS lines
+                   FROM (SELECT g.id, unnest(ARRAY[g.subject_cid, g.object_cid]) AS cid FROM graph_lines g) u
+                   GROUP BY cid)
         SELECT * FROM (
-          SELECT e.id, e.kind, e.name, e.country, e.description, {LINES_SQL} AS lines
-          FROM entities e
+          SELECT e.id, e.kind, e.name, e.country, e.description, coalesce(n.lines, 0) AS lines
+          FROM entities e LEFT JOIN n ON n.cid = e.id
           WHERE canonical_entity(e.id) = e.id
             AND (%(k)s::text IS NULL OR e.kind = %(k)s)
             AND (%(q)s::text IS NULL OR e.name ILIKE '%%' || %(q)s || '%%'
@@ -2359,7 +2383,17 @@ def _last_seen(conn) -> dict:
 def _health(evs: list[dict]) -> dict:
     if not evs:
         return {"state": "idle", "label": "Idle"}
-    errors = sum(e["outcome"] == "error" for e in evs)
+    # evs is newest first. An error counts only while it is unresolved: no later non-error action on the same thing
+    # (e.g. the same source collected fine again). Errors without a ref stay counted for the whole window.
+    seen_ok: set = set()
+    errors = 0
+    for e in evs:
+        ref = e.get("ref")
+        rk = (ref.get("type"), ref.get("id")) if isinstance(ref, dict) and ref.get("id") is not None else None
+        if e["outcome"] == "error":
+            errors += rk is None or rk not in seen_ok
+        elif rk is not None and e["outcome"] in ("ok", "warning"):
+            seen_ok.add(rk)
     warnings = sum(e["outcome"] == "warning" for e in evs)
     if evs[0]["outcome"] == "error":
         return {"state": "failing", "label": "Last action failed"}
@@ -3040,3 +3074,5 @@ def strategy_briefing(user=Depends(require("read")), conn=Depends(db)):
 from . import kg_routes  # noqa: E402,F401
 from . import report_routes  # noqa: E402,F401   (the Reporting & Recommendation agent: /reports, /recommendations)
 from . import persona_routes  # noqa: E402,F401  (personas and personalised workspaces: /personas, /me/profile, /me/workspace)
+from . import live_routes  # noqa: E402,F401     (Grid Intel's live balancing data, relayed read-only: /live, /live/catalogue)
+from . import meeting_routes  # noqa: E402,F401  (meetings for Key Account Managers, migration 56)

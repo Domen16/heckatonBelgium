@@ -324,15 +324,29 @@ def _pub(t):
     return f"{t:%Y-%m-%d %H:%M}" if t else "?"
 
 
+# Grid Intel series (gi_*, gridintel_event) are re-pulled and refined on purpose: measured values settle,
+# forecasts update. A later value there is normal, not a revision worth an alert. The rule is for a
+# published Elia value (imbalance price, system imbalance) that changed after publication.
+REVISION_SKIP_PREFIXES = ("gi_", "gridintel_")
+
+
+def _series_names(conn) -> dict:
+    return dict(conn.execute("SELECT key, name FROM market_series").fetchall())
+
+
 def revision(conn, p: dict) -> list[Change]:
     out = []
+    names = None
     for (cid, subj, pred, hap, val, unit, sid, pub, q, pid, pval, ppub, pq, psid) in _history(conn):
-        if pval is None or abs(val - pval) < 1e-9:
+        if pval is None or abs(val - pval) < 1e-9 or (pred or "").startswith(REVISION_SKIP_PREFIXES):
             continue
+        names = names if names is not None else _series_names(conn)
+        when = [f"first published {_pub(ppub)}" if ppub else None, f"revised {_pub(pub)}" if pub else None]
+        when = ", ".join(w for w in when if w)
         out.append(Change(
             "revision", "major", subj, pred, hap,
-            f"Elia revised {pred} for {_fmt(hap)} UTC: {pval:g} -> {val:g} {unit or ''} "
-            f"(first published {_pub(ppub)}, revised {_pub(pub)})",
+            f"Elia revised {names.get(pred, pred.replace('_', ' '))} for {_fmt(hap)} UTC: {pval:g} -> {val:g} {unit or ''}"
+            + (f" ({when})" if when else ""),
             f"revision:{cid}", old_value=pval, new_value=val, unit=unit,
             baseline={"previous_claim": pid}, claim_ids=[pid, cid], source_ids=sorted({psid, sid}),
             products=["imbalance"], regions=["BE"], publisher="Elia"))

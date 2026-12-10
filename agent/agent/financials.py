@@ -32,7 +32,7 @@ from decimal import Decimal
 
 import litellm
 
-from . import citations, llm, technology, topics, verify
+from . import checks, citations, llm, technology, topics, verify
 
 VERSION = "v1"
 VERSION_NO = int(VERSION[1:])
@@ -128,7 +128,7 @@ def link_company(names: list[tuple[str, int]], company: str) -> int | None:
 
 def value_in(value, unit: str | None, quote: str) -> bool:
     """The number, its currency and its scale are written in the quote (format-agnostic for the number)."""
-    if not technology.number_in(value, quote):
+    if not checks.number_in(value, quote):
         return False
     u, low = (unit or "").lower(), quote.lower()
     if u in ("", "null", "%"):
@@ -216,14 +216,14 @@ def check(f: dict, *, names, title: str, text: str) -> tuple[dict, str | None, s
         return row, "number_not_in_quote", f"{value:g} {unit or ''} (with its currency and scale) is not written in the quote"
     rng = re.fullmatch(r"\s*([\d.,]+)\s*(?:-|–|to)\s*([\d.,]+)\s*", vtext or "")
     if rng:                       # a range ('730-760'): both ends written, with the unit's currency and scale
-        if not all(technology.tok_in(x, quote) for x in rng.groups()) or (
+        if not all(checks.tok_in(x, quote) for x in rng.groups()) or (
                 unit and not value_in(float(rng.group(1).replace(",", "")), unit, quote)):
             return row, "number_not_in_quote", f"the range {vtext!r} {unit or ''} is not written in the quote"
     elif vtext and citations._norm(vtext) not in citations._norm(quote):
         return row, "number_not_in_quote", f"{vtext!r} is not written in the quote"
     if metric in NEEDS_NUMBER and value is None and not vtext:
         return row, "number_not_in_quote", f"a {metric} fact needs its number"
-    stray = [n for n in technology._numbers(ftitle) if not technology.tok_in(n, quote) and not technology.tok_in(n, title)]
+    stray = [n for n in checks.numbers(ftitle) if not checks.tok_in(n, quote) and not checks.tok_in(n, title)]
     if stray:
         return row, "number_not_in_quote", f"the title's number(s) {', '.join(stray)} are not in the quote"
     if not period_written(period, quote, title):

@@ -66,7 +66,10 @@ export function WhatChanged({
   hint = "Verified items from approved sources, most important first.",
   max = 8,
   toolbar,
+  columns = 2,
 }: {
+  /** 1 in a narrow side rail */
+  columns?: 1 | 2;
   toolbar?: React.ReactNode;
   cards: IntelCard[];
   canAsk: boolean;
@@ -81,11 +84,12 @@ export function WhatChanged({
   const head = important.length ? important.slice(0, max) : routine.slice(0, Math.min(max, 4));
   const rest = important.length ? important.slice(max) : routine.slice(Math.min(max, 4));
   const tail = important.length ? routine : [];
+  const grid = columns === 2 ? "grid gap-2.5 xl:grid-cols-2" : "grid gap-2.5";
   return (
     <Panel title={title} icon={History} hint={hint}>
       {toolbar}
       {!cards.length && <p className="text-sm text-muted-foreground">Nothing new from the approved sources yet.</p>}
-      <ul className="space-y-2.5">
+      <ul className={grid}>
         {head.map((c) => (
           <IntelCardItem key={c.id} c={c} canAsk={canAsk} href={hrefOf?.(c)} />
         ))}
@@ -97,7 +101,7 @@ export function WhatChanged({
             {rest.length && tail.length ? " and " : ""}
             {tail.length ? `${tail.length} routine item${tail.length === 1 ? "" : "s"}` : ""}
           </summary>
-          <ul className="mt-2.5 space-y-2.5">
+          <ul className={`mt-2.5 ${grid}`}>
             {[...rest, ...tail].slice(0, 60).map((c) => (
               <IntelCardItem key={c.id} c={c} canAsk={canAsk} href={hrefOf?.(c)} />
             ))}

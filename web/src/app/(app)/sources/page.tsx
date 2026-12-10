@@ -11,7 +11,7 @@ import { PillTabs } from "@/components/pill-tabs";
 import { UnderlineTabs } from "@/components/underline-tabs";
 import { CostsView } from "./costs-view";
 import { HealthView } from "./health-view";
-import { SourceListItem } from "./source-list-item";
+import { SourceBoard } from "./source-board";
 
 export const metadata: Metadata = { title: "Sources" };
 
@@ -63,10 +63,28 @@ export default async function SourcesPage({ searchParams }: PageProps<"/sources"
   const count = (s: SourceStatus) => sources.filter((x) => x.status === s).length;
   const shown = status ? sources.filter((s) => s.status === status) : sources;
   const waiting = count("proposed");
+  const approvedList = sources.filter((s) => s.status === "approved");
+  const sched = (k: string) => approvedList.filter((s) => s.schedule === k).length;
+  const tiles: [string, string, string][] = [
+    ["Approved", String(count("approved")), "collected, searched and shown"],
+    ["Waiting for approval", String(waiting), waiting ? "a different person must approve" : "nothing waiting"],
+    ["Disabled or rejected", String(count("disabled") + count("rejected")), "kept, never collected"],
+    ["Schedule of approved", `${sched("hourly")} · ${sched("daily")} · ${sched("weekly")} · ${sched("manual")}`, "hourly · daily · weekly · manual"],
+  ];
 
   return (
-    <>
+    <div data-full>
       {header}
+
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {tiles.map(([label, value, sub]) => (
+          <div key={label} className="rounded-lg border bg-card p-4 shadow-xs">
+            <p className="text-xs font-medium text-muted-foreground">{label}</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
+          </div>
+        ))}
+      </div>
 
       {waiting > 0 && can(me, "approve") && !status && (
         <Link
@@ -90,14 +108,8 @@ export default async function SourcesPage({ searchParams }: PageProps<"/sources"
       {shown.length === 0 ? (
         <EmptyState icon={Database} title="No sources here" />
       ) : (
-        <ul className="divide-y overflow-hidden rounded-lg border bg-card shadow-xs">
-          {shown.map((s) => (
-            <li key={s.id}>
-              <SourceListItem s={s} />
-            </li>
-          ))}
-        </ul>
+        <SourceBoard sources={shown} />
       )}
-    </>
+    </div>
   );
 }

@@ -30,16 +30,12 @@ from decimal import Decimal
 
 import litellm
 
-from . import citations, llm, verify
+from . import checks, citations, llm, verify
 
 PUBLISHERS = ("CREG", "ACER", "European Commission", "CWaPE", "EU DSO Entity", "Energy Storage Europe", "WindEurope", "smartEn", "Coreso")
 EVENT_TYPES = ("decision", "consultation", "deadline", "effective_date", "publication")
 SAFETY_USD = Decimal("0.02")
-MONTHS = {1: "january janvier januari januar jan", 2: "february février fevrier februari februar feb",
-          3: "march mars maart märz mar", 4: "april avril apr", 5: "may mai mei",
-          6: "june juin juni jun", 7: "july juillet juli jul", 8: "august août aout augustus aug",
-          9: "september septembre sept sep", 10: "october octobre oktober oct okt",
-          11: "november novembre nov", 12: "december décembre decembre dezember dec dez"}
+MONTHS = checks.MONTHS                  # moved to checks.py (shared code checks)
 
 CLASSIFY = """Which topics is this energy-market document about? Pick ONLY keys from this list:
 {topics}
@@ -157,18 +153,8 @@ def classify(conn, use_llm: bool = True) -> int:
 # ---------------------------------------------------------------- events
 
 def date_in_quote(day: dt.date, quote: str) -> bool:
-    """Is this date written in the quote? Day + month name (any order, EN/FR/NL/DE) or a numeric form."""
-    q = quote.lower()
-    numeric = [day.isoformat(), f"{day.day:02d}/{day.month:02d}/{day.year}", f"{day.day}/{day.month}/{day.year}",
-               f"{day.day:02d}.{day.month:02d}.{day.year}", f"{day.day}.{day.month}.{day.year}",
-               f"{day.day:02d}-{day.month:02d}-{day.year}"]
-    if any(n in q for n in numeric):
-        return True
-    for m in MONTHS[day.month].split():
-        if re.search(rf"\b{day.day}(?:st|nd|rd|th|er)?\s+{re.escape(m)}\b", q) \
-                or re.search(rf"\b{re.escape(m)}\.?\s+{day.day}(?:st|nd|rd|th)?\b", q):
-            return True
-    return False
+    """Is this date written in the quote? (checks.day_in_quote, shared by every agent)"""
+    return checks.day_in_quote(day, quote)
 
 
 def _chunk_of(conn, sid: int, quote: str):

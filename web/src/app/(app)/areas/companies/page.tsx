@@ -53,7 +53,7 @@ export default async function CompaniesArea({ searchParams }: PageProps<"/areas/
   const kinds = [...new Set(companies.map((c) => c.kind))];
 
   return (
-    <>
+    <div data-full>
       <AreaHeader canOpenAgents={can(me, "manage_users")} area={area} canAsk={canAsk} />
       <StatTiles
         stats={[
@@ -131,6 +131,6 @@ export default async function CompaniesArea({ searchParams }: PageProps<"/areas/
           </Panel>
         </div>
       </div>
-    </>
+    </div>
   );
 }

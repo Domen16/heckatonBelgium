@@ -61,7 +61,7 @@ export default async function SourcePage({ params }: PageProps<"/wiki/source/[id
       >
         {s.legal_notes && <p className="text-sm leading-relaxed">{s.legal_notes}</p>}
 
-        <Section id="documents" title="Documents from it" icon={FileText} count={docs.ok ? docs.data.length : undefined}>
+        <Section wide id="documents" title="Documents from it" icon={FileText} count={docs.ok ? docs.data.length : undefined}>
           {!docs.ok ? (
             <ErrorPanel message={docs.message} />
           ) : docs.data.length ? (

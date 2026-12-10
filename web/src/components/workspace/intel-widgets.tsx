@@ -93,9 +93,19 @@ export async function IntelWidget({ widget, canAsk }: WidgetProps) {
       {!r.data.cards.length ? (
         <WidgetEmpty>Nothing matches your profile yet. Add products, topics or companies in your preferences.</WidgetEmpty>
       ) : (
-        <ul className="divide-y">
-          {r.data.cards.map((c) => <RankedItem key={c.id} c={c} canAsk={canAsk} />)}
-        </ul>
+        <>
+          <ul className="divide-y">
+            {r.data.cards.slice(0, 5).map((c) => <RankedItem key={c.id} c={c} canAsk={canAsk} />)}
+          </ul>
+          {r.data.cards.length > 5 && (
+            <details className="mt-1 border-t pt-2">
+              <summary className="cursor-pointer text-sm text-primary hover:underline">Show {r.data.cards.length - 5} more</summary>
+              <ul className="divide-y">
+                {r.data.cards.slice(5).map((c) => <RankedItem key={c.id} c={c} canAsk={canAsk} />)}
+              </ul>
+            </details>
+          )}
+        </>
       )}
       {r.data.method && <p className="mt-2 text-[0.7rem] text-muted-foreground">How it is ranked: {r.data.method}</p>}
     </WidgetFrame>
@@ -136,7 +146,7 @@ export async function AlertsWidget({ widget }: WidgetProps) {
                 <span className="text-xs text-muted-foreground">{n.watch_name}</span>
                 <span className="ml-auto text-xs text-muted-foreground">{fmtShortDate(n.happened_from)}</span>
               </div>
-              <Link href={wikiHref.alert(n.change_id)} className="mt-0.5 line-clamp-2 block text-sm hover:text-primary hover:underline">
+              <Link href={wikiHref.alert(n.change_id)} className="mt-0.5 line-clamp-2 text-sm hover:text-primary hover:underline">
                 {fixMojibake(n.summary)}
               </Link>
             </li>
@@ -268,7 +278,8 @@ export async function StakeholdersWidget({ widget, workspace }: WidgetProps) {
       {!cells.length ? (
         <WidgetEmpty>No verified positions yet.</WidgetEmpty>
       ) : (
-        <ul className="grid gap-x-4 sm:grid-cols-2">
+        <div className="@container">
+          <ul className="grid gap-x-4 @xl:grid-cols-2">
           {cells.map((c) => (
             <li key={`${c.company_id}-${c.topic}`} className="flex items-center gap-2 border-b py-1.5 text-sm">
               <Link href={wikiHref.entity(c.company_id)} className={`min-w-0 truncate hover:text-primary hover:underline ${mine.has(c.company_id) ? "font-semibold" : ""}`}>{c.company}</Link>
@@ -277,6 +288,7 @@ export async function StakeholdersWidget({ widget, workspace }: WidgetProps) {
             </li>
           ))}
         </ul>
+        </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">Bold: companies you follow. Each stance rests on quoted, verified positions.</p>
     </WidgetFrame>

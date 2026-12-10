@@ -17,7 +17,7 @@ export default async function WatchesPage() {
   const watches = r.data;
 
   return (
-    <>
+    <div data-full>
       <PageHeader
         title="Watches"
         description="Your personal filters on the shared change detector. Changes are found once for everyone; each watch picks what matters to you."
@@ -46,6 +46,6 @@ export default async function WatchesPage() {
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }

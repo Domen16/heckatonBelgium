@@ -6,6 +6,7 @@
   python -m collector health --quiet         one line per source
 
 Per approved source (plain code, no model):
+  config      validate.py: the config has what its collector needs (else the collector refuses it)
   freshness   last successful run vs its schedule (hourly 3 h, daily 36 h, weekly 9 days; manual: no deadline)
   failures    errors in a row since the last successful run; collection refused
   volume      runs and new items in the last 7 days, items stored in total, newest item
@@ -111,6 +112,11 @@ def _judge(src: dict, s: dict, probe: dict | None, now: dt.datetime) -> tuple[st
         status = "blocked"
         reasons.append("robots.txt now disallows it" if probe.get("robots") == "disallowed"
                        else f"the site answered HTTP {probe['http']}: that means no (not worked around)")
+    from . import validate
+    bad = validate.problems(src)                 # config invalid: the collector refuses it, so it is failing
+    if bad:
+        status = status if status == "blocked" else "failing"
+        reasons.append("config invalid: " + "; ".join(bad)[:200])
     if s["failures_in_row"] >= FAIL_LIMIT:
         status = status if status == "blocked" else "failing"
         reasons.append(f"{s['failures_in_row']} failed runs in a row; last error: {(s['last_error'] or '')[:120]}")
@@ -169,15 +175,16 @@ def run(args) -> int:
                 if changed:
                     reasons.append("its terms/legal links changed since last week: an approver should re-read them")
             robots = (probe or {}).get("robots") or "not checked"
-            with conn.transaction():
-                conn.execute("""INSERT INTO source_checks (registry_id, status, reasons, schedule, last_run_at,
-                                    last_run_status, last_ok_at, failures_in_row, runs_7d, new_items_7d, items_total,
-                                    newest_item_at, probe, robots, terms_links, terms_changed)
-                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                             (src["id"], status, reasons, src["schedule"], s["last_run_at"], s["last_run_status"],
-                              s["last_ok_at"], s["failures_in_row"], s["runs_7d"], s["new_items_7d"], s["items_total"],
-                              s["newest_item_at"], Jsonb(probe) if probe else None, robots,
-                              Jsonb(terms) if terms is not None else None, changed))
+            if not getattr(args, "dry", False):
+                with conn.transaction():
+                    conn.execute("""INSERT INTO source_checks (registry_id, status, reasons, schedule, last_run_at,
+                                        last_run_status, last_ok_at, failures_in_row, runs_7d, new_items_7d, items_total,
+                                        newest_item_at, probe, robots, terms_links, terms_changed)
+                                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                 (src["id"], status, reasons, src["schedule"], s["last_run_at"], s["last_run_status"],
+                                  s["last_ok_at"], s["failures_in_row"], s["runs_7d"], s["new_items_7d"], s["items_total"],
+                                  s["newest_item_at"], Jsonb(probe) if probe else None, robots,
+                                  Jsonb(terms) if terms is not None else None, changed))
             counts[status] = counts.get(status, 0) + 1
             was = prev.get(src["id"], {}).get("status")
             if status != was and (status != "ok" or was is not None):
@@ -192,7 +199,7 @@ def run(args) -> int:
             print(line if args.quiet else line + "".join(f"\n        - {r}" for r in reasons)
                   + (f"\n        probe: {json.dumps(probe, default=str)[:200]}" if probe else ""))
         new = delivered = 0
-        if changes:
+        if changes and not getattr(args, "dry", False):
             conn.row_factory = tuple_row
             new, _ = save(conn, changes)
             from . import watch
@@ -207,4 +214,5 @@ def add_parser(sub) -> None:
     h.add_argument("--probe", action="store_true", help="look at each source once (fenced, robots respected)")
     h.add_argument("--weekly", action="store_true", help="also re-check robots.txt and terms/legal links")
     h.add_argument("--quiet", action="store_true")
+    h.add_argument("--dry", action="store_true", help="only print: store no check, raise no alert (for validate)")
     h.set_defaults(func=run)

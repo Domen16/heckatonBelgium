@@ -34,15 +34,29 @@ export function ArticleHeader({
   );
 }
 
-/** Main column + infobox on the right (on top on phones). */
+/**
+ * Dashboard page: full width, infobox in a left rail, sections as cards in two packed columns.
+ * Anything that is not a <Section> (an intro paragraph, a tile row) spans the whole width; a Section
+ * with `wide` does too.
+ */
 export function ArticleLayout({ infobox, children }: { infobox: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-      <aside className="order-first space-y-4 lg:order-last" aria-label="Infobox">
+    <div data-full className="grid items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <aside className="space-y-4 lg:sticky lg:top-20" aria-label="Infobox">
         {infobox}
       </aside>
-      <div className="min-w-0 space-y-7">{children}</div>
+      <SectionGrid>{children}</SectionGrid>
     </div>
+  );
+}
+
+/**
+ * The cards of a wiki page in two packed columns (masonry, so short cards leave no holes);
+ * non-Section children and `wide` sections span both columns.
+ */
+export function SectionGrid({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 gap-4 xl:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid [&>:not(section)]:[column-span:all]">{children}</div>
   );
 }
 
@@ -70,6 +84,8 @@ export function Section({
   icon: Icon,
   hint,
   count,
+  wide,
+  fit,
   children,
 }: {
   id: string;
@@ -77,16 +93,20 @@ export function Section({
   icon: React.ComponentType<{ className?: string }>;
   hint?: string;
   count?: number;
+  /** span both columns (tables, charts, long text) */
+  wide?: boolean;
+  /** show everything instead of scrolling inside the card */
+  fit?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-20">
-      <h2 id={`${id}-h`} className="mb-2 flex items-center gap-2 border-b pb-1.5 text-lg font-semibold">
+    <section id={id} aria-labelledby={`${id}-h`} className={`min-w-0 scroll-mt-20 rounded-lg border bg-card p-4 shadow-xs ${wide ? "[column-span:all]" : ""}`}>
+      <h2 id={`${id}-h`} className="mb-2 flex items-center gap-2 text-base font-semibold">
         <Icon className="size-4 text-primary" aria-hidden /> {title}
         {count != null && <span className="text-sm font-normal text-muted-foreground">{count}</span>}
       </h2>
       {hint && <p className="-mt-1 mb-2 text-xs text-muted-foreground">{hint}</p>}
-      {children}
+      <div className={fit ? "" : "max-h-[30rem] overflow-y-auto pr-1"}>{children}</div>
     </section>
   );
 }

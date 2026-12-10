@@ -11,6 +11,9 @@ config keys
   page_listing: listing_url (with {page}), pages, item_selector, link_selector, title_selector,
                 date_selector (an element with a datetime attribute, or its text read with date_format),
                 content_selector, kind
+  known URLs:   collect passes the URLs this source already stored (src["_known_urls"]); rss, page_listing and
+                sitemap do not fetch those pages again. They still count toward max_items, so a run looks at the same
+                window as before, just without re-downloading it. `collect --full` passes none: everything is re-read.
   both:         follow_pdf: a text the PDF link must contain (e.g. "_en.pdf"). The first matching PDF linked from
                 the detail page is fetched (same domain fence, robots.txt and pacing as every page) and its text is
                 added to the document; pdf_max_chars (default 60000). Results and financial reports are PDFs.
@@ -46,6 +49,15 @@ def _clean(node) -> str:
         bad.decompose()
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in node.get_text("\n").splitlines()]
     return "\n".join(ln for ln in lines if ln)
+
+
+def _known(src: dict, url: str) -> bool:
+    """Already stored for this source: skip the download (counted in src["_stats"]["known"])."""
+    if url in src.get("_known_urls", ()):
+        src.setdefault("_stats", {}).setdefault("known", 0)
+        src["_stats"]["known"] += 1
+        return True
+    return False
 
 
 def _fetch(src: dict, url: str):
@@ -132,6 +144,9 @@ def rss(src: dict):
         if not link:
             continue
         url = urljoin(src["start_url"], link.strip())
+        if _known(src, url):
+            stored += 1
+            continue
         got = _detail(src, url)
         if not got:
             continue
@@ -156,6 +171,9 @@ def page_listing(src: dict):
             url = urljoin(listing_url, a["href"])
             t = item.select_one(cfg["title_selector"]) if cfg.get("title_selector") else None
             d = item.select_one(cfg["date_selector"]) if cfg.get("date_selector") else None
+            if _known(src, url):
+                count += 1
+                continue
             got = _detail(src, url)
             if not got:
                 continue
@@ -243,6 +261,9 @@ def sitemap(src: dict):
     for hint, url in ranked:
         if stored >= src["max_items"]:
             break
+        if _known(src, url):
+            stored += 1
+            continue
         try:
             page = BeautifulSoup(_fetch(src, url).text, "html.parser")
         except Exception as e:

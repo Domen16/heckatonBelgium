@@ -81,7 +81,7 @@ export default async function MarketPage({ params }: PageProps<"/wiki/market/[ke
         )}
 
         {days.length > 1 && (
-          <Section id="chart" title="Daily mean and range" icon={LineChart} hint={`Last ${days.length} days (UTC). The band is each day's minimum to maximum; ringed points are flagged days.`}>
+          <Section wide fit id="chart" title="Daily mean and range" icon={LineChart} hint={`Last ${days.length} days (UTC). The band is each day's minimum to maximum; ringed points are flagged days.`}>
             <div className="rounded-lg border bg-card p-3 shadow-xs">
               <DailyChart days={days} unit={s.unit} label={s.name} />
             </div>
@@ -107,7 +107,7 @@ export default async function MarketPage({ params }: PageProps<"/wiki/market/[ke
         )}
 
         {days.length > 0 && (
-          <Section id="table" title="Daily values" icon={Table2}>
+          <Section wide id="table" title="Daily values" icon={Table2}>
             <div className="overflow-x-auto rounded-lg border bg-card shadow-xs">
               <table className="w-full text-sm tabular-nums">
                 <thead className="border-b text-xs text-muted-foreground">

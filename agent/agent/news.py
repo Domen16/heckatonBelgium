@@ -37,7 +37,7 @@ from decimal import Decimal
 
 import litellm
 
-from . import citations, financials, llm, technology, topics, verify
+from . import checks, citations, financials, llm, technology, topics, verify
 
 VERSION = "v4"
 VERSION_NO = int(VERSION[1:])
@@ -232,8 +232,8 @@ def check(f: dict, a: dict) -> tuple[dict, str | None, str | None]:
            and w.lower() not in words and w.lower().removesuffix("s") not in words]
     if odd:
         return row, "not_supported", f"{', '.join(dict.fromkeys(odd))} not written in the article"
-    stray = [n for n in technology._numbers(f"{head} {what}")
-             if not any(technology.tok_in(n, t) for t in (quote, a["title"], a["text"]))]
+    stray = [n for n in checks.numbers(f"{head} {what}")
+             if not any(checks.tok_in(n, t) for t in (quote, a["title"], a["text"]))]
     if stray:
         return row, "number_not_in_quote", f"{', '.join(stray)} not written in the article"
     return row, None, None

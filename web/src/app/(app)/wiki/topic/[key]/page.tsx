@@ -134,7 +134,7 @@ export default async function TopicPage({ params }: PageProps<"/wiki/topic/[key]
           </Section>
         )}
 
-        <Section id="documents" title="Documents" icon={FileText} count={docs.ok ? docs.data.length : undefined}>
+        <Section wide id="documents" title="Documents" icon={FileText} count={docs.ok ? docs.data.length : undefined}>
           {!docs.ok ? (
             <ErrorPanel message={docs.message} />
           ) : docs.data.length ? (

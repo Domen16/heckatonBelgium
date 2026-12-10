@@ -368,7 +368,7 @@ def signals(conn, limit: int | None = None) -> int:
     print(f"geopolitical documents to read: {len(todo)}")
     run_id = uuid.uuid4()
     tot = {"docs": 0, "proposed": 0, "quote_not_found": 0, "number_not_in_quote": 0, "not_named": 0, "off_topic": 0,
-           "duplicate": 0, "bad": 0, "supported": 0, "rejected": 0, "extract_usd": 0.0, "verify_usd": 0.0}
+           "not_supported": 0, "duplicate": 0, "bad": 0, "supported": 0, "rejected": 0, "extract_usd": 0.0, "verify_usd": 0.0}
     for sid, pub, title, url, published, text in todo:
         if spent_today(conn) >= llm.DAILY_BUDGET - SAFETY_USD:
             print(f"STOPPED: daily budget nearly used (${spent_today(conn):.4f} of ${llm.DAILY_BUDGET}); "
@@ -416,7 +416,7 @@ def signals(conn, limit: int | None = None) -> int:
                 continue
             quotes.add(citations._norm(row["quote"]))
             if verdict:
-                tot[verdict] += 1
+                tot[verdict] = tot.get(verdict, 0) + 1         # a new code-check verdict must never crash the run
                 _store(conn, {**base, "verdict": verdict})
                 continue
             base["chunk_id"] = topics._chunk_of(conn, sid, row["quote"])

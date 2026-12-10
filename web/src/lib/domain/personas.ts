@@ -132,4 +132,4 @@ export function numberParam(params: Record<string, unknown>, key: string, fallba
 }
 
 /** Wide widgets take two grid columns on large screens. */
-export const WIDE: ReadonlySet<string> = new Set(["metrics", "anomalies", "compare", "intel", "stakeholders", "briefing"]);
+export const WIDE: ReadonlySet<string> = new Set(["metrics", "anomalies", "compare", "intel", "stakeholders", "briefing", "capacity"]);
